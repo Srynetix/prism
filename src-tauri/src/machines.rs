@@ -52,15 +52,6 @@ fn find(name: &str) -> anyhow::Result<MachineConfig> {
     config()?.machines.into_iter().find(|m| m.name.trim() == name).ok_or_else(|| anyhow::anyhow!("no machine {name} in [[machines]]"))
 }
 
-/// Its token: from the environment (`PRISM_MACHINE_TOKEN_BUILD_SRV` for `build-srv`) where no
-/// keychain is unlocked, as the other tokens; otherwise the keychain's.
-async fn token(m: &MachineConfig) -> anyhow::Result<Option<String>> {
-    if let Some(t) = std::env::var(m.token_env()).ok().filter(|t| !t.trim().is_empty()) {
-        return Ok(Some(t.trim().to_string()));
-    }
-    prism_base::platform::secret(&prism_core::profile::service(&m.token_service())).await
-}
-
 /// A machine as the profile menu and Settings show it.
 #[derive(serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -85,7 +76,7 @@ pub async fn machine_list(state: State<'_, Arc<Machines>>, app: State<'_, Arc<pr
     let mut out = Vec::new();
     for m in config()?.machines.into_iter().filter(|m| !m.name.trim().is_empty()) {
         let name = m.name.trim().to_string();
-        let token = token(&m).await.ok().flatten().is_some();
+        let token = m.token().await.ok().flatten().is_some();
         let open = state.open.lock().unwrap().contains_key(&label(&name, None));
         let profiles = presence.iter().find(|p| p.name == name).map(|p| p.profiles.clone()).unwrap_or_default();
         out.push(MachineView { name, url: m.url, ssh: m.ssh, token, open, profiles });
@@ -212,7 +203,7 @@ pub fn watch(hub: prism_core::state::Hub) {
                 let name = m.name.trim().to_string();
                 let stale = tokens.get(&name).is_none_or(|(t, at)| t.is_none() && at.elapsed() > Duration::from_secs(60));
                 if stale {
-                    tokens.insert(name, (token(m).await.ok().flatten(), Instant::now()));
+                    tokens.insert(name, (m.token().await.ok().flatten(), Instant::now()));
                 }
             }
             // Every machine asked at once: one asleep (its 5 s timeout) holds none of the others back.
@@ -236,7 +227,7 @@ pub fn watch(hub: prism_core::state::Hub) {
                     tokens.remove(&name);
                 }
                 out.push(match r {
-                    Ok(s) => prism_core::state::MachinePresence { name, reachable: true, error: None, agents: s.agents, waiting: s.waiting, profiles: s.profiles },
+                    Ok(s) => prism_core::state::MachinePresence { name, reachable: true, error: None, agents: s.agents, waiting: s.waiting, profiles: s.profiles, phone: s.phone },
                     Err(e) => prism_core::state::MachinePresence { name, error: Some(format!("{e:#}")), ..Default::default() },
                 });
             }
@@ -277,7 +268,7 @@ pub async fn machine_connect(state: State<'_, Arc<Machines>>, window: WebviewWin
         Some(id) => (Target::local(prism_core::profile::engine_socket(id)), String::new()),
         None => {
             let m = find(&name)?;
-            let token = token(&m).await?.ok_or_else(|| format!("no token for {name}: pair this computer with it (prism peer pair there)"))?;
+            let token = m.token().await?.ok_or_else(|| format!("no token for {name}: pair this computer with it (prism peer pair there)"))?;
             (Target { url: m.url.clone(), token, profile, socket: None }, m.ssh)
         }
     };

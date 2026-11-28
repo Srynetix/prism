@@ -126,18 +126,19 @@ pub(super) async fn converse_peer(inner: Shared, socket: WebSocket, name: String
 /// `GET /peer/summary`: what a peer's status bar shows of this Prism, read every few seconds
 /// whether its window is open or not: its agents running, those waiting for you, longest first.
 /// The hub's, with its profiles (those relayed here, their agents and those waiting); a relayed
-/// profile's, its own only.
+/// profile's, its own only. `phone`: it serves a phone through the hub (`/peer/phone/*`), an older
+/// Prism does not say so.
 pub(super) async fn peer_summary(State(inner): State<Shared>, local: Option<Extension<Local>>, headers: HeaderMap) -> Response {
     if peer_of(&inner, &headers, local.is_some()).is_none() {
         return refuse(StatusCode::UNAUTHORIZED, tr("not a peer of this Prism"));
     }
     let mine = crate::relay::counts(&inner.hub.subscribe().borrow());
     if local.is_some() || inner.live().relay {
-        return Json(json!({ "agents": mine.agents, "waiting": mine.waiting_agents, "profiles": [] })).into_response();
+        return Json(json!({ "agents": mine.agents, "waiting": mine.waiting_agents, "profiles": [], "phone": true })).into_response();
     }
     let (profiles, waiting) = crate::relay::peer_profiles(&inner).await;
     let agents: u32 = profiles.iter().filter(|p| p.reachable).map(|p| p.agents).sum();
-    Json(json!({ "agents": agents, "waiting": waiting, "profiles": profiles })).into_response()
+    Json(json!({ "agents": agents, "waiting": waiting, "profiles": profiles, "phone": true })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -154,7 +155,7 @@ pub(super) async fn peer_tty(State(inner): State<Shared>, local: Option<Extensio
         return refuse(StatusCode::FORBIDDEN, tr("typing in a terminal from another Prism is off (Settings › General › Machines here)"));
     }
     let size = (q.cols.clamp(20, 500), q.rows.clamp(5, 300));
-    ws.max_message_size(1 << 20).on_upgrade(move |socket| watch(inner, socket, None, q.agent, Some(size), Some((size.0, size.1, name)), Some(token)))
+    ws.max_message_size(1 << 20).on_upgrade(move |socket| watch(inner, socket, Session::Hub, q.agent, Some(size), Some((size.0, size.1, name)), Some(token)))
 }
 
 /// What types to an agent or runs a command of its own: `[remote.peers] typing`.
@@ -217,6 +218,20 @@ pub(super) fn peer_allowed(rights: &prism_core::config::PeerRights, command: &st
     };
     anyhow::ensure!(on, "{}", tr!("{command}: [remote.peers] {what} is off on that computer", command = command, what = what));
     Ok(())
+}
+
+/// What `[remote.peers]` lets a phone of that computer's hub call (`machine_hub`), besides this
+/// Prism's own `[remote]` rights for a phone: its snapshot, its push, an agent's page, as a window
+/// reads; taking a terminal, `typing`; any other, as the window's (`peer_allowed`).
+pub(crate) fn phone_peer_allowed(rights: &prism_core::config::PeerRights, command: &str, args: &Value, class: Option<Class>) -> anyhow::Result<()> {
+    match command {
+        "get_snapshot" | "remote_push" | "agent_page_open" | "preview_open" => Ok(()),
+        "remote_control" => {
+            anyhow::ensure!(rights.typing, "{}", tr!("{command}: [remote.peers] {what} is off on that computer", command = command, what = "typing"));
+            Ok(())
+        }
+        _ => peer_allowed(rights, command, args, class),
+    }
 }
 
 #[derive(Deserialize)]

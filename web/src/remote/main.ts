@@ -27,6 +27,9 @@ document.addEventListener('click', (e) => {
   }
 })
 
+/** How long another profile's first snapshot may take before the page goes back to All. */
+const FIRST_SNAPSHOT = 15_000
+
 const target = document.getElementById('app')!
 let current: Record<string, unknown> | null = null
 
@@ -66,10 +69,14 @@ async function start() {
   await profiles.loadProfiles()
   // The modules' blocks of the profile it shows, before the views read the blocks.
   await (await import('../modules/modules.svelte')).loadModules(profiles.remoteBase())
-  useTransport(profiles.routed(openSocket(() => location.replace('/'), { base: profiles.remoteBase() })))
+  useTransport(profiles.routed(openSocket(() => location.replace('/'), { base: profiles.remoteBase(), foreign: profiles.fallBack })))
   profiles.openSides()
   const { connect } = await import('../live.svelte')
+  // Another profile's snapshot (relayed, another computer's) that does not come: back to All, the
+  // switcher there, not a black page.
+  const late = profiles.away() ? setTimeout(profiles.fallBack, FIRST_SNAPSHOT) : null
   await connect()
+  if (late) clearTimeout(late)
   const { initTheme, watchTheme } = await import('../theme.svelte')
   initTheme()
   // A theme saved from the phone's Settings, or on the computer: config.toml re-read, the snapshot says so.

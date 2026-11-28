@@ -89,6 +89,8 @@ Another computer's Prism — a server running `prism-server`, a second desktop o
 
 **Without opening it.** The status bar has a chip per machine: its agents, those waiting for you (every profile's), faded when out of reach; a click opens its window. An agent waiting there for a permission or its turn notifies here as one of yours would, quiet hours and the digest included, and counts in the menu bar.
 
+**From the phone.** A phone paired with this computer reaches the machines it is paired with too: each machine's profiles show in the phone's profile switcher under its name (`build-srv · Work`), in All with their waiting agents, and an agent waiting there wakes the phone. This computer relays it (`/m/<machine>/`): the phone pairs and unlocks here, your passkey confirms here what that machine asks, and the machine answers with its own rights for a phone (its Settings › Remote › Exposure) and what it lets this computer do (`[remote.peers]`), both, each profile of that machine its own. So the phone reaches it while this computer is on, its Prism open, and the way to the machine up (Tailscale, an SSH tunnel's end); out of reach, it shows faded. Revoked there (`prism peer remove`) or removed here, it closes on the phone. The dev servers' preview stays this computer's.
+
 ## The Config file page
 **Settings › General › Config file** shows the path of the file, with **Reveal in Finder**, **Open in editor** and **Reload** (read the file again after editing it by hand). You can always edit `config.toml` directly: it is the source of truth. If the file does not load, Prism still opens, and the error shows in **Alerts** and in Settings.
 

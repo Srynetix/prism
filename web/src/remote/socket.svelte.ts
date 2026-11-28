@@ -69,9 +69,10 @@ const SILENT = 30_000
  *
  * `base`: the profile it talks to (`/p/<profile>`, another profile's Prism through the hub,
  * `phone-profiles`); `state`: a socket of its own beside the page's (All: another profile's
- * snapshot), which says nothing to the page.
+ * snapshot), which says nothing to the page. `foreign`: the profile at `base` speaks another
+ * protocol (another computer's Prism, another version).
  */
-export function openSocket(onEnded: () => void, opts: { base?: string; state?: SocketState } = {}): Transport {
+export function openSocket(onEnded: () => void, opts: { base?: string; state?: SocketState; foreign?: () => void } = {}): Transport {
   const socketState = opts.state ?? ownState
   const side = !!opts.state
   let ws: WebSocket | null = null
@@ -128,8 +129,12 @@ export function openSocket(onEnded: () => void, opts: { base?: string; state?: S
       const m = JSON.parse(e.data as string)
       if (m.t === 'hello') {
         if (m.protocol !== PROTOCOL) {
-          // Another Prism answers: its page is the one to run.
-          if (!side) location.reload()
+          // Another Prism answers: its page is the one to run. Another profile's through the hub
+          // (another computer's, another version): this page is still the hub's, reloading it would
+          // loop; `foreign` goes back to the hub's.
+          if (side) return
+          if (opts.base && opts.foreign) opts.foreign()
+          else location.reload()
           return
         }
         socketState.hello = m

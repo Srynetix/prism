@@ -251,6 +251,15 @@ manager, a terminal, an app) stays on the desk or is not offered; the editor ope
 SSH when `ssh` is set. An agent's files downloaded (Files tab) are prepared there (a zip for
 several) and saved here, where the desk's dialog says, fetched once over the machine's remote.
 
+A phone paired with the desk reaches its machines too, through the desk (`/m/<machine>/`, and
+`/m/<machine>/p/<profile>/` for a profile relayed there): each machine's profiles show in the
+phone's switcher under its name, in All, and an agent waiting there wakes the phone (the desk reads
+it in the machine's summary). The desk checks the phone's session and passkey, as for a relayed
+profile, and calls the machine's `/peer/phone/` with its token; the machine answers as a relayed
+Prism, with its own `[remote]` rights for a phone and its `[remote.peers]` rights for the desk,
+both (a profile relayed there, its own). It needs the desk on, its Prism open and the way to the machine up; the token revoked there
+or the machine removed here, its sockets close. The dev servers' preview is the desk's only.
+
 ### Signing (macOS)
 
 Signed ad hoc, the app is refused at its first launch on another Mac: System Settings › Privacy &

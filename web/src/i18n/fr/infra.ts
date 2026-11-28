@@ -671,6 +671,8 @@ export default {
   'profile|All': 'Tous',
   'Open on the computer; its remote is not relayed here': 'Ouvert sur l’ordinateur ; son accès à distance ne passe pas par ici',
   'Closed on the computer': 'Fermé sur l’ordinateur',
+  'Another computer, out of reach': 'Un autre ordinateur, hors d’atteinte',
+  'Another computer: update its Prism to reach it from here': 'Un autre ordinateur : mettez à jour son Prism pour l’atteindre d’ici',
   'Home and Agents of every profile; the other views: {name}’s': 'Accueil et Agents de tous les profils ; les autres vues : celles de {name}',
   'Open launches its Prism on the computer, beside this one, confirmed by your passkey; it shows here once it answers, if its remote is relayed (Settings › Remote › Access › Tunnel relay).': 'Ouvrir lance son Prism sur l’ordinateur, à côté de celui-ci, confirmé par votre passkey ; il apparaît ici dès qu’il répond, si son accès à distance passe par ici (Réglages › Accès à distance › Accès › Tunnel relay).',
   '{n} stopped agent': '{n} agent arrêté',

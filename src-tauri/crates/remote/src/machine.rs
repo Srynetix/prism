@@ -108,12 +108,12 @@ impl Target {
     }
 
     /// `path` (`/peer/pair`) on the machine, over HTTPS or to a tunnel's end.
-    fn http(&self, path: &str) -> Result<String> {
+    pub(crate) fn http(&self, path: &str) -> Result<String> {
         Ok(format!("{}{path}", self.base()?.1))
     }
 
     /// `path` (`/peer/ws`) as a socket's request, the token in it.
-    fn request(&self, path: &str) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+    pub(crate) fn request(&self, path: &str) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
         let (secure, base) = self.base()?;
         let rest = base.split_once("://").map_or(base, |(_, r)| r);
         let ws = format!("{}://{rest}{path}", if secure { "wss" } else { "ws" });
@@ -159,6 +159,9 @@ pub struct Summary {
     /// Its profiles, the hub first (none from an older Prism).
     #[serde(default)]
     pub profiles: Vec<prism_core::state::MachineProfile>,
+    /// It serves a phone through this computer's hub (`/peer/phone/*`): not an older Prism.
+    #[serde(default)]
+    pub phone: bool,
 }
 
 /// The machine's summary, within a few seconds.

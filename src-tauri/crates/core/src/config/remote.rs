@@ -285,4 +285,13 @@ impl MachineConfig {
         let name: String = self.name.trim().chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
         format!("PRISM_MACHINE_TOKEN_{name}")
     }
+
+    /// Its token: from the environment (`token_env`) where no keychain is unlocked, as the other
+    /// tokens; otherwise the keychain's (of this profile).
+    pub async fn token(&self) -> anyhow::Result<Option<String>> {
+        if let Some(t) = std::env::var(self.token_env()).ok().filter(|t| !t.trim().is_empty()) {
+            return Ok(Some(t.trim().to_string()));
+        }
+        prism_base::platform::secret(&crate::profile::service(&self.token_service())).await
+    }
 }

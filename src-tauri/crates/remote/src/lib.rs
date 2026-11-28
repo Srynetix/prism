@@ -11,6 +11,7 @@ pub mod away;
 mod awake;
 mod download;
 pub mod machine;
+mod machine_hub;
 mod modules;
 mod pages;
 pub mod peers;
@@ -86,6 +87,18 @@ pub trait Host: Send + Sync + 'static {
     fn open_profile(&self, id: &str) -> Result<()> {
         bail!(tr!("unknown profile {id}", id = id))
     }
+    /// Machine `name` of `[[machines]]`, for a phone reaching it through this hub
+    /// (`machine_hub`): its address and token; none, not one of them or not paired.
+    fn machine(&self, _name: &str) -> BoxFuture<'static, Option<MachineLink>> {
+        Box::pin(async { None })
+    }
+}
+
+/// Another computer's Prism as this one reaches it (`[[machines]]`): its address, its token.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MachineLink {
+    pub url: String,
+    pub token: String,
 }
 
 /// A notice of the chains or the inbox: a toast for `ms`, and a notification of the system.
@@ -164,6 +177,8 @@ struct Inner {
     pages: Mutex<HashMap<String, pages::Open>>,
     /// A computer's pairing under way (`peers`).
     peer_pairing: Mutex<Option<peers::Pairing>>,
+    /// The machines phones reach through this hub, as the host gave them last (`machine_hub`).
+    machine_links: Mutex<HashMap<String, (std::time::Instant, MachineLink)>>,
 }
 
 /// Each lock taken even after a panic while it was held: the state it guards stays usable, where
@@ -312,6 +327,7 @@ impl Remote {
             downloads: Default::default(),
             pages: Default::default(),
             peer_pairing: Default::default(),
+            machine_links: Default::default(),
         };
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -693,25 +709,50 @@ impl Remote {
 /// subscribed (`[remote] push`) that has no page open: at most one a minute per phone. Relayed,
 /// the hub is told, which wakes them (`relay`).
 async fn wake_phones(inner: Arc<Inner>) {
-    use prism_core::state::SessionStatus::{NeedsYou, WaitingTool};
     let mut rx = inner.hub.subscribe();
-    let waiting = |s: &prism_core::state::Snapshot| -> HashMap<String, String> { s.agents.iter().filter(|a| matches!(a.status, WaitingTool | NeedsYou)).map(|a| (a.id.clone(), a.title.clone())).collect() };
-    let mut before = waiting(&rx.borrow_and_update());
+    // By profile and agent: this Prism's, and the machines' a phone reaches through it
+    // (`machine_hub`, as their summaries say), a permission or a question.
+    let mut seen = Seen::new();
+    let mut before = waits(&inner.profile, &rx.borrow_and_update(), &Waits::new(), &mut seen);
     loop {
         if rx.changed().await.is_err() {
             return;
         }
-        let now_waiting = waiting(&rx.borrow_and_update());
-        let started = now_waiting.iter().find(|(id, _)| !before.contains_key(*id)).map(|(id, title)| (id.clone(), title.clone()));
+        let now_waiting = waits(&inner.profile, &rx.borrow_and_update(), &before, &mut seen);
+        let started = now_waiting.iter().find(|(k, (_, fresh))| !fresh && !before.contains_key(*k)).map(|(k, (title, _))| (k.clone(), title.clone()));
         before = now_waiting;
-        let Some((agent, title)) = started else { continue };
-        let wake = relay::Wake { profile: inner.profile.clone(), agent, title, text: None, at: Utc::now() };
+        let Some(((profile, agent), title)) = started else { continue };
+        let wake = relay::Wake { profile, agent, title, text: None, at: Utc::now() };
         if inner.live().relay {
             relay::tell_hub(&inner, &wake).await;
         } else {
             inner.wake(wake).await;
         }
     }
+}
+
+/// Agents waiting for a permission or a question, by profile and agent: their title, and whether
+/// it came with its machine read for the first time (already waiting then: nothing started).
+type Waits = HashMap<(String, String), (String, bool)>;
+/// The machines whose summary was read once.
+type Seen = std::collections::HashSet<String>;
+
+/// What waits now: this Prism's agents, and those of the machines a phone reaches through it. A
+/// machine out of reach keeps what it had (back, its agents still waiting did not start again); one
+/// read for the first time (Prism starting) brings what already waited, not something new.
+fn waits(own: &str, s: &prism_core::state::Snapshot, before: &Waits, seen: &mut Seen) -> Waits {
+    use prism_core::state::SessionStatus::{NeedsYou, WaitingTool};
+    let mut out: Waits = s.agents.iter().filter(|a| matches!(a.status, WaitingTool | NeedsYou)).map(|a| ((own.to_string(), a.id.clone()), (a.title.clone(), false))).collect();
+    for m in &s.machines {
+        let mine = |profile: &str| profile == machine_hub::profile_id(&m.name, None) || profile.starts_with(&format!("{}/", machine_hub::profile_id(&m.name, None)));
+        if !m.reachable {
+            out.extend(before.iter().filter(|((p, _), _)| mine(p)).map(|(k, v)| (k.clone(), v.clone())));
+            continue;
+        }
+        let fresh = seen.insert(m.name.clone());
+        out.extend(m.waiting.iter().filter(|w| matches!(w.status.as_str(), "waiting_tool" | "needs_you")).map(|w| ((machine_hub::profile_id(&m.name, w.profile.as_deref()), w.id.clone()), (w.title.clone(), fresh))));
+    }
+    out
 }
 
 impl Inner {
@@ -789,6 +830,37 @@ impl Inner {
         }
         self.hub.set_watching(on);
         self.publish();
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use prism_core::state::{MachinePresence, Snapshot, WaitingAgent};
+
+    use super::{waits, Seen, Waits};
+
+    fn snap(reachable: bool, ids: &[&str]) -> Snapshot {
+        let waiting = ids.iter().map(|id| WaitingAgent { id: id.to_string(), title: "t".into(), status: "needs_you".into(), profile: None }).collect();
+        Snapshot { machines: vec![MachinePresence { name: "far".into(), reachable, waiting, ..Default::default() }], ..Default::default() }
+    }
+
+    fn started(now: &Waits, before: &Waits) -> Vec<String> {
+        let mut v: Vec<String> = now.iter().filter(|(k, (_, fresh))| !fresh && !before.contains_key(*k)).map(|(k, _)| k.1.clone()).collect();
+        v.sort();
+        v
+    }
+
+    /// A machine's agent waits once: not again when the machine comes back from out of reach, nor
+    /// when it is read for the first time; a new one does.
+    #[test]
+    fn a_machines_wait_wakes_the_phone_once() {
+        let mut seen = Seen::new();
+        let mut before = waits("default", &Snapshot::default(), &Waits::new(), &mut seen);
+        for (s, expected) in [(snap(true, &["a"]), vec![]), (snap(false, &[]), vec![]), (snap(true, &["a"]), vec![]), (snap(true, &["a", "b"]), vec!["b".to_string()])] {
+            let now = waits("default", &s, &before, &mut seen);
+            assert_eq!(started(&now, &before), expected);
+            before = now;
+        }
     }
 }
 
