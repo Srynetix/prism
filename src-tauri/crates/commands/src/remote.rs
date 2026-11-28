@@ -467,6 +467,15 @@ impl prism_remote::Host for Host {
         Box::pin(prism_core::profile::list())
     }
 
+    fn machine(&self, name: &str) -> BoxFuture<'static, Option<prism_remote::MachineLink>> {
+        let name = name.to_string();
+        Box::pin(async move {
+            let m = crate::config::load(&crate::config_path()).ok()?.machines.into_iter().find(|m| !m.name.trim().is_empty() && m.name.trim() == name)?;
+            let token = m.token().await.ok().flatten()?;
+            Some(prism_remote::MachineLink { url: m.url, token })
+        })
+    }
+
     fn open_profile(&self, id: &str) -> Result<()> {
         prism_core::profile::launch(id)
     }

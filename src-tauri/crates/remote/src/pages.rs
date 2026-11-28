@@ -80,6 +80,11 @@ pub fn page_csp(own: &str, connect: &str) -> String {
 
 /// `GET /page/<token>/<path>`: the file, as `prismfile:` would serve it, in its sandbox.
 pub(crate) async fn serve(State(inner): State<Shared>, req: Request) -> Response {
+    // Through another computer's hub (`machine_hub`): framed by its page, under this Prism's path there.
+    let far = crate::server::phone_peer(&inner, req.headers()).map(|_| {
+        let h = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+        (h(crate::relay::ORIGIN), h(crate::relay::BASE))
+    });
     // The path as sent, percent-encoded: the agents' side decodes it once.
     let rest = req.uri().path().strip_prefix("/page/").unwrap_or_default();
     let (token, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -93,12 +98,16 @@ pub(crate) async fn serve(State(inner): State<Shared>, req: Request) -> Response
     };
     let Some(target) = target else { return (StatusCode::NOT_FOUND, "no such page, or no longer: open it again from Prism").into_response() };
     // Relayed: framed by the hub's page, under this profile's path there (`relay`).
-    let origin = {
-        let live = inner.live();
-        if live.relay { live.hub_origin.clone() } else { live.party.as_ref().map(|p| p.origin.clone()) }
-    }
-    .unwrap_or_default();
-    let base = inner.base();
+    let (origin, base) = match far {
+        Some((origin, at)) => (origin, format!("{at}{}", inner.base())),
+        None => {
+            let origin = {
+                let live = inner.live();
+                if live.relay { live.hub_origin.clone() } else { live.party.as_ref().map(|p| p.origin.clone()) }
+            };
+            (origin.unwrap_or_default(), inner.base())
+        }
+    };
     let host = inner.host.clone();
     let served = tokio::task::spawn_blocking(move || host.page(&target)).await.unwrap_or_else(|e| Err((500, e.to_string())));
     let mut res = match served {

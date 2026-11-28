@@ -82,6 +82,7 @@ pub fn router(inner: Shared, relayed: bool) -> Router {
         .route("/relay/peer/answer", post(crate::pair::peer_answer))
         .route("/relay/peer/cancel", post(crate::pair::peer_cancel))
         .route("/p/{id}/{*rest}", axum::routing::any(crate::relay::proxy))
+        .route("/m/{name}/{*rest}", axum::routing::any(crate::machine_hub::to_machine))
         .route("/api/pair/claim", post(pair_claim))
         .route("/api/pair/finish", post(pair_finish))
         .route("/api/pair/state", post(pair_state))
@@ -100,6 +101,8 @@ pub fn router(inner: Shared, relayed: bool) -> Router {
         .route("/peer/summary", get(peer_summary))
         .route("/peer/download/{token}", get(crate::download::serve_peer))
         .route("/peer/p/{id}/{*rest}", axum::routing::any(crate::relay::peer_proxy))
+        // A phone of another computer's hub (`machine_hub`): its token, then the phone's routes.
+        .route("/peer/phone/{*rest}", axum::routing::any(crate::machine_hub::from_peer))
         .route("/peer/pair", post(peer_pair))
         .route("/peer/pair/state", post(peer_pair_state))
         .fallback(get(asset))
@@ -152,6 +155,18 @@ pub fn local_router(inner: Shared) -> Router {
         .with_state(inner)
 }
 
+/// The phone's routes, for a phone of another computer's hub (`machine_hub`), which checked its
+/// token and set it as `PeerToken`: its socket, terminals, downloads, agents' pages, modules.
+pub(crate) fn phone_router(inner: Shared) -> Router {
+    Router::new()
+        .route("/api/ws", get(socket))
+        .route("/api/tty", get(tty))
+        .route("/api/download/{token}", get(crate::download::serve))
+        .route("/page/{*rest}", get(crate::pages::serve))
+        .route("/modules/{*rest}", get(crate::modules::serve))
+        .with_state(inner)
+}
+
 fn refuse(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "error": why }))).into_response()
 }
@@ -173,7 +188,9 @@ async fn guard(State(inner): State<Shared>, req: Request, next: Next) -> Respons
         if !crate::relay::trusted(&inner, req.headers()) {
             return refuse(StatusCode::FORBIDDEN, "not the relay");
         }
+        // Not the origin of another computer's hub, which a phone of its comes through (`machine_hub`).
         if live.relay
+            && crate::relay::peer_name(req.headers()).is_none()
             && let Some(origin) = req.headers().get(crate::relay::ORIGIN).and_then(|h| h.to_str().ok()).filter(|o| !o.is_empty())
             && live.hub_origin.as_deref() != Some(origin)
         {
@@ -210,7 +227,7 @@ async fn guard(State(inner): State<Shared>, req: Request, next: Next) -> Respons
     let path = relayed_path(req.uri().path()).to_string();
     let changes = req.method() != Method::GET || matches!(path.as_str(), "/api/ws" | "/api/tty");
     // A peer is no browser: its token is sent by hand, never by a page another site opens.
-    let peer = path.starts_with("/peer/");
+    let peer = peer_route;
     if changes && !peer && headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) != Some(party.origin.as_str()) {
         return refuse(StatusCode::FORBIDDEN, "another origin");
     }
@@ -235,9 +252,21 @@ async fn guard(State(inner): State<Shared>, req: Request, next: Next) -> Respons
     res
 }
 
-/// `/p/<profile>/<rest>` as `/<rest>`; any other path as it is.
+/// A relayed profile's or machine's path as its Prism sees it: `/p/<profile>/<rest>`,
+/// `/m/<machine>/<rest>` and `/m/<machine>/p/<profile>/<rest>` as `/<rest>`; on that machine,
+/// `/peer/phone/<rest>` and `/peer/phone/p/<profile>/<rest>` too. Any other path as it is.
 fn relayed_path(path: &str) -> &str {
-    path.strip_prefix("/p/").and_then(|rest| rest.find('/').map(|i| &rest[i..])).unwrap_or(path)
+    let skip = |p: &'static str, path: &str| -> Option<usize> { path.strip_prefix(p).and_then(|rest| rest.find('/')).map(|i| p.len() + i) };
+    let mut at = 0;
+    if let Some(n) = path.strip_prefix("/peer/phone").filter(|r| r.starts_with('/')).map(|_| "/peer/phone".len()) {
+        at = n;
+    } else if let Some(n) = skip("/m/", path) {
+        at = n;
+    }
+    if let Some(n) = skip("/p/", &path[at..]) {
+        at += n;
+    }
+    &path[at..]
 }
 
 /// The page and its files, from the app's bundle. Any page path is the page: it routes itself.
@@ -316,9 +345,21 @@ fn with_session(mut res: Response, session: &str, max_hours: i64) -> Response {
     res
 }
 
+/// A request a hub let in, which checked the phone: this computer's (`relay`, tunnel relay), or
+/// another computer's through its token (`machine_hub`, which set this Prism's secret and that
+/// computer's name on it). Its phone's id, name and confirmations are that hub's word.
+pub(crate) fn relayed(inner: &Inner, headers: &HeaderMap) -> bool {
+    inner.live().relay || (crate::relay::peer_name(headers).is_some() && crate::relay::trusted(inner, headers))
+}
+
+/// The computer whose hub a phone came through (`machine_hub`): its name, as this computer's peer.
+pub(crate) fn phone_peer(inner: &Inner, headers: &HeaderMap) -> Option<String> {
+    if relayed(inner, headers) { crate::relay::peer_name(headers) } else { None }
+}
+
 /// The phone a request's session belongs to, if it is open. Relayed: the one the hub let in.
 pub(crate) fn device_of(inner: &Inner, headers: &HeaderMap) -> Option<String> {
-    if inner.live().relay {
+    if relayed(inner, headers) {
         return headers.get(crate::relay::DEVICE).and_then(|h| h.to_str().ok()).filter(|d| !d.is_empty()).map(String::from);
     }
     let token = cookie_of(headers)?;
@@ -427,20 +468,60 @@ async fn session(State(inner): State<Shared>, headers: HeaderMap) -> Response {
     Json(json!({ "device": name, "paired": !auth.devices().is_empty(), "protocol": PROTOCOL })).into_response()
 }
 
-/// The session a socket lives as long as: the phone's here; relayed, none (the hub watches it).
-fn session_of(inner: &Inner, headers: &HeaderMap) -> Option<Option<String>> {
-    if inner.live().relay { Some(None) } else { cookie_of(headers).map(Some) }
+/// What a phone's socket lives as long as.
+#[derive(Clone)]
+pub(crate) enum Session {
+    /// Its session here (the cookie's).
+    Phone(String),
+    /// Relayed by this computer's hub, which watches it.
+    Hub,
+    /// Through another computer's hub (`machine_hub`): its token here.
+    Peer(String),
 }
 
-/// A socket's session still open (relayed: the hub closes it otherwise).
-fn alive(inner: &Inner, session: &Option<String>) -> bool {
-    session.as_ref().is_none_or(|t| inner.auth().alive(t, Utc::now()))
+impl Session {
+    /// Still open.
+    fn alive(&self, inner: &Inner) -> bool {
+        match self {
+            Session::Phone(t) => inner.auth().alive(t, Utc::now()),
+            Session::Hub => true,
+            Session::Peer(t) => crate::peers::check(&inner.dir, t).is_some(),
+        }
+    }
+    /// Still open, and renewed by a message of the phone's.
+    fn renew(&self, inner: &Inner) -> bool {
+        match self {
+            Session::Phone(t) => inner.auth().check(t, Utc::now()).is_some(),
+            other => other.alive(inner),
+        }
+    }
 }
 
-async fn socket(State(inner): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    let (Some(session), Some(device)) = (session_of(&inner, &headers), device_of(&inner, &headers)) else { return refuse(StatusCode::UNAUTHORIZED, tr("no session")) };
+/// The token of the computer whose hub a phone came through, checked (`machine_hub`).
+#[derive(Clone)]
+pub(crate) struct PeerToken(pub(crate) String);
+
+/// The session a socket lives as long as: the phone's here; relayed, the hub's to watch; through
+/// another computer's hub, its token.
+fn session_of(inner: &Inner, headers: &HeaderMap, peer: Option<&PeerToken>) -> Option<Session> {
+    if let Some(t) = peer {
+        return Some(Session::Peer(t.0.clone()));
+    }
+    if relayed(inner, headers) { Some(Session::Hub) } else { cookie_of(headers).map(Session::Phone) }
+}
+
+async fn socket(State(inner): State<Shared>, peer: Option<Extension<PeerToken>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let (Some(session), Some(device)) = (session_of(&inner, &headers, peer.as_deref()), device_of(&inner, &headers)) else { return refuse(StatusCode::UNAUTHORIZED, tr("no session")) };
     let name = crate::relay::device_name(&inner, &headers, &device);
-    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| converse(inner, socket, session, device, name))
+    let via = Via { relayed: relayed(&inner, &headers), peer: phone_peer(&inner, &headers) };
+    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| converse(inner, socket, session, device, name, via))
+}
+
+/// How a phone's socket came: through a hub (its confirmations the hub's word), and through
+/// another computer's (`machine_hub`, whose `[remote.peers]` rights apply here too).
+struct Via {
+    relayed: bool,
+    peer: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -467,7 +548,7 @@ pub(crate) enum Proof {
 
 /// A phone's page connected: the snapshot then its changes, its calls answered, until its
 /// session ends or it goes.
-async fn converse(inner: Shared, socket: WebSocket, token: Option<String>, device: String, name: String) {
+async fn converse(inner: Shared, socket: WebSocket, session: Session, device: String, name: String, via: Via) {
     inner.connect(&device, true);
     let (mut tx, mut rx) = socket.split();
     let (out, mut queue) = tokio::sync::mpsc::channel::<Message>(64);
@@ -491,28 +572,37 @@ async fn converse(inner: Shared, socket: WebSocket, token: Option<String>, devic
 
     // The snapshot: whole first, then its changes; ended with the session.
     let snaps = {
-        let token = token.clone();
-        snapshots(inner.clone(), out.clone(), move |inner| alive(inner, &token), |inner| inner.live().mail)
+        let session = session.clone();
+        snapshots(inner.clone(), out.clone(), move |inner| session.alive(inner), |inner| inner.live().mail)
     };
 
     let calls = Arc::new(tokio::sync::Semaphore::new(MAX_CALLS));
     while let Some(Ok(msg)) = rx.next().await {
         // Each message renews the session; an ended one closes the socket.
-        if token.as_ref().is_some_and(|t| inner.auth().check(t, Utc::now()).is_none()) {
+        if !session.renew(&inner) {
             let _ = out.send(Message::Close(Some(axum::extract::ws::CloseFrame { code: 4401, reason: "session ended".into() }))).await;
             break;
         }
         let Message::Text(body) = msg else { continue };
         let Ok(FromPage::Call { id, command, args, assertion, confirmed }) = serde_json::from_str::<FromPage>(&body) else { continue };
         // Relayed, only the hub's word confirms; a phone's own `confirmed` never counts here.
-        let proof = if inner.live().relay { Proof::Relayed(confirmed) } else { Proof::Phone(assertion) };
+        let proof = if via.relayed { Proof::Relayed(confirmed) } else { Proof::Phone(assertion) };
         let Ok(permit) = calls.clone().try_acquire_owned() else {
             let _ = out.send(text(json!({ "t": "result", "id": id, "error": "too many calls at once" }))).await;
             continue;
         };
-        let (inner, out, name, device) = (inner.clone(), out.clone(), name.clone(), device.clone());
+        let (inner, out, name, device, peer) = (inner.clone(), out.clone(), name.clone(), device.clone(), via.peer.clone());
         tokio::spawn(async move {
-            let reply = match call(&inner, &device, &name, command, args, proof).await {
+            // Through another computer's hub: what this Prism lets that computer do, too.
+            let allowed = match &peer {
+                Some(_) => phone_peer_allowed(&inner.live().peers, &command, &args, inner.host.class(&command, &args)),
+                None => Ok(()),
+            };
+            let answer = match allowed {
+                Ok(()) => call(&inner, &device, &name, command, args, proof).await,
+                Err(e) => Err(e),
+            };
+            let reply = match answer {
                 Ok(Reply::Value(v)) => json!({ "t": "result", "id": id, "ok": v }),
                 Ok(Reply::StepUp(s)) => json!({ "t": "result", "id": id, "stepUp": s }),
                 Err(e) => json!({ "t": "result", "id": id, "error": format!("{e:#}") }),

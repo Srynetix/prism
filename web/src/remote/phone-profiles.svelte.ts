@@ -11,6 +11,10 @@ import { NO_BOOT } from './switched'
  * reached at `/p/<profile>/`. The phone shows one profile at a time (its tabs, its views), or All:
  * the hub's views, with the agents waiting in every profile on Home and the agents of all of them
  * under Agents. The choice is the phone's own, kept in it; switching reloads the page there.
+ *
+ * Another computer this one is paired with (`[[machines]]`, `prism_remote::machine_hub`) lists its
+ * profiles too, under its name, served by the hub at `/m/<machine>/` (`base`): its Prism answers,
+ * the hub checks the phone.
  */
 export interface PhoneProfile {
   id: string
@@ -25,7 +29,17 @@ export interface PhoneProfile {
   reachable: boolean
   agents: number
   waiting: number
+  /** Another computer's (`[[machines]]` on the computer): its name. */
+  machine?: string
+  /** Where the hub serves it: `/m/<machine>`, `/m/<machine>/p/<profile>`. */
+  base?: string
 }
+
+/** Where a profile other than the hub's is served: its own path, or `/p/<id>`. */
+export const baseOf = (p: PhoneProfile) => p.base ?? `/p/${p.id}`
+
+/** Another computer's profiles named with it: `build-srv · Work`. */
+export const named = (list: PhoneProfile[]): PhoneProfile[] => list.map((p) => (p.machine && !p.name.startsWith(`${p.machine} · `) ? { ...p, name: `${p.machine} · ${p.name}` } : p))
 
 /** The choice that shows every profile at once. */
 export const ALL = 'all'
@@ -47,7 +61,7 @@ export const several = () => phoneProfiles.list.length > 1
 /** The profile shown: the hub's in All. */
 export const shown = (): PhoneProfile | null => phoneProfiles.list.find((p) => p.id === (phoneProfiles.choice === ALL ? phoneProfiles.own : phoneProfiles.choice)) ?? null
 
-/** Where the profile shown is served: `` for the hub's, `/p/<id>` for a relayed one. */
+/** Where the profile shown is served: `` for the hub's, `/p/<id>` for a relayed one, `/m/<machine>…` for another computer's. */
 let base = ''
 export const remoteBase = () => base
 
@@ -76,7 +90,7 @@ export async function loadProfiles(): Promise<void> {
   const r = await api<{ own: string; profiles: PhoneProfile[] }>('/api/profiles').catch(() => null)
   if (!r) return
   phoneProfiles.own = r.own
-  phoneProfiles.list = r.profiles
+  phoneProfiles.list = named(r.profiles)
   // The hub's own agent woke the phone in All: All stays (it shows the hub's agents).
   const kept = read()
   const asked = new URLSearchParams(location.search).get('profile')
@@ -84,13 +98,13 @@ export async function loadProfiles(): Promise<void> {
   const p = r.profiles.find((x) => x.id === wanted)
   phoneProfiles.choice = wanted === ALL || !p || !p.reachable ? ALL : wanted
   if (asked) keep(phoneProfiles.choice)
-  base = p && !p.hub && p.reachable ? `/p/${p.id}` : ''
+  base = p && !p.hub && p.reachable ? baseOf(p) : ''
 }
 
 /** Read again (the switcher opened, every while on Home): which answer, their counts. */
 export async function refreshProfiles(): Promise<void> {
   const r = await api<{ own: string; profiles: PhoneProfile[] }>('/api/profiles').catch(() => null)
-  if (r) phoneProfiles.list = r.profiles
+  if (r) phoneProfiles.list = named(r.profiles)
 }
 
 /**
@@ -127,7 +141,7 @@ export function openSides() {
   for (const p of phoneProfiles.list) {
     if (p.hub || !p.reachable || phoneProfiles.sides[p.id]) continue
     const state = $state<SocketState>({ connected: false, away: false, hello: null, ended: false, error: null })
-    const transport = openSocket(() => {}, { base: `/p/${p.id}`, state })
+    const transport = openSocket(() => {}, { base: baseOf(p), state })
     phoneProfiles.sides[p.id] = { snap: null, state, transport }
     void transport.listen<Snapshot>('snapshot', (e) => {
       const side = phoneProfiles.sides[p.id]
@@ -171,6 +185,7 @@ export function previewProfiles(snap: Snapshot | null) {
     { id: 'default', name: 'Work', color: 'amber', hub: true, open: true, reachable: true, agents: snap?.agents?.length ?? 0, waiting: 1 },
     { id: 'perso', name: 'Perso', color: 'pink', hub: false, open: true, reachable: true, agents: 2, waiting: 1 },
     { id: 'lab', name: 'Lab', color: 'teal', hub: false, open: false, reachable: false, agents: 0, waiting: 0 },
+    ...named([{ id: '@build-srv', name: 'Server', color: 'blue', hub: false, open: false, reachable: false, agents: 0, waiting: 0, machine: 'build-srv', base: '/m/build-srv' }]),
   ]
   const wanted = read() ?? ALL
   phoneProfiles.choice = phoneProfiles.list.some((p) => p.id === wanted && p.reachable) ? wanted : ALL

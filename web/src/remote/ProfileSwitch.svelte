@@ -10,7 +10,7 @@
    * The header's profile switcher (several profiles on the computer, `phone-profiles`): the profile
    * shown, its initial on its color, or the badges of All; a tap opens the sheet of choices: All,
    * then each profile with what it is doing, a closed one with Open (its Prism launched on the computer
-   * beside this one, confirmed by the passkey).
+   * beside this one, confirmed by the passkey); another computer's under its name, faded out of reach.
    */
   let open = $state(false)
   let opening = $state<string | null>(null)
@@ -44,7 +44,7 @@
   const status = (p: PhoneProfile) =>
     p.reachable
       ? [tn(p.agents, '{n} agent', '{n} agents'), p.waiting ? tn(p.waiting, '{n} waiting', '{n} waiting') : ''].filter(Boolean).join(' · ')
-      : p.open ? t('Open on the computer; its remote is not relayed here') : t('Closed on the computer')
+      : p.machine ? t('Another computer, out of reach') : p.open ? t('Open on the computer; its remote is not relayed here') : t('Closed on the computer')
 </script>
 
 {#snippet badge(p: PhoneProfile, big = false)}
@@ -75,7 +75,7 @@
           <span class="b"><b>{p.name}</b><small>{status(p)}</small></span>
           {#if !all && current?.id === p.id}<span class="chk">✓</span>{/if}
         </button>
-        {#if !p.open}<button class="btn sm open" class:busy={opening === p.id} disabled={opening === p.id} onclick={() => start(p)}>{opening === p.id ? t('Opening…') : t('Open')}</button>{/if}
+        {#if !p.open && !p.machine}<button class="btn sm open" class:busy={opening === p.id} disabled={opening === p.id} onclick={() => start(p)}>{opening === p.id ? t('Opening…') : t('Open')}</button>{/if}
       </div>
     {/each}
     <p class="note">{t('Open launches its Prism on the computer, beside this one, confirmed by your passkey; it shows here once it answers, if its remote is relayed (Settings › Remote › Access › Tunnel relay).')}</p>

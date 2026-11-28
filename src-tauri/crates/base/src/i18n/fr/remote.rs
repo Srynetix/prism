@@ -80,6 +80,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("this profile is reached through another one's remote: pair the computer there", "ce profil passe par l’accès à distance d’un autre : appairez l’ordinateur là-bas"),
     ("this profile’s Prism is closed, or its remote is not relayed here", "le Prism de ce profil est fermé, ou son accès à distance ne passe pas par ici"),
     ("this profile’s Prism does not answer", "le Prism de ce profil ne répond pas"),
+    ("no such machine here, or this computer is not paired with it", "aucune machine de ce nom ici, ou cet ordinateur n’est pas appairé avec elle"),
+    ("this machine's address is not https, nor http to this computer", "l’adresse de cette machine n’est ni en https, ni en http vers cet ordinateur"),
+    ("this machine is out of reach", "cette machine est hors d’atteinte"),
+    ("the dev servers' preview is not for another computer's", "l’aperçu des serveurs de dev ne vaut pas pour ceux d’un autre ordinateur"),
     ("actions from a phone are off (Settings › Remote › Exposure)", "les actions depuis un téléphone sont désactivées (Réglages › Accès à distance › Exposition)"),
     // machines
     ("{command} is not answered from another Prism", "{command} n’est pas accepté depuis un autre Prism"),

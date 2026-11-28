@@ -36,6 +36,8 @@ sha2.workspace = true
 tokio.workspace = true
 # Another Prism reached over HTTPS (`machine`): the system's roots, as the browser's.
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+hyper = { version = "1", default-features = false }
+tower-service = "0.3"
 tracing.workspace = true
 ts-rs = { workspace = true, optional = true }
 url = "2"

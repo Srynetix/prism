@@ -66,6 +66,9 @@ pub(crate) const DEVICE_NAME: &str = "x-prism-device-name";
 pub(crate) const ORIGIN: &str = "x-prism-origin";
 /// The peer the hub let in (`peers`): its name (percent-encoded).
 pub(crate) const PEER: &str = "x-prism-peer";
+/// Where another computer's hub serves this Prism to its phones (`/m/<machine>`, `machine_hub`):
+/// the start of an agent's page's address there.
+pub(crate) const BASE: &str = "x-prism-base";
 
 /// An agent that started waiting, here or in a relayed profile: what a woken phone says.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,10 +159,15 @@ pub(crate) fn trusted(inner: &Inner, headers: &HeaderMap) -> bool {
 }
 
 /// The phone's name, as the hub sent it to a relayed Prism, or as this one knows it.
+/// Through another computer's hub (`machine_hub`), with that computer's name.
 pub(crate) fn device_name(inner: &Inner, headers: &HeaderMap, device: &str) -> String {
-    if inner.live().relay {
+    if server::relayed(inner, headers) {
         let raw = headers.get(DEVICE_NAME).and_then(|h| h.to_str().ok()).unwrap_or_default();
-        return url::form_urlencoded::parse(format!("n={raw}").as_bytes()).find(|(k, _)| k == "n").map(|(_, v)| v.into_owned()).unwrap_or_default();
+        let name = url::form_urlencoded::parse(format!("n={raw}").as_bytes()).find(|(k, _)| k == "n").map(|(_, v)| v.into_owned()).unwrap_or_default();
+        return match server::phone_peer(inner, headers) {
+            Some(peer) if !name.ends_with(&format!(" · {peer}")) => format!("{name} · {peer}"),
+            _ => name,
+        };
     }
     inner.auth().devices().iter().find(|d| d.id == device).map(|d| d.name.clone()).unwrap_or_default()
 }
@@ -312,7 +320,7 @@ pub(crate) async fn peer_proxy(State(inner): State<Shared>, UrlPath((id, rest)):
 
 /// A peer's socket and the relayed Prism's, joined as they are; its token checked here every few
 /// seconds: revoked, both close.
-async fn pipe_peer(inner: Shared, ours: WebSocket, theirs: Upstream, name: String, token: String, main: bool) {
+pub(crate) async fn pipe_peer(inner: Shared, ours: WebSocket, theirs: Upstream, name: String, token: String, main: bool) {
     let seen = format!("{}{name}", crate::peers::CONNECTED);
     if main {
         inner.connect(&seen, true);
@@ -382,7 +390,29 @@ pub(crate) async fn profiles(State(inner): State<Shared>, headers: HeaderMap) ->
         let s = s.unwrap_or_default();
         out.push(json!({ "id": p.id, "name": p.name, "color": p.color, "hub": p.id == inner.profile, "open": p.id == inner.profile || p.open, "reachable": reachable, "agents": if reachable { s.agents as u32 } else { p.agents }, "waiting": s.waiting }));
     }
+    out.extend(machine_profiles(&inner.hub.subscribe().borrow()));
     Json(json!({ "own": inner.profile, "profiles": out })).into_response()
+}
+
+/// The machines this computer is paired with (`Snapshot::machines`, `machine_hub`), each profile
+/// of theirs as the switcher shows it: under its machine's name, served at `/m/<machine>/…`.
+pub(crate) fn machine_profiles(snap: &prism_core::state::Snapshot) -> Vec<Value> {
+    use crate::machine_hub::{base_of, profile_id};
+    let mut out = Vec::new();
+    for m in &snap.machines {
+        let at = base_of(&m.name);
+        if m.profiles.is_empty() {
+            let waiting = m.waiting.len();
+            out.push(json!({ "id": profile_id(&m.name, None), "name": m.name, "color": "", "hub": false, "open": m.reachable, "reachable": m.reachable, "agents": m.agents, "waiting": waiting, "machine": m.name, "base": at }));
+            continue;
+        }
+        for p in &m.profiles {
+            let reachable = m.reachable && p.reachable;
+            let (id, base) = if p.hub { (profile_id(&m.name, None), at.clone()) } else { (profile_id(&m.name, Some(&p.id)), format!("{at}/p/{}", url::form_urlencoded::byte_serialize(p.id.as_bytes()).collect::<String>())) };
+            out.push(json!({ "id": id, "name": p.name, "color": p.color, "hub": false, "open": reachable, "reachable": reachable, "agents": p.agents, "waiting": p.waiting, "machine": m.name, "base": base }));
+        }
+    }
+    out
 }
 
 #[derive(Deserialize)]
@@ -425,8 +455,9 @@ pub(crate) async fn last_wake(State(inner): State<Shared>, headers: HeaderMap) -
     let wake = lock(&inner.last_wake).clone().filter(|w| Utc::now() - w.at < WAKE_KEPT);
     let Some(w) = wake else { return Json(json!({})).into_response() };
     let profiles = inner.host.profiles().await;
-    let name = profiles.iter().find(|p| p.id == w.profile).map(|p| p.name.clone());
-    Json(json!({ "profile": w.profile, "name": if profiles.len() > 1 { name } else { None }, "own": w.profile == inner.profile, "agent": w.agent, "title": w.title, "text": w.text })).into_response()
+    let machines = machine_profiles(&inner.hub.subscribe().borrow());
+    let name = profiles.iter().find(|p| p.id == w.profile).map(|p| p.name.clone()).or_else(|| machines.iter().find(|m| m["id"] == w.profile.as_str()).map(|m| format!("{} · {}", m["machine"].as_str().unwrap_or_default(), m["name"].as_str().unwrap_or_default())));
+    Json(json!({ "profile": w.profile, "name": if profiles.len() > 1 || !machines.is_empty() { name } else { None }, "own": w.profile == inner.profile, "agent": w.agent, "title": w.title, "text": w.text })).into_response()
 }
 
 /// `POST /relay/wake`, from a relayed Prism (its secret checked by `guard`): one of its agents
@@ -455,7 +486,7 @@ pub(crate) async fn own_summary(State(inner): State<Shared>) -> Response {
 }
 
 /// The headers that belong to one connection, never forwarded.
-const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
+pub(crate) const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
 /// Largest request body forwarded.
 const MAX_BODY: usize = 8 << 20;
 
@@ -519,10 +550,10 @@ pub(crate) async fn proxy(State(inner): State<Shared>, UrlPath((id, rest)): UrlP
         }
     };
     let main = rest == "api/ws";
-    upgrade.max_message_size(4 << 20).on_upgrade(move |ours| pipe(inner, ours, theirs, Phone { id, device, token, main }))
+    upgrade.max_message_size(4 << 20).on_upgrade(move |ours| pipe(inner, ours, theirs, Phone { id, device, token, main, machine: None }))
 }
 
-async fn forward(e: &Endpoint, path: String, headers: HeaderMap, req: Request) -> Response {
+pub(crate) async fn forward(e: &Endpoint, path: String, headers: HeaderMap, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let body = match axum::body::to_bytes(body, MAX_BODY).await {
         Ok(b) => b,
@@ -545,15 +576,18 @@ async fn forward(e: &Endpoint, path: String, headers: HeaderMap, req: Request) -
     out
 }
 
-type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub(crate) type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Whose socket is relayed: the profile, the phone, its session, and whether it is the page's
 /// own (`/api/ws`, its calls looked into) or a terminal's (passed as is).
-struct Phone {
-    id: String,
-    device: String,
-    token: String,
-    main: bool,
+pub(crate) struct Phone {
+    pub id: String,
+    pub device: String,
+    pub token: String,
+    pub main: bool,
+    /// Another computer's Prism (`machine_hub`): where this hub serves it (`/m/<machine>`), the
+    /// start of the addresses it answers.
+    pub machine: Option<String>,
 }
 
 /// What becomes of a phone's message on its way to the relayed Prism.
@@ -583,6 +617,8 @@ fn up(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> Up {
                 Err(e) => error(format!("{e:#}")),
             };
         }
+        // The dev servers' preview forwards to a port of this computer's.
+        Some("preview_open") if p.machine.is_some() => return error(tr("the dev servers' preview is not for another computer's").into()),
         Some("preview_open") => {
             if let Some(n) = id.as_u64() {
                 previews.insert(n);
@@ -610,13 +646,14 @@ fn up(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> Up {
 fn down(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> String {
     // Looked at closer only when it may be one of those: a string's own quotes are escaped.
     let result = text.contains(r#""t":"result""#);
-    if !text.contains(r#""t":"hello""#) && !(result && (text.contains(r#""stepUp""#) || !previews.is_empty())) {
+    let address = p.machine.is_some() && result && text.contains(r#""url""#);
+    if !text.contains(r#""t":"hello""#) && !(result && (text.contains(r#""stepUp""#) || !previews.is_empty() || address)) {
         return text.to_string();
     }
     let Ok(mut v) = serde_json::from_str::<Value>(text) else { return text.to_string() };
     if v["t"] == "hello" {
         let live = inner.live();
-        v["preview"] = Value::Bool(live.preview_origin.is_some());
+        v["preview"] = Value::Bool(live.preview_origin.is_some() && p.machine.is_none());
         v["push"] = if live.push { Value::String(inner.vapid.public()) } else { Value::Null };
         return v.to_string();
     }
@@ -627,6 +664,14 @@ fn down(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> St
             Ok((challenge, allow, party)) => v["stepUp"] = json!({ "challenge": challenge, "rpId": party.id, "allow": allow }),
             Err(e) => v = json!({ "t": "result", "id": v["id"], "error": format!("{e:#}") }),
         }
+        return v.to_string();
+    }
+    // Another computer's: an address it answers (a download, an agent's page) under its path here.
+    if let Some(at) = &p.machine
+        && v["t"] == "result"
+        && let Some(url) = v["ok"]["url"].as_str().filter(|u| u.starts_with('/') && !u.starts_with("//"))
+    {
+        v["ok"]["url"] = Value::String(format!("{at}{url}"));
         return v.to_string();
     }
     if let Some(n) = v["id"].as_u64()
@@ -647,7 +692,7 @@ fn down(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> St
     v.to_string()
 }
 
-fn to_axum(m: tungstenite::Message) -> Option<Message> {
+pub(crate) fn to_axum(m: tungstenite::Message) -> Option<Message> {
     Some(match m {
         tungstenite::Message::Text(t) => Message::Text(t.as_str().into()),
         tungstenite::Message::Binary(b) => Message::Binary(b),
@@ -661,7 +706,7 @@ fn to_axum(m: tungstenite::Message) -> Option<Message> {
 /// A phone's socket and the relayed Prism's, joined; the page's own looked into (`up`, `down`).
 /// The phone's session is checked at each of its messages and every few seconds, as the hub's
 /// own socket does: ended, both close.
-async fn pipe(inner: Shared, ours: WebSocket, theirs: Upstream, p: Phone) {
+pub(crate) async fn pipe(inner: Shared, ours: WebSocket, theirs: Upstream, p: Phone) {
     if p.main {
         inner.connect(&p.device, true);
     }

@@ -26,3 +26,15 @@ describe('the phone in All', () => {
     delete phoneProfiles.sides.perso
   })
 })
+
+describe('another computer on the phone', () => {
+  it('is named with its machine and served at its path through the hub', async () => {
+    const { baseOf, named } = await import('./phone-profiles.svelte')
+    const far = { id: '@far/perso', name: 'Perso', color: 'teal', hub: false, open: true, reachable: true, agents: 1, waiting: 0, machine: 'far', base: '/m/far/p/perso' }
+    const local = { id: 'perso', name: 'Perso', color: 'pink', hub: false, open: true, reachable: true, agents: 0, waiting: 0 }
+    const [a, b] = named([far, local])
+    expect([a.name, b.name]).toEqual(['far · Perso', 'Perso'])
+    expect(named([a])[0].name).toBe('far · Perso')
+    expect([baseOf(a), baseOf(b)]).toEqual(['/m/far/p/perso', '/p/perso'])
+  })
+})

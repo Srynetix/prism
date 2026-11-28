@@ -18,15 +18,16 @@ pub(super) struct TtyQuery {
 /// An agent's terminal on a phone, at the phone's size: watched by a read-only tmux client, so
 /// nothing the page sends reaches the agent, or typed in once taken. First its size, then its
 /// output as binary frames.
-pub(super) async fn tty(State(inner): State<Shared>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<TtyQuery>, ws: WebSocketUpgrade) -> Response {
-    let (Some(token), Some(device)) = (session_of(&inner, &headers), device_of(&inner, &headers)) else { return refuse(StatusCode::UNAUTHORIZED, tr("no session")) };
+pub(super) async fn tty(State(inner): State<Shared>, peer: Option<Extension<PeerToken>>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<TtyQuery>, ws: WebSocketUpgrade) -> Response {
+    let (Some(token), Some(device)) = (session_of(&inner, &headers, peer.as_deref()), device_of(&inner, &headers)) else { return refuse(StatusCode::UNAUTHORIZED, tr("no session")) };
     if inner.host.class("agent_attach", &json!({ "id": q.agent })) != Some(Class::Read) {
         return refuse(StatusCode::FORBIDDEN, tr("terminals are not shown on a phone"));
     }
     let size = (q.cols > 0 && q.rows > 0).then(|| (q.cols.clamp(20, 400), q.rows.clamp(5, 200)));
     let control = if q.control {
         let Some((cols, rows)) = size else { return refuse(StatusCode::BAD_REQUEST, "a terminal is taken at the phone's size") };
-        let typing = inner.live().typing;
+        // Through another computer's hub: its `[remote.peers] typing` too.
+        let typing = inner.live().typing && (phone_peer(&inner, &headers).is_none() || inner.live().peers.typing);
         let confirmed = inner.auth().stepped_up(&device, &format!("control:{}", q.agent), Utc::now());
         if !typing || !confirmed {
             return refuse(StatusCode::FORBIDDEN, tr("take the terminal first (remote_control)"));
@@ -40,7 +41,7 @@ pub(super) async fn tty(State(inner): State<Shared>, headers: HeaderMap, axum::e
 
 /// `peer`: a peer's token (`peers`), its window's terminal: neither in the desk's sight nor
 /// given back when idle, as the desk's own.
-pub(super) async fn watch(inner: Shared, mut socket: WebSocket, token: Option<String>, agent: String, size: Option<(u16, u16)>, control: Option<(u16, u16, String)>, peer: Option<Option<String>>) {
+pub(super) async fn watch(inner: Shared, mut socket: WebSocket, token: Session, agent: String, size: Option<(u16, u16)>, control: Option<(u16, u16, String)>, peer: Option<Option<String>>) {
     let (out, mut queue) = tokio::sync::mpsc::unbounded_channel::<Option<Vec<u8>>>();
     let ended = out.clone();
     // Only `on_end` ends the terminal: a source done writing (a demo's recorded screen) stays shown.
@@ -124,7 +125,7 @@ pub(super) async fn watch(inner: Shared, mut socket: WebSocket, token: Option<St
                 }
                 let still = match &peer {
                     Some(t) => peer_alive(&inner, t),
-                    None => alive(&inner, &token),
+                    None => token.alive(&inner),
                 };
                 if !still {
                     let _ = socket.send(close(4401, "session ended")).await;

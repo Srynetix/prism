@@ -11,6 +11,7 @@ pub mod away;
 mod awake;
 mod download;
 pub mod machine;
+mod machine_hub;
 mod modules;
 mod pages;
 pub mod peers;
@@ -86,6 +87,18 @@ pub trait Host: Send + Sync + 'static {
     fn open_profile(&self, id: &str) -> Result<()> {
         bail!(tr!("unknown profile {id}", id = id))
     }
+    /// Machine `name` of `[[machines]]`, for a phone reaching it through this hub
+    /// (`machine_hub`): its address and token; none, not one of them or not paired.
+    fn machine(&self, _name: &str) -> BoxFuture<'static, Option<MachineLink>> {
+        Box::pin(async { None })
+    }
+}
+
+/// Another computer's Prism as this one reaches it (`[[machines]]`): its address, its token.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MachineLink {
+    pub url: String,
+    pub token: String,
 }
 
 /// A notice of the chains or the inbox: a toast for `ms`, and a notification of the system.
@@ -164,6 +177,8 @@ struct Inner {
     pages: Mutex<HashMap<String, pages::Open>>,
     /// A computer's pairing under way (`peers`).
     peer_pairing: Mutex<Option<peers::Pairing>>,
+    /// The machines phones reach through this hub, as the host gave them last (`machine_hub`).
+    machine_links: Mutex<HashMap<String, (std::time::Instant, Option<MachineLink>)>>,
 }
 
 /// Each lock taken even after a panic while it was held: the state it guards stays usable, where
@@ -312,6 +327,7 @@ impl Remote {
             downloads: Default::default(),
             pages: Default::default(),
             peer_pairing: Default::default(),
+            machine_links: Default::default(),
         };
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -695,17 +711,24 @@ impl Remote {
 async fn wake_phones(inner: Arc<Inner>) {
     use prism_core::state::SessionStatus::{NeedsYou, WaitingTool};
     let mut rx = inner.hub.subscribe();
-    let waiting = |s: &prism_core::state::Snapshot| -> HashMap<String, String> { s.agents.iter().filter(|a| matches!(a.status, WaitingTool | NeedsYou)).map(|a| (a.id.clone(), a.title.clone())).collect() };
+    // By profile and agent: this Prism's, and the machines' a phone reaches through it
+    // (`machine_hub`, as their summaries say), a permission or a question.
+    let own = inner.profile.clone();
+    let waiting = move |s: &prism_core::state::Snapshot| -> HashMap<(String, String), String> {
+        let here = s.agents.iter().filter(|a| matches!(a.status, WaitingTool | NeedsYou)).map(|a| ((own.clone(), a.id.clone()), a.title.clone()));
+        let there = s.machines.iter().flat_map(|m| m.waiting.iter().filter(|w| matches!(w.status.as_str(), "waiting_tool" | "needs_you")).map(|w| ((machine_hub::profile_id(&m.name, w.profile.as_deref()), w.id.clone()), w.title.clone())));
+        here.chain(there).collect()
+    };
     let mut before = waiting(&rx.borrow_and_update());
     loop {
         if rx.changed().await.is_err() {
             return;
         }
         let now_waiting = waiting(&rx.borrow_and_update());
-        let started = now_waiting.iter().find(|(id, _)| !before.contains_key(*id)).map(|(id, title)| (id.clone(), title.clone()));
+        let started = now_waiting.iter().find(|(k, _)| !before.contains_key(*k)).map(|(k, title)| (k.clone(), title.clone()));
         before = now_waiting;
-        let Some((agent, title)) = started else { continue };
-        let wake = relay::Wake { profile: inner.profile.clone(), agent, title, text: None, at: Utc::now() };
+        let Some(((profile, agent), title)) = started else { continue };
+        let wake = relay::Wake { profile, agent, title, text: None, at: Utc::now() };
         if inner.live().relay {
             relay::tell_hub(&inner, &wake).await;
         } else {

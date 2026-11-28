@@ -154,7 +154,7 @@ pub(super) async fn peer_tty(State(inner): State<Shared>, local: Option<Extensio
         return refuse(StatusCode::FORBIDDEN, tr("typing in a terminal from another Prism is off (Settings › General › Machines here)"));
     }
     let size = (q.cols.clamp(20, 500), q.rows.clamp(5, 300));
-    ws.max_message_size(1 << 20).on_upgrade(move |socket| watch(inner, socket, None, q.agent, Some(size), Some((size.0, size.1, name)), Some(token)))
+    ws.max_message_size(1 << 20).on_upgrade(move |socket| watch(inner, socket, Session::Hub, q.agent, Some(size), Some((size.0, size.1, name)), Some(token)))
 }
 
 /// What types to an agent or runs a command of its own: `[remote.peers] typing`.
@@ -217,6 +217,20 @@ pub(super) fn peer_allowed(rights: &prism_core::config::PeerRights, command: &st
     };
     anyhow::ensure!(on, "{}", tr!("{command}: [remote.peers] {what} is off on that computer", command = command, what = what));
     Ok(())
+}
+
+/// What `[remote.peers]` lets a phone of that computer's hub call (`machine_hub`), besides this
+/// Prism's own `[remote]` rights for a phone: its snapshot, its push, an agent's page, as a window
+/// reads; taking a terminal, `typing`; any other, as the window's (`peer_allowed`).
+pub(crate) fn phone_peer_allowed(rights: &prism_core::config::PeerRights, command: &str, args: &Value, class: Option<Class>) -> anyhow::Result<()> {
+    match command {
+        "get_snapshot" | "remote_push" | "agent_page_open" | "preview_open" => Ok(()),
+        "remote_control" => {
+            anyhow::ensure!(rights.typing, "{}", tr!("{command}: [remote.peers] {what} is off on that computer", command = command, what = "typing"));
+            Ok(())
+        }
+        _ => peer_allowed(rights, command, args, class),
+    }
 }
 
 #[derive(Deserialize)]
