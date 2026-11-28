@@ -61,8 +61,13 @@ fn segment(s: &str) -> String {
 
 /// The phone's routes a machine answers through a hub: its socket, terminals, downloads, agents'
 /// pages, modules; under `p/<profile>/` for one of its relayed profiles. Where it goes there, the
-/// profile apart.
+/// profile apart. Nothing that could climb out of them, written or encoded (`..`, `%2e`, `%2f`,
+/// `%5c`, `\\`): an HTTP client normalizes `%2e%2e` on its way, a step up the machine's routes.
 fn split(rest: &str) -> Option<(Option<&str>, &str)> {
+    let lower = rest.to_ascii_lowercase();
+    if ["..", "%2e", "%2f", "%5c", "\\"].iter().any(|bad| lower.contains(bad)) {
+        return None;
+    }
     let (profile, sub) = match rest.strip_prefix("p/") {
         Some(after) => {
             let (id, sub) = after.split_once('/')?;
@@ -71,7 +76,7 @@ fn split(rest: &str) -> Option<(Option<&str>, &str)> {
         None => (None, rest),
     };
     let ok = matches!(sub, "api/ws" | "api/tty") || ["api/download/", "page/", "modules/"].iter().any(|p| sub.strip_prefix(p).is_some_and(|r| !r.is_empty()));
-    (ok && !sub.contains("..")).then_some((profile, sub))
+    ok.then_some((profile, sub))
 }
 
 /// How long a machine's address and token are kept, read: an open socket checks again after it.
@@ -304,7 +309,8 @@ mod tests {
         assert_eq!(split("p/perso/api/tty"), Some((Some("perso"), "api/tty")));
         assert_eq!(split("api/download/ab12"), Some((None, "api/download/ab12")));
         assert_eq!(split("p/perso/page/t/index.html"), Some((Some("perso"), "page/t/index.html")));
-        for no in ["peer/ws", "api/profiles", "api/download/", "relay/summary", "p/perso", "page/../peer/ws", "api/login/begin"] {
+        assert_eq!(split("page/t/my%20r%C3%A9sum%C3%A9%23.html"), Some((None, "page/t/my%20r%C3%A9sum%C3%A9%23.html")));
+        for no in ["peer/ws", "api/profiles", "api/download/", "relay/summary", "p/perso", "page/../peer/ws", "api/login/begin", "page/%2e%2e/%2E%2E/peer/summary", "page/.%2e/peer/summary", "p/%2e%2e/api/ws", "page/a%2fb", "page/a%2F..", "page/a%5cb", "page/a\\b"] {
             assert_eq!(split(no), None, "{no}");
         }
     }
