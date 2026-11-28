@@ -401,15 +401,19 @@ pub(crate) fn machine_profiles(snap: &prism_core::state::Snapshot) -> Vec<Value>
     let mut out = Vec::new();
     for m in &snap.machines {
         let at = base_of(&m.name);
+        // An older Prism there answers its summary but not the phone (`/peer/phone/*`): out of reach,
+        // to update; the phone would wait for it forever.
+        let outdated = m.reachable && !m.phone;
+        let up = m.reachable && m.phone;
         if m.profiles.is_empty() {
             let waiting = m.waiting.len();
-            out.push(json!({ "id": profile_id(&m.name, None), "name": m.name, "color": "", "hub": false, "open": m.reachable, "reachable": m.reachable, "agents": m.agents, "waiting": waiting, "machine": m.name, "base": at }));
+            out.push(json!({ "id": profile_id(&m.name, None), "name": m.name, "color": "", "hub": false, "open": up, "reachable": up, "agents": m.agents, "waiting": waiting, "machine": m.name, "base": at, "outdated": outdated }));
             continue;
         }
         for p in &m.profiles {
-            let reachable = m.reachable && p.reachable;
+            let reachable = up && p.reachable;
             let (id, base) = if p.hub { (profile_id(&m.name, None), at.clone()) } else { (profile_id(&m.name, Some(&p.id)), format!("{at}/p/{}", url::form_urlencoded::byte_serialize(p.id.as_bytes()).collect::<String>())) };
-            out.push(json!({ "id": id, "name": p.name, "color": p.color, "hub": false, "open": reachable, "reachable": reachable, "agents": p.agents, "waiting": p.waiting, "machine": m.name, "base": base }));
+            out.push(json!({ "id": id, "name": p.name, "color": p.color, "hub": false, "open": reachable, "reachable": reachable, "agents": p.agents, "waiting": p.waiting, "machine": m.name, "base": base, "outdated": outdated }));
         }
     }
     out

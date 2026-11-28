@@ -44,7 +44,7 @@
   const status = (p: PhoneProfile) =>
     p.reachable
       ? [tn(p.agents, '{n} agent', '{n} agents'), p.waiting ? tn(p.waiting, '{n} waiting', '{n} waiting') : ''].filter(Boolean).join(' · ')
-      : p.machine ? t('Another computer, out of reach') : p.open ? t('Open on the computer; its remote is not relayed here') : t('Closed on the computer')
+      : p.machine ? (p.outdated ? t('Another computer: update its Prism to reach it from here') : t('Another computer, out of reach')) : p.open ? t('Open on the computer; its remote is not relayed here') : t('Closed on the computer')
 </script>
 
 {#snippet badge(p: PhoneProfile, big = false)}

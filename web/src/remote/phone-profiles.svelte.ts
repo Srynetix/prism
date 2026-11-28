@@ -33,6 +33,8 @@ export interface PhoneProfile {
   machine?: string
   /** Where the hub serves it: `/m/<machine>`, `/m/<machine>/p/<profile>`. */
   base?: string
+  /** That computer's Prism answers, too old to serve the phone: to update there. */
+  outdated?: boolean
 }
 
 /** Where a profile other than the hub's is served: its own path, or `/p/<id>`. */
@@ -125,6 +127,19 @@ export function switchProfile(choice: string, then: { view?: string; agent?: str
   }
   location.replace(preview ? `${location.pathname}?preview&profiles${q.size ? `&${q}` : ''}` : `/${q.size ? `?${q}` : ''}`)
 }
+
+/**
+ * The profile shown does not answer (its Prism gone, or one that does not speak to this page): back
+ * to All, where the switcher is, rather than a page waiting for it forever.
+ */
+export function fallBack() {
+  if (phoneProfiles.choice === ALL) return
+  console.error(`remote: the profile ${phoneProfiles.choice} does not answer, back to All`)
+  switchProfile(ALL)
+}
+
+/** Shown but not the hub's: its snapshot comes from elsewhere, and may not come. */
+export const away = () => base !== ''
 
 /**
  * Opens a closed profile in its own Prism beside the hub's (`[remote] actions`): the passkey

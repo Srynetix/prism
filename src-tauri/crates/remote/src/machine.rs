@@ -159,6 +159,9 @@ pub struct Summary {
     /// Its profiles, the hub first (none from an older Prism).
     #[serde(default)]
     pub profiles: Vec<prism_core::state::MachineProfile>,
+    /// It serves a phone through this computer's hub (`/peer/phone/*`): not an older Prism.
+    #[serde(default)]
+    pub phone: bool,
 }
 
 /// The machine's summary, within a few seconds.

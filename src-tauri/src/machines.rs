@@ -227,7 +227,7 @@ pub fn watch(hub: prism_core::state::Hub) {
                     tokens.remove(&name);
                 }
                 out.push(match r {
-                    Ok(s) => prism_core::state::MachinePresence { name, reachable: true, error: None, agents: s.agents, waiting: s.waiting, profiles: s.profiles },
+                    Ok(s) => prism_core::state::MachinePresence { name, reachable: true, error: None, agents: s.agents, waiting: s.waiting, profiles: s.profiles, phone: s.phone },
                     Err(e) => prism_core::state::MachinePresence { name, error: Some(format!("{e:#}")), ..Default::default() },
                 });
             }

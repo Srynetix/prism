@@ -126,18 +126,19 @@ pub(super) async fn converse_peer(inner: Shared, socket: WebSocket, name: String
 /// `GET /peer/summary`: what a peer's status bar shows of this Prism, read every few seconds
 /// whether its window is open or not: its agents running, those waiting for you, longest first.
 /// The hub's, with its profiles (those relayed here, their agents and those waiting); a relayed
-/// profile's, its own only.
+/// profile's, its own only. `phone`: it serves a phone through the hub (`/peer/phone/*`), an older
+/// Prism does not say so.
 pub(super) async fn peer_summary(State(inner): State<Shared>, local: Option<Extension<Local>>, headers: HeaderMap) -> Response {
     if peer_of(&inner, &headers, local.is_some()).is_none() {
         return refuse(StatusCode::UNAUTHORIZED, tr("not a peer of this Prism"));
     }
     let mine = crate::relay::counts(&inner.hub.subscribe().borrow());
     if local.is_some() || inner.live().relay {
-        return Json(json!({ "agents": mine.agents, "waiting": mine.waiting_agents, "profiles": [] })).into_response();
+        return Json(json!({ "agents": mine.agents, "waiting": mine.waiting_agents, "profiles": [], "phone": true })).into_response();
     }
     let (profiles, waiting) = crate::relay::peer_profiles(&inner).await;
     let agents: u32 = profiles.iter().filter(|p| p.reachable).map(|p| p.agents).sum();
-    Json(json!({ "agents": agents, "waiting": waiting, "profiles": profiles })).into_response()
+    Json(json!({ "agents": agents, "waiting": waiting, "profiles": profiles, "phone": true })).into_response()
 }
 
 #[derive(Deserialize)]

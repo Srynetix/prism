@@ -419,7 +419,7 @@ mod tests {
         work.apply(&RemoteConfig { enabled: true, tunnel: RemoteTunnel::Other, port, url: url.clone(), keep_awake: false, preview: false, ..Default::default() }).await;
         let profile = |id: &str, name: &str, hub: bool| MachineProfile { id: id.into(), name: name.into(), color: "teal".into(), hub, reachable: true, agents: 1, waiting: 0 };
         hub.update(|s| {
-            s.machines = vec![MachinePresence { name: "far".into(), reachable: true, agents: 2, profiles: vec![profile("default", "Home", true), profile("perso", "Perso", false)], ..Default::default() }];
+            s.machines = vec![MachinePresence { name: "far".into(), reachable: true, phone: true, agents: 2, profiles: vec![profile("default", "Home", true), profile("perso", "Perso", false)], ..Default::default() }];
             true
         });
 
@@ -543,5 +543,15 @@ mod tests {
     fn a_machine_is_served_under_its_name() {
         assert_eq!(base_of("build srv"), "/m/build%20srv");
         assert_eq!(profile_id("build", Some("perso")), "@build/perso");
+    }
+
+    #[test]
+    fn an_older_prism_there_is_out_of_reach_to_update() {
+        use prism_core::state::{MachinePresence, Snapshot};
+        let at = |phone| Snapshot { machines: vec![MachinePresence { name: "far".into(), reachable: true, phone, ..Default::default() }], ..Default::default() };
+        let old = crate::relay::machine_profiles(&at(false));
+        assert_eq!((old[0]["reachable"].as_bool(), old[0]["outdated"].as_bool()), (Some(false), Some(true)));
+        let new = crate::relay::machine_profiles(&at(true));
+        assert_eq!((new[0]["reachable"].as_bool(), new[0]["outdated"].as_bool()), (Some(true), Some(false)));
     }
 }
