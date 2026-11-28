@@ -585,9 +585,9 @@ pub(crate) struct Phone {
     pub device: String,
     pub token: String,
     pub main: bool,
-    /// Another computer's Prism (`machine_hub`): where this hub serves it (`/m/<machine>`), the
-    /// start of the addresses it answers.
-    pub machine: Option<String>,
+    /// Another computer's Prism (`machine_hub`): its name, and where this hub serves it
+    /// (`/m/<machine>`), the start of the addresses it answers.
+    pub machine: Option<(String, String)>,
 }
 
 /// What becomes of a phone's message on its way to the relayed Prism.
@@ -667,7 +667,7 @@ fn down(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> St
         return v.to_string();
     }
     // Another computer's: an address it answers (a download, an agent's page) under its path here.
-    if let Some(at) = &p.machine
+    if let Some((_, at)) = &p.machine
         && v["t"] == "result"
         && let Some(url) = v["ok"]["url"].as_str().filter(|u| u.starts_with('/') && !u.starts_with("//"))
     {
@@ -760,7 +760,12 @@ pub(crate) async fn pipe(inner: Shared, ours: WebSocket, theirs: Upstream, p: Ph
                 Some(Err(_)) | None => break,
             },
             _ = tick.tick() => {
-                if !inner.auth().alive(&p.token, Utc::now()) {
+                // Another computer's: still one this hub reaches (removed from `[[machines]]`, it closes).
+                let gone = match &p.machine {
+                    Some((name, _)) => crate::machine_hub::link(&inner, name).await.is_none(),
+                    None => false,
+                };
+                if gone || !inner.auth().alive(&p.token, Utc::now()) {
                     let _ = to_phone.send(ended()).await;
                     break;
                 }

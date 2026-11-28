@@ -475,9 +475,13 @@ pub(crate) enum Session {
     Phone(String),
     /// Relayed by this computer's hub, which watches it.
     Hub,
-    /// Through another computer's hub (`machine_hub`): its token here.
-    Peer(String),
+    /// Through another computer's hub (`machine_hub`): its token here, and when it was last found
+    /// good (the peers' file is read again a few seconds later, not at each message).
+    Peer(String, Arc<std::sync::Mutex<Option<std::time::Instant>>>),
 }
+
+/// A peer's token found good is not checked again for this long.
+const PEER_CHECKED: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Session {
     /// Still open.
@@ -485,7 +489,15 @@ impl Session {
         match self {
             Session::Phone(t) => inner.auth().alive(t, Utc::now()),
             Session::Hub => true,
-            Session::Peer(t) => crate::peers::check(&inner.dir, t).is_some(),
+            Session::Peer(t, checked) => {
+                let mut at = crate::lock(checked);
+                if at.is_some_and(|at| at.elapsed() < PEER_CHECKED) {
+                    return true;
+                }
+                let ok = crate::peers::check(&inner.dir, t).is_some();
+                *at = ok.then(std::time::Instant::now);
+                ok
+            }
         }
     }
     /// Still open, and renewed by a message of the phone's.
@@ -505,7 +517,7 @@ pub(crate) struct PeerToken(pub(crate) String);
 /// another computer's hub, its token.
 fn session_of(inner: &Inner, headers: &HeaderMap, peer: Option<&PeerToken>) -> Option<Session> {
     if let Some(t) = peer {
-        return Some(Session::Peer(t.0.clone()));
+        return Some(Session::Peer(t.0.clone(), Default::default()));
     }
     if relayed(inner, headers) { Some(Session::Hub) } else { cookie_of(headers).map(Session::Phone) }
 }

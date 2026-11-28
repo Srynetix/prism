@@ -8,7 +8,8 @@
 //! hub's origin, as it does for a profile relayed here (`relay`): a step-up the machine asks is
 //! the phone's passkey checked here, then the call sent again with `confirmed`. The machine checks
 //! the token, then answers as a relayed Prism would: its own `[remote]` rights for a phone, and
-//! its `[remote.peers]` rights for this computer, both; its relayed profiles through it.
+//! its `[remote.peers]` rights for this computer, both; its relayed profiles through it, each
+//! with its own rights (as a desk's window on one of them).
 //!
 //! A machine reached this way needs this computer on, its Prism open, and the way to it (Tailscale,
 //! an SSH tunnel's end) up. Its token revoked there (`prism peer remove`), or the machine removed
@@ -73,17 +74,31 @@ fn split(rest: &str) -> Option<(Option<&str>, &str)> {
     (ok && !sub.contains("..")).then_some((profile, sub))
 }
 
-/// Machine `name` as the host gives it (its address, its token), read again at most every half
-/// minute: the keychain is not asked at each of a page's requests.
+/// How long a machine's address and token are kept, read: an open socket checks again after it.
+const LINK_KEPT: Duration = Duration::from_secs(10);
+
+/// Machine `name` as the host gives it (its address, its token), read again at most every few
+/// seconds: the keychain is not asked at each of a page's requests. None (not one of
+/// `[[machines]]`, not paired yet) is not kept: a pairing just done counts at once.
 pub(crate) async fn link(inner: &Inner, name: &str) -> Option<MachineLink> {
     if let Some((at, l)) = lock(&inner.machine_links).get(name)
-        && at.elapsed() < Duration::from_secs(30)
+        && at.elapsed() < LINK_KEPT
     {
-        return l.clone();
+        return Some(l.clone());
     }
     let l = inner.host.machine(name).await;
-    lock(&inner.machine_links).insert(name.to_string(), (Instant::now(), l.clone()));
+    let mut kept = lock(&inner.machine_links);
+    match &l {
+        Some(l) => kept.insert(name.to_string(), (Instant::now(), l.clone())),
+        None => kept.remove(name),
+    };
     l
+}
+
+/// What follows `prefix` in a request's path, as sent: still percent-encoded (a file's name with
+/// a space, an accent, `#` or `?` stays one), for the Prism it goes to to decode once.
+fn raw_after<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    path.strip_prefix(prefix).filter(|r| !r.is_empty())
 }
 
 /// The phone's headers as the machine gets them: its cookie, the tailnet's identity and anything
@@ -109,10 +124,13 @@ fn upstream(inner: &Inner, headers: &HeaderMap, device: &str, at: &str) -> Heade
 
 /// `/m/<machine>/<rest>`: a machine's page requests and sockets, sent to its `/peer/phone/<rest>`
 /// once the phone's session is checked here.
-pub(crate) async fn to_machine(State(inner): State<Shared>, UrlPath((name, rest)): UrlPath<(String, String)>, req: Request) -> Response {
+pub(crate) async fn to_machine(State(inner): State<Shared>, UrlPath((name, _)): UrlPath<(String, String)>, req: Request) -> Response {
     let headers = req.headers();
     let (Some(token), Some(device)) = (server::cookie_of(headers), server::device_of(&inner, headers)) else { return refuse(StatusCode::UNAUTHORIZED, tr("no session")) };
-    let Some((profile, sub)) = split(&rest) else { return refuse(StatusCode::NOT_FOUND, "no such path") };
+    // `/m/<name>/` as sent, then the rest as sent.
+    let raw = req.uri().path().to_string();
+    let rest = raw.strip_prefix("/m/").and_then(|r| r.split_once('/')).map(|(_, r)| r).unwrap_or_default();
+    let Some((profile, sub)) = split(rest) else { return refuse(StatusCode::NOT_FOUND, "no such path") };
     let Some(l) = link(&inner, &name).await else { return refuse(StatusCode::NOT_FOUND, tr("no such machine here, or this computer is not paired with it")) };
     let target = Target { url: l.url, token: l.token, profile: None, socket: None };
     let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
@@ -147,10 +165,8 @@ pub(crate) async fn to_machine(State(inner): State<Shared>, UrlPath((name, rest)
     };
     let id = profile_id(&name, profile);
     let main = sub == "api/ws";
-    let machine = Some(match profile {
-        Some(p) => format!("{at}/p/{}", segment(p)),
-        None => at,
-    });
+    // Its addresses under the machine's root here: a relayed profile's already start with its `/p/<id>`.
+    let machine = Some((name.clone(), at));
     upgrade.max_message_size(4 << 20).on_upgrade(move |ours| relay::pipe(inner, ours, theirs, Phone { id, device, token, main, machine }))
 }
 
@@ -189,9 +205,10 @@ async fn forward(url: String, headers: HeaderMap, req: Request) -> Response {
 /// answered as a relayed Prism's (`server::relayed`): this Prism's own, or one of its relayed
 /// profiles' (`p/<profile>/<rest>`), the phone's id kept apart from this computer's phones (the
 /// peer's name before it), that computer's name on it.
-pub(crate) async fn from_peer(State(inner): State<Shared>, UrlPath(rest): UrlPath<String>, req: Request) -> Response {
+pub(crate) async fn from_peer(State(inner): State<Shared>, req: Request) -> Response {
     let Some((name, token)) = crate::peers::of(&inner.dir, req.headers()) else { return refuse(StatusCode::UNAUTHORIZED, tr("not a peer of this Prism")) };
-    let Some((profile, sub)) = split(&rest) else { return refuse(StatusCode::NOT_FOUND, "no such path") };
+    let raw = req.uri().path().to_string();
+    let Some((profile, sub)) = raw_after(&raw, "/peer/phone/").and_then(split) else { return refuse(StatusCode::NOT_FOUND, "no such path") };
     let theirs = req.headers().get(DEVICE).and_then(|h| h.to_str().ok()).filter(|d| !d.is_empty()).map(String::from);
     let Some(theirs) = theirs else { return refuse(StatusCode::BAD_REQUEST, "no phone") };
     let peer: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
@@ -305,8 +322,9 @@ mod tests {
 
     use crate::{webauthn::{tests::Authenticator, Party}, Host, Remote};
 
-    /// A Prism answering with its name; on the hub, machine `far` at `link`.
-    struct Fake(&'static str, Option<crate::MachineLink>);
+    /// A Prism answering with its name, its agents' pages their path; on the hub, machine `far` at
+    /// the link it holds (none: removed from `[[machines]]`).
+    struct Fake(&'static str, Arc<std::sync::Mutex<Option<crate::MachineLink>>>);
 
     impl Host for Fake {
         fn call(&self, command: String, _args: Value) -> futures::future::BoxFuture<'static, anyhow::Result<Value>> {
@@ -322,7 +340,7 @@ mod tests {
         }
         fn class(&self, command: &str, _args: &Value) -> Option<Class> {
             match command {
-                "mr_detail" | "agent_files_download" => Some(Class::Read),
+                "mr_detail" | "agent_files_download" | "agent_page_text" => Some(Class::Read),
                 "merge_mr" => Some(Class::Critical),
                 _ => None,
             }
@@ -333,8 +351,11 @@ mod tests {
         fn watch(&self, _: String, _: Option<(u16, u16)>, _: bool, _: Box<dyn Fn(Vec<u8>) + Send>, _: Box<dyn FnOnce() + Send>) -> futures::future::BoxFuture<'static, anyhow::Result<crate::Watch>> {
             Box::pin(async { anyhow::bail!("none") })
         }
+        fn page(&self, path: &str) -> std::result::Result<(Vec<u8>, String), (u16, String)> {
+            Ok((format!("{}:{path}", self.0).into_bytes(), "text/plain".into()))
+        }
         fn machine(&self, name: &str) -> futures::future::BoxFuture<'static, Option<crate::MachineLink>> {
-            let l = self.1.clone().filter(|_| name == "far");
+            let l = self.1.lock().unwrap().clone().filter(|_| name == "far");
             Box::pin(async move { l })
         }
     }
@@ -382,9 +403,10 @@ mod tests {
         // The other computer: its Prism, a profile relayed by it, and this one paired with it.
         let far_base = root.join("far");
         let far_cfg = |peers: PeerRights| RemoteConfig { enabled: true, tunnel: RemoteTunnel::Other, port: far_port, url: format!("http://localhost:{far_port}"), keep_awake: false, preview: false, actions: true, critical: true, peers, ..Default::default() };
-        let far = Remote::of_profile(&far_base, "default", Hub::new(), Arc::new(Fake("far", None))).unwrap();
+        let none = || Arc::new(std::sync::Mutex::new(None));
+        let far = Remote::of_profile(&far_base, "default", Hub::new(), Arc::new(Fake("far", none()))).unwrap();
         far.apply(&far_cfg(PeerRights::default())).await;
-        let perso = Remote::of_profile(&far_base.join("profiles/perso"), "perso", Hub::new(), Arc::new(Fake("perso", None))).unwrap();
+        let perso = Remote::of_profile(&far_base.join("profiles/perso"), "perso", Hub::new(), Arc::new(Fake("perso", none()))).unwrap();
         perso.apply(&RemoteConfig { enabled: true, tunnel: RemoteTunnel::Relay, actions: true, critical: true, keep_awake: false, ..Default::default() }).await;
         let token = crate::peers::add(&far_base, "desk").unwrap();
 
@@ -392,7 +414,8 @@ mod tests {
         let url = format!("http://localhost:{port}");
         let hub = Hub::new();
         let link = crate::MachineLink { url: format!("http://127.0.0.1:{far_port}"), token: token.clone() };
-        let work = Remote::of_profile(&root.join("work"), "default", hub.clone(), Arc::new(Fake("work", Some(link)))).unwrap();
+        let links = Arc::new(std::sync::Mutex::new(Some(link)));
+        let work = Remote::of_profile(&root.join("work"), "default", hub.clone(), Arc::new(Fake("work", links.clone()))).unwrap();
         work.apply(&RemoteConfig { enabled: true, tunnel: RemoteTunnel::Other, port, url: url.clone(), keep_awake: false, preview: false, ..Default::default() }).await;
         let profile = |id: &str, name: &str, hub: bool| MachineProfile { id: id.into(), name: name.into(), color: "teal".into(), hub, reachable: true, agents: 1, waiting: 0 };
         hub.update(|s| {
@@ -452,9 +475,21 @@ mod tests {
         let file = http.get(format!("http://127.0.0.1:{port}{at}")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(file.bytes().await.unwrap().as_ref(), b"far");
 
+        // An agent's page, a file's name percent-encoded as sent.
+        let page = call(&mut ws, 6, "agent_page_open", json!({ "args": { "id": "a1" } })).await;
+        let at = page["ok"]["url"].as_str().unwrap().to_string();
+        assert!(at.starts_with("/m/far/page/"), "{page}");
+        let body = http.get(format!("http://127.0.0.1:{port}{at}my%20r%C3%A9sum%C3%A9%23.html")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+        assert_eq!(body, "far:/a1/my%20r%C3%A9sum%C3%A9%23.html");
+
         // Its relayed profile, through it.
         let (mut ws2, _) = open("/m/far/p/perso/api/ws").await.unwrap();
         assert_eq!(call(&mut ws2, 1, "mr_detail", json!({})).await["ok"]["by"], "perso");
+        let offered = call(&mut ws2, 4, "agent_files_download", json!({})).await;
+        let at = offered["ok"]["url"].as_str().unwrap().to_string();
+        assert!(at.starts_with("/m/far/p/perso/api/download/"), "{offered}");
+        let file = http.get(format!("http://127.0.0.1:{port}{at}")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(file.bytes().await.unwrap().as_ref(), b"perso");
         let step = call(&mut ws2, 2, "merge_mr", json!({})).await["stepUp"].clone();
         let done = call(&mut ws2, 3, "merge_mr", json!({ "assertion": answer(phone.get(step["challenge"].as_str().unwrap(), &party)) })).await;
         assert_eq!(done["ok"]["by"], "perso", "{done}");
@@ -478,6 +513,25 @@ mod tests {
         })
         .await;
         assert!(closed.is_ok(), "the socket closes once its token is revoked there");
+
+        // Removed from `[[machines]]` here: a socket open to it closes, nothing new reaches it.
+        let token = crate::peers::add(&far_base, "desk").unwrap();
+        *links.lock().unwrap() = Some(crate::MachineLink { url: format!("http://127.0.0.1:{far_port}"), token });
+        work.inner.machine_links.lock().unwrap().clear();
+        let (mut ws, _) = open("/m/far/api/ws").await.unwrap();
+        next(&mut ws, "hello").await;
+        *links.lock().unwrap() = None;
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(25), async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "the socket closes once the machine is removed here");
+        assert!(open("/m/far/api/ws").await.is_err());
 
         perso.apply(&RemoteConfig::default()).await;
         far.apply(&RemoteConfig::default()).await;

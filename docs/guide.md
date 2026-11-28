@@ -257,7 +257,7 @@ phone's switcher under its name, in All, and an agent waiting there wakes the ph
 it in the machine's summary). The desk checks the phone's session and passkey, as for a relayed
 profile, and calls the machine's `/peer/phone/` with its token; the machine answers as a relayed
 Prism, with its own `[remote]` rights for a phone and its `[remote.peers]` rights for the desk,
-both. It needs the desk on, its Prism open and the way to the machine up; the token revoked there
+both (a profile relayed there, its own). It needs the desk on, its Prism open and the way to the machine up; the token revoked there
 or the machine removed here, its sockets close. The dev servers' preview is the desk's only.
 
 ### Signing (macOS)
