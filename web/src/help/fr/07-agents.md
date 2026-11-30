@@ -176,6 +176,7 @@ Avec **CLI d’agent** sur `antigravity` (ou `[[repos]] agent = "antigravity"`),
 - La première fois dans un dossier, il demande si vous lui faites confiance (*Do you trust the contents of this project?*) : répondu depuis la carte de l’agent, comme pour Claude Code.
 - Prism crée le worktree de l’agent avant de l’y lancer ; **Redémarrer** reprend la conversation par son identifiant (`agy --conversation`). Il n’a pas de nom de session : le titre reste celui de Prism.
 - **Autorisations** : **Planifier d’abord**, **Accepter les modifications** et **Auto** sont ses propres modes (`--mode plan`, `accept-edits`, `auto`) ; **Défaut** garde le mode de vos réglages (Auto, si vous n’en avez jamais choisi). Son effort (`--effort`) et les modèles de `agy models` sont proposés dans le lanceur.
+- Pas encore sous Windows : le hook de son plugin est un script shell.
 - Sa **jauge de contexte** et l’**usage de son forfait** (5 h et semaine de Gemini, dans la barre d’état) viennent de sa ligne d’état : Prism le lance avec la sienne (`--settings`), qui montre le modèle, le contexte et les 5 h consommées. Dans les agents de Prism, elle prend la place d’une ligne d’état à vous (`statusLine` dans ses réglages).
 - Son **Chat** lit sa transcription (`~/.gemini/antigravity-cli/brain/<conversation>/…/transcript_full.jsonl`) : vos invites, ses réponses, ses réflexions et ses appels, la sortie d’une commande. Pas d’**Artefacts**, ni les outils MCP de Prism (*au passage*, l’assistant) : ses serveurs MCP démarreraient dans chacune de vos sessions.
 

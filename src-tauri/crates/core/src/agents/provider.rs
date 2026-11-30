@@ -213,6 +213,11 @@ impl Provider {
             // Antigravity CLI picks its own conversation id too, reported by its `SessionStart`;
             // its hooks come from Prism's plugin in its folder, its status line from its settings.
             Self::Antigravity => {
+                // Its plugin's hook is a shell script (`antigravity::HOOK_SCRIPT`): not followed
+                // on Windows, where it has not been tried.
+                if cfg!(windows) {
+                    bail!(tr("Antigravity CLI agents are not supported on Windows yet"));
+                }
                 if let Some(mode) = mode.filter(|m| *m != "default") {
                     self.permission_mode(mode)?;
                 }

@@ -176,6 +176,7 @@ With **Agent CLI** on `antigravity` (or `[[repos]] agent = "antigravity"`), new 
 - The first time in a folder, it asks whether you trust it (*Do you trust the contents of this project?*): answered from the agent's card, as for Claude Code.
 - Prism creates the agent's worktree before launching it there; **Restart** resumes the conversation by its id (`agy --conversation`). It has no session name: the title stays Prism's.
 - **Permissions**: **Plan first**, **Accept edits** and **Auto** are its own modes (`--mode plan`, `accept-edits`, `auto`); **Default** keeps the mode of your settings (Auto, if you never chose one). Its effort (`--effort`) and the models of `agy models` are offered in the launcher.
+- Not on Windows yet: its plugin's hook is a shell script.
 - Its **context gauge** and its **plan usage** (Gemini's 5 h and week, in the status bar) come from its status line: Prism launches it with its own (`--settings`), which shows the model, the context and the 5 h used. In Prism's agents it takes the place of a status line of yours (`statusLine` in its settings).
 - Its **Chat** reads its transcript (`~/.gemini/antigravity-cli/brain/<conversation>/…/transcript_full.jsonl`): your prompts, its replies, thinking and calls, a command's output. No **Artifacts**, and not Prism's MCP tools (*in passing*, the assistant): its MCP servers would start in every session of yours.
 
