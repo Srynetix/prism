@@ -1,6 +1,6 @@
 //! `prism hook <folder>`: the command Claude Code's hooks call for each agent
 //! launched by Prism (see `hooks_settings`), and Codex's, which send the same events
-//! (see `codex_overrides`); Antigravity CLI's, through Prism's plugin (`antigravity_plugin`), send
+//! (see `codex_overrides`); Antigravity CLI's, through Prism's plugin (`antigravity::write_plugin`), send
 //! theirs in their own words, put in Claude Code's first (`antigravity`). It runs before the rest
 //! of the app, reads
 //! the event on standard input and appends a line for it to the session's log, then hands
@@ -138,6 +138,10 @@ pub fn main(work: &Path) -> ExitCode {
     }
     // Antigravity CLI's event, in Claude Code's words; one Prism has no use for: nothing.
     let agy = crate::antigravity::is_its(&raw);
+    // An `agy` another CLI's agent started (its command): not the agent's own conversation.
+    if agy && std::env::var("PRISM_CLI").ok().as_deref() != Some(crate::antigravity::CLI) {
+        return ExitCode::SUCCESS;
+    }
     let raw = if agy {
         match crate::antigravity::translate(&raw) {
             Some(r) => r,

@@ -118,40 +118,48 @@ pub fn transcript_of(conversation: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The kind of API error (`hook::ERROR_KINDS`) that ended its turn, from its reason and message;
-/// `None`: it ended well.
+/// The kind of API error (`hook::ERROR_KINDS`) that ended its turn: only when its reason says an
+/// error did (`error`, `ERROR`), not a turn cancelled or ended with a message; from its message,
+/// status codes matched as whole words. `None`: it ended well.
 fn failure(reason: Option<&str>, error: Option<&str>) -> Option<&'static str> {
-    let error = error?;
-    if reason.is_some_and(|r| r.eq_ignore_ascii_case("NO_TOOL_CALL")) && error.is_empty() {
+    if !reason?.to_ascii_lowercase().contains("error") {
         return None;
     }
-    let low = error.to_lowercase();
-    Some(if low.contains("resource_exhausted") || low.contains("quota") || low.contains("429") || low.contains("rate limit") {
+    let low = error.unwrap_or_default().to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| !w.is_empty()).collect();
+    let code = |c: &str| words.contains(&c);
+    let has = |t: &str| low.contains(t);
+    Some(if has("resource_exhausted") || has("quota") || has("rate limit") || code("429") {
         "rate_limit"
-    } else if low.contains("overloaded") || low.contains("unavailable") || low.contains("503") || low.contains("529") {
+    } else if has("overloaded") || code("unavailable") || code("503") || code("529") {
         "overloaded"
-    } else if low.contains("unauthenticated") || low.contains("401") || low.contains("sign in") || low.contains("log in") {
+    } else if code("unauthenticated") || code("401") || has("sign in") || has("log in") {
         "authentication_failed"
-    } else if low.contains("not found") && low.contains("model") {
+    } else if has("not found") && has("model") {
         "model_not_found"
-    } else if low.contains("500") || low.contains("internal") {
+    } else if code("500") || code("internal") {
         "server_error"
     } else {
         "unknown"
     })
 }
 
+/// The value of `PRISM_CLI` in the environment of the Antigravity CLI agents Prism launches.
+pub const CLI: &str = "antigravity";
+
 /// Prism's plugin in agy's folder.
 pub fn plugin_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".gemini").join("config").join("plugins").join("prism"))
 }
 
-/// Its hook script: Prism's agents only, through the data folder their environment names
+/// Its hook script: Prism's Antigravity CLI agents only (`PRISM_CLI`: every CLI's agent has
+/// `PRISM_AGENT`, and may run `agy`), through the data folder their environment names
 /// (`PRISM_EVENTS`, its `events` folder): the same script for every profile, its `bin/prism`
 /// (`stable_exe`) following the Prism that launched it.
 pub const HOOK_SCRIPT: &str = r#"#!/bin/sh
-# Prism: reports the state of the agents Prism launched (PRISM_AGENT) to it; nothing for the others.
-[ -n "$PRISM_AGENT" ] && [ -n "$PRISM_EVENTS" ] || exit 0
+# Prism: reports the state of the Antigravity CLI agents Prism launched to it; nothing for the
+# others (your own sessions, an agy another agent's command starts).
+[ "$PRISM_CLI" = antigravity ] && [ -n "$PRISM_AGENT" ] && [ -n "$PRISM_EVENTS" ] || exit 0
 work=$(dirname "$PRISM_EVENTS")
 [ -x "$work/bin/prism" ] || exit 0
 exec "$work/bin/prism" hook "$work"
@@ -198,41 +206,56 @@ pub fn write_plugin(dir: &Path) -> std::io::Result<()> {
 /// What agy shows on its screen that its hooks do not say.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {
-    /// Its permission menu: « Requesting permission for: <what> … > 1. Yes, … »; `what`, its lines.
+    /// Its permission menu: « Requesting permission for: <what> … > 1. Yes, … / 4. No, cancel »;
+    /// `what`, its lines, when its header is still on the screen (a long command pushes it off).
     Permission { what: Option<String> },
-    /// At its prompt, its turn over (« ? for shortcuts », no « esc to cancel »).
+    /// Working, no menu (« esc to cancel »).
+    Working,
+    /// At its prompt, its turn over (« ? for shortcuts »).
     Idle,
-    /// Working, or nothing known for sure.
+    /// Nothing known for sure.
     Other,
+}
+
+/// A line of a numbered menu (`> 1. Yes, run command`): its words after the number.
+fn option(l: &str) -> Option<&str> {
+    let l = l.trim_start().trim_start_matches('>').trim_start();
+    let (n, rest) = l.split_once(". ")?;
+    (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(rest)
 }
 
 /// Reads agy's screen (`capture-pane`, its colours out).
 pub fn screen(text: &str) -> Screen {
     let lines: Vec<String> = text.lines().map(crate::suggestion::visible).collect();
-    let last = lines.iter().rposition(|l| !l.trim().is_empty());
-    let Some(last) = last else { return Screen::Other };
-    if let Some(at) = lines.iter().rposition(|l| l.trim() == "Requesting permission for:") {
-        let menu = lines[at..].iter().any(|l| {
-            let l = l.trim_start().trim_start_matches('>').trim_start();
-            l.starts_with("1. Yes")
+    let Some(last) = lines.iter().rposition(|l| !l.trim().is_empty()) else { return Screen::Other };
+    // Its menu is under its last rule, its history above (a reply's « 1. Yes » list is no menu).
+    let rule = lines.iter().rposition(|l| l.trim().starts_with("────")).map_or(0, |r| r + 1);
+    let below = &lines[rule..];
+    let yes = below.iter().any(|l| option(l).is_some_and(|r| r.starts_with("Yes")));
+    let no = below.iter().any(|l| option(l).is_some_and(|r| r.starts_with("No")));
+    if yes && no {
+        let what = below.iter().rposition(|l| l.trim() == "Requesting permission for:").and_then(|at| {
+            let lines = below;
+            let what: Vec<&str> = lines[at + 1..].iter().map(|l| l.trim()).take_while(|l| !l.is_empty() && !l.ends_with('?') && option(l).is_none()).collect();
+            (!what.is_empty()).then(|| what.join(" ")).map(|w| if w.chars().count() > 160 { format!("{}…", w.chars().take(159).collect::<String>()) } else { w })
         });
-        if menu {
-            let what: Vec<&str> = lines[at + 1..].iter().map(|l| l.trim()).take_while(|l| !l.is_empty() && !l.ends_with('?')).collect();
-            let what = (!what.is_empty()).then(|| what.join(" ")).map(|w| if w.chars().count() > 160 { format!("{}…", w.chars().take(159).collect::<String>()) } else { w });
-            return Screen::Permission { what };
-        }
+        return Screen::Permission { what };
     }
-    let status = lines[last].trim_start();
-    if status.starts_with("? for shortcuts") {
-        return Screen::Idle;
+    let footer = lines[last].trim_start();
+    if footer.starts_with("? for shortcuts") {
+        Screen::Idle
+    } else if footer.starts_with("esc to cancel") {
+        Screen::Working
+    } else {
+        Screen::Other
     }
-    Screen::Other
 }
 
-/// Its screen is read while it works, or waits on a permission read there.
+/// Its screen is read while it works, waits on a permission read there, or works in the background
+/// (it may go on, and ask, with no event).
 pub fn watched(a: &crate::state::Agent) -> bool {
     use crate::state::{AgentState, SessionStatus};
-    a.provider == crate::provider::Provider::Antigravity && a.state == AgentState::Running && matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool)
+    a.provider == crate::provider::Provider::Antigravity && a.state == AgentState::Running && matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool | SessionStatus::Background)
 }
 
 /// How long its prompt is seen back, its hooks saying nothing, before its turn is taken for over:
@@ -245,7 +268,8 @@ static IDLE_SINCE: std::sync::Mutex<Option<std::collections::HashMap<String, std
 /// What the screens of Antigravity CLI's agents (`screens`, those read) say that their hooks do
 /// not, written to their logs as Claude Code's hooks would (where it stays, and the rest follows:
 /// Allow, its alerts): a permission asked (`PermissionRequest`), then answered in its terminal
-/// (`PermissionReplied`); its turn ended by Esc, its prompt back for a while (`Interrupt`, as Codex's).
+/// (`PermissionReplied`: its menu gone, working again); its turn ended by Esc, its prompt back for a
+/// while (`Interrupt`, as Codex's) — not in the background, where its prompt is back too.
 pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &std::collections::HashMap<String, String>) {
     use crate::state::SessionStatus;
     let mut since = IDLE_SINCE.lock().unwrap();
@@ -262,7 +286,7 @@ pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &
             log(&a.id, line);
         }
         match screen(text) {
-            Screen::Idle if a.status != SessionStatus::NeedsYou => {
+            Screen::Idle if matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool) => {
                 since.entry(a.id.clone()).or_insert_with(std::time::Instant::now);
             }
             _ => {
@@ -287,11 +311,11 @@ fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_acti
             *status = SessionStatus::WaitingTool;
             Some(crate::hook::Line { t, event: "PermissionRequest".into(), tool: Some(tool.into()), what, ..Default::default() })
         }
-        Screen::Other if *status == SessionStatus::WaitingTool => {
+        Screen::Working if *status == SessionStatus::WaitingTool => {
             (*status, *needs_action) = (SessionStatus::Running, None);
             Some(crate::hook::Line { t, event: "PermissionReplied".into(), ..Default::default() })
         }
-        Screen::Idle if idle_since.is_some_and(|at| at.elapsed() >= IDLE_FOR) => {
+        Screen::Idle if matches!(*status, SessionStatus::Running | SessionStatus::WaitingTool) && idle_since.is_some_and(|at| at.elapsed() >= IDLE_FOR) => {
             (*status, *needs_action) = (SessionStatus::NeedsYou, None);
             Some(crate::hook::Line { t, event: "Interrupt".into(), ..Default::default() })
         }
@@ -344,6 +368,12 @@ mod tests {
         let quota = stop("ERROR", "RESOURCE_EXHAUSTED: quota exceeded", true);
         assert_eq!((quota["hook_event_name"].as_str(), quota["error"].as_str()), (Some("StopFailure"), Some("rate_limit")));
         assert_eq!(stop("ERROR", "something odd", true)["error"], "unknown");
+        assert_eq!(stop("error", "HTTP 503 Service Unavailable", true)["error"], "overloaded");
+        // Cancelled, or ended with a message: not an API error.
+        assert_eq!(stop("CANCELLED", "context canceled", true)["hook_event_name"], "Stop");
+        assert_eq!(stop("NO_TOOL_CALL", "tool timed out after 5000ms", true)["hook_event_name"], "Stop");
+        // Codes as whole words: a duration is no status.
+        assert_eq!(stop("ERROR", "tool timed out after 5000ms", true)["error"], "unknown");
     }
 
     #[test]
@@ -357,7 +387,7 @@ mod tests {
         let hooks = hooks_json();
         assert_eq!(hooks["prism"]["PreToolUse"][0]["hooks"][0]["command"], "./hook.sh");
         assert_eq!(hooks["prism"]["Stop"][0]["command"], "./hook.sh", "a non-tool event takes its handlers directly");
-        assert!(HOOK_SCRIPT.contains("[ -n \"$PRISM_AGENT\" ]"));
+        assert!(HOOK_SCRIPT.contains(&format!("[ \"$PRISM_CLI\" = {CLI} ]")) && HOOK_SCRIPT.contains("[ -n \"$PRISM_AGENT\" ]"));
         let dir = std::env::temp_dir().join(format!("prism-agy-plugin-{}", std::process::id()));
         write_plugin(&dir).unwrap();
         write_plugin(&dir).unwrap();
@@ -383,6 +413,16 @@ mod tests {
         assert_eq!(apply_screen(WORKING, &mut status, &mut needs, None).unwrap().event, "PermissionReplied");
         assert_eq!((status, needs.as_deref()), (SessionStatus::Running, None));
         assert!(apply_screen(WORKING, &mut status, &mut needs, None).is_none());
+        // Its menu still there, its header pushed off: still waiting.
+        let cut = PERMISSION.split_once("   mkdir -p sub && mv hello.txt sub/\n").unwrap().1;
+        let mut waiting = SessionStatus::WaitingTool;
+        assert!(apply_screen(cut, &mut waiting, &mut needs.clone(), None).is_none());
+        assert!(apply_screen("Running command...\n", &mut waiting, &mut needs.clone(), None).is_none(), "nothing known: unchanged");
+        assert_eq!(waiting, SessionStatus::WaitingTool);
+        // In the background: a permission is read, its prompt back is no interruption.
+        let mut background = SessionStatus::Background;
+        assert!(apply_screen(IDLE, &mut background, &mut needs.clone(), Some(std::time::Instant::now() - IDLE_FOR)).is_none());
+        assert_eq!(apply_screen(PERMISSION, &mut background, &mut needs.clone(), None).unwrap().event, "PermissionRequest");
         // Its prompt back: only after a while (its `Stop` comes first at a turn's end).
         assert!(apply_screen(IDLE, &mut status, &mut needs, None).is_none());
         assert!(apply_screen(IDLE, &mut status, &mut needs, Some(std::time::Instant::now())).is_none());
@@ -395,7 +435,13 @@ mod tests {
     fn reads_what_its_screen_says() {
         assert_eq!(screen(PERMISSION), Screen::Permission { what: Some("mkdir -p sub && mv hello.txt sub/".into()) });
         assert_eq!(screen(IDLE), Screen::Idle);
-        assert_eq!(screen(WORKING), Screen::Other);
+        assert_eq!(screen(WORKING), Screen::Working);
         assert_eq!(screen(""), Screen::Other);
+        // A long command: its header off the screen, its menu still there.
+        let cut = PERMISSION.split_once("   mkdir -p sub && mv hello.txt sub/\n").unwrap().1;
+        assert_eq!(screen(cut), Screen::Permission { what: None });
+        // A reply listing « 1. Yes / 2. No » in its history: no menu.
+        let listed = format!("● Options:\n  1. Yes, keep it\n  2. No, drop it\n{IDLE}");
+        assert_eq!(screen(&listed), Screen::Idle);
     }
 }

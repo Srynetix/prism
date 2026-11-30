@@ -328,6 +328,28 @@ fn reads_antigravity_s_transcript() {
     let _ = std::fs::remove_file(path);
 }
 
+/// A call refused in agy's menu writes no result: the next reply's calls get their own.
+#[test]
+fn an_antigravity_call_without_result_ends_at_the_next_reply() {
+    let reply = |step: u64, calls: Value| json!({ "step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:37Z", "model": "gemini-4-neon-high", "tool_calls": calls });
+    let result = |step: u64, out: &str| json!({ "step_index": step, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T15:48:38Z", "content": format!("Command exited with code 0.\n\nCommand output:\n{out}") });
+    let cmd = |c: &str| json!({ "name": "run_command", "args": { "CommandLine": c } });
+    let path = file("antigravity-refused", &[
+        json!({ "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:48:20Z", "content": "<USER_REQUEST>\ngo\n</USER_REQUEST>" }),
+        reply(1, json!([cmd("echo a"), cmd("rm -rf b")])),
+        result(2, "a"),
+        reply(3, json!([cmd("echo c")])),
+        result(4, "c"),
+    ]);
+    let c = read(&path, Some(Path::new("/x")), 10);
+    let tools: Vec<(&str, &str, Option<&str>)> = c.turns[0].entries.iter().filter_map(|e| match e {
+        Entry::Tool(t) => Some((t.what.as_deref().unwrap_or_default(), t.state, t.output.as_deref())),
+        _ => None,
+    }).collect();
+    assert_eq!(tools, [("echo a", "ok", Some("a")), ("rm -rf b", "failed", None), ("echo c", "ok", Some("c"))]);
+    let _ = std::fs::remove_file(path);
+}
+
 /// As Claude Code 2.1.303 writes it: the plan in its file, `ExitPlanMode` without it (or with
 /// a stale one), refused with words, edited, then approved with words.
 #[test]

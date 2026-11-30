@@ -5,8 +5,8 @@
 //! read from `codex-hooks.json`); Command Code loads a mod (`--mod`, `command_code_mod.ts`) and
 //! OpenCode a plugin (`OPENCODE_CONFIG_CONTENT`, `opencode_plugin.ts`) that write the same log
 //! lines themselves; Antigravity CLI loads its hooks from a plugin of Prism's in its own folder
-//! (`~/.gemini/config/plugins/prism`, `antigravity_plugin`), whose script calls `prism hook` only
-//! for the agents Prism launched (`PRISM_AGENT`). All stop with two Ctrl-C; Claude Code and Command Code ask permissions with
+//! (`~/.gemini/config/plugins/prism`, `antigravity::write_plugin` in the agents crate), whose
+//! script calls `prism hook` only for the Antigravity CLI agents Prism launched (`PRISM_CLI`). All stop with two Ctrl-C; Claude Code and Command Code ask permissions with
 //! the same keys (`1`: yes) and interrupt with Esc, as Antigravity CLI does, OpenCode with Enter and Esc twice, Codex with
 //! `y` and Esc.
 
@@ -108,7 +108,7 @@ impl Provider {
     }
 
     /// The file, in the agents' folder, that makes the CLI report to Prism: hooks settings, mod,
-    /// plugin, or Codex's hooks; Antigravity CLI's plugin is in its own folder (`antigravity_plugin`),
+    /// plugin, or Codex's hooks; Antigravity CLI's plugin is in its own folder (`antigravity::write_plugin`),
     /// its hooks written here too, a copy of what it holds.
     pub fn wiring_file(self) -> &'static str {
         match self {
@@ -295,7 +295,9 @@ impl Provider {
             (Self::OpenCode, Some(session)) => vec![self.program().into(), "--session".into(), session.into()],
             (Self::OpenCode, None) => vec![self.program().into(), "--continue".into()],
             (Self::Antigravity, Some(session)) => vec![self.program().into(), "--conversation".into(), session.into()],
-            (Self::Antigravity, None) => vec![self.program().into(), "--continue".into()],
+            // Its conversations are kept in one place for all folders: `--continue` would pick the
+            // last one anywhere, maybe another project's. A new conversation instead.
+            (Self::Antigravity, None) => vec![self.program().into()],
             (Self::Codex, session) => {
                 let mut argv = vec![self.program().to_string(), "resume".into()];
                 argv.extend(codex_hooks(Path::new(&wiring)));
@@ -309,7 +311,7 @@ impl Provider {
     }
 
     /// Picks `session` up again with a first prompt (an agent back on a CLI it ran before), in the
-    /// permission `mode` asked: Claude Code and Codex take one on resume; none for the others,
+    /// permission `mode` asked: Claude Code, Codex and Antigravity CLI take one on resume; none for the others,
     /// which start a new conversation.
     pub fn resume_with(self, session: &str, wiring: &Path, mode: Option<&str>, prompt: &str) -> Option<Vec<String>> {
         if !valid_session(session) {
@@ -627,7 +629,7 @@ mod tests {
         assert_eq!(agy(Some("default"), None), ["agy"]);
         assert!(Provider::Antigravity.launch("ab-12", "Fix", wiring, Some("yolo"), None, None).is_err());
         assert_eq!(Provider::Antigravity.resume("ab-12", Some("05955b2c-2b9b"), wiring, Some("plan")), ["agy", "--conversation", "05955b2c-2b9b", "--mode", "plan"]);
-        assert_eq!(Provider::Antigravity.resume("ab-12", None, wiring, None), ["agy", "--continue"]);
+        assert_eq!(Provider::Antigravity.resume("ab-12", None, wiring, None), ["agy"], "never another project's last conversation");
         assert_eq!(Provider::Antigravity.resume_with("05955b2c", wiring, None, "go on").unwrap(), ["agy", "--conversation", "05955b2c", "--prompt-interactive=go on"]);
         let cli = crate::config::CliConfig { model: Some("gemini-4-neon-high".into()), effort: Some("xhigh".into()), ..Default::default() };
         assert_eq!(Provider::Antigravity.with_cli(vec!["agy".into()], &cli), ["agy", "--model", "gemini-4-neon-high", "--effort", "xhigh"]);

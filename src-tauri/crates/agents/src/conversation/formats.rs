@@ -245,7 +245,9 @@ impl Fold {
     /// A step of Antigravity CLI's transcript (`transcript_full.jsonl`): your prompt
     /// (`USER_INPUT`, in `<USER_REQUEST>`), its replies (`PLANNER_RESPONSE`: its words, its
     /// thinking, its calls without ids), each call's result in a step of its own (`GENERIC`, in the
-    /// order of the calls); folded as Claude Code's, its tools under Claude Code's names.
+    /// order of the calls, before its next reply); folded as Claude Code's, its tools under Claude
+    /// Code's names. A call with no result by its next reply (refused, cancelled) ended there: its
+    /// result never pairs with a later call.
     pub(super) fn antigravity(&mut self, r: &Value) {
         let at = r.get("created_at").cloned().unwrap_or(Value::Null);
         let step = r.get("step_index").and_then(Value::as_u64).unwrap_or_default();
@@ -258,6 +260,9 @@ impl Fold {
                 self.claude(&serde_json::json!({ "type": "user", "timestamp": at, "message": { "role": "user", "content": text } }));
             }
             (Some("MODEL"), Some("PLANNER_RESPONSE")) => {
+                for id in std::mem::take(&mut self.agy_calls) {
+                    self.result(Some(&id), at.as_str(), true, None);
+                }
                 let mut blocks = Vec::new();
                 if let Some(t) = r.get("thinking").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
                     blocks.push(serde_json::json!({ "type": "thinking", "thinking": t }));

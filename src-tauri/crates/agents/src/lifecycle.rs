@@ -779,6 +779,11 @@ impl Agents {
     /// given (`launch`), not a default declared since.
     pub(crate) fn env(&self, id: &str, provider: Provider, mode: Option<&str>, launch: Option<&state::LaunchSpec>) -> Vec<String> {
         let mut env = vec![format!("PRISM_AGENT={id}"), format!("PRISM_EVENTS={}", self.inner.events.display())];
+        // Antigravity CLI's plugin is in its folder, run by any `agy`: by this one only, not one
+        // another agent's command starts (`antigravity::HOOK_SCRIPT`).
+        if provider == Provider::Antigravity {
+            env.push(format!("PRISM_CLI={}", crate::antigravity::CLI));
+        }
         // Prism's MCP server gives it the assistant's tools (`prism mcp`, its other end checks it).
         if launch.is_some_and(|l| l.assistant) {
             env.push("PRISM_ASSISTANT=1".into());
