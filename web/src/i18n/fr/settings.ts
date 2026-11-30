@@ -103,7 +103,7 @@ export default {
   'Agents view': 'Vue Agents',
   'Off: no Agents view, the agent actions open Claude Desktop.': 'Désactivée : pas de vue Agents, les actions d’agent ouvrent Claude Desktop.',
   'Agent CLI': 'CLI d’agent',
-  'Run by new agents (claude: Claude Code, command-code: Command Code, opencode: OpenCode, codex: Codex, antigravity: Antigravity CLI) unless their repository names its own (Repositories › Agent), and whose plan usage the status bar shows (none for OpenCode nor Antigravity CLI). A running agent keeps its own.': 'Lancée par les nouveaux agents (claude : Claude Code, command-code : Command Code, opencode : OpenCode, codex : Codex, antigravity : Antigravity CLI) sauf si leur dépôt nomme la sienne (Dépôts › Agent), et dont la barre d’état montre l’usage du forfait (aucun pour OpenCode ni Antigravity CLI). Un agent en cours garde la sienne.',
+  'Run by new agents (claude: Claude Code, command-code: Command Code, opencode: OpenCode, codex: Codex, antigravity: Antigravity CLI) unless their repository names its own (Repositories › Agent), and whose plan usage the status bar shows (none for OpenCode). A running agent keeps its own.': 'Lancée par les nouveaux agents (claude : Claude Code, command-code : Command Code, opencode : OpenCode, codex : Codex, antigravity : Antigravity CLI) sauf si leur dépôt nomme la sienne (Dépôts › Agent), et dont la barre d’état montre l’usage du forfait (aucun pour OpenCode). Un agent en cours garde la sienne.',
   'Agent actions open': 'Les actions d’agent ouvrent',
   'Worktrees folder': 'Dossier des worktrees',
   'Branch prefix': 'Préfixe de branche',

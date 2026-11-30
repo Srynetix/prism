@@ -751,12 +751,12 @@ fn write_wiring(work: &Path, provider: Provider) -> Result<()> {
         // hooks whose command changed, as Prism's path does from one build or place to another.
         Provider::Codex => serde_json::to_vec_pretty(&hook::codex_overrides(&stable_exe(work, &exe)?, work))?,
         // Its hooks from Prism's plugin in its own folder, whose script runs `<work>/bin/prism`
-        // (`stable_exe`); the copy here says what it holds.
+        // (`stable_exe`); here, the settings it is launched with (`--settings`): its status line.
         Provider::Antigravity => {
-            stable_exe(work, &exe)?;
+            let exe = stable_exe(work, &exe)?;
             let dir = antigravity::plugin_dir().context("no home folder for Antigravity CLI's plugin")?;
             antigravity::write_plugin(&dir).with_context(|| format!("writing {}", dir.display()))?;
-            serde_json::to_vec_pretty(&antigravity::hooks_json())?
+            serde_json::to_vec_pretty(&antigravity::settings_json(&hook::command(&exe, work)))?
         }
     };
     let file = work.join(provider.wiring_file());

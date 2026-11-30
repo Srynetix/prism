@@ -109,14 +109,14 @@ impl Provider {
 
     /// The file, in the agents' folder, that makes the CLI report to Prism: hooks settings, mod,
     /// plugin, or Codex's hooks; Antigravity CLI's plugin is in its own folder (`antigravity::write_plugin`),
-    /// its hooks written here too, a copy of what it holds.
+    /// its settings for the session here (`--settings`: its status line).
     pub fn wiring_file(self) -> &'static str {
         match self {
             Self::Claude => "hooks.json",
             Self::CommandCode => "command-code-mod.ts",
             Self::OpenCode => "opencode-plugin.ts",
             Self::Codex => "codex-hooks.json",
-            Self::Antigravity => "antigravity-hooks.json",
+            Self::Antigravity => "antigravity-settings.json",
         }
     }
 
@@ -157,10 +157,10 @@ impl Provider {
         self.has_transcript() || matches!(self, Self::CommandCode | Self::Antigravity)
     }
 
-    /// The CLI runs on a plan whose usage Prism reads; OpenCode has none, Antigravity CLI's quota
-    /// is only on its screen (`/usage`).
+    /// The CLI runs on a plan whose usage Prism reads; OpenCode has none. Antigravity CLI's is
+    /// read from its agents' status line (see `usage::antigravity`).
     pub fn has_plan(self) -> bool {
-        !matches!(self, Self::OpenCode | Self::Antigravity)
+        self != Self::OpenCode
     }
 
     /// Claude Code's transcript can be found by the session's id when its hooks did not name it
@@ -211,12 +211,12 @@ impl Provider {
                 return Ok(argv);
             }
             // Antigravity CLI picks its own conversation id too, reported by its `SessionStart`;
-            // its hooks come from Prism's plugin in its folder, nothing on its command line.
+            // its hooks come from Prism's plugin in its folder, its status line from its settings.
             Self::Antigravity => {
                 if let Some(mode) = mode.filter(|m| *m != "default") {
                     self.permission_mode(mode)?;
                 }
-                let mut argv = vec![self.program().to_string()];
+                let mut argv = vec![self.program().to_string(), "--settings".into(), wiring];
                 argv.extend(self.mode_args(mode));
                 // Attached (`--prompt-interactive=…`): a prompt starting with `-` stays the prompt.
                 argv.extend(prompt.map(|p| format!("--prompt-interactive={p}")));
@@ -294,10 +294,10 @@ impl Provider {
             (Self::CommandCode, None) => vec![self.program().into(), "--mod".into(), wiring, "--continue".into()],
             (Self::OpenCode, Some(session)) => vec![self.program().into(), "--session".into(), session.into()],
             (Self::OpenCode, None) => vec![self.program().into(), "--continue".into()],
-            (Self::Antigravity, Some(session)) => vec![self.program().into(), "--conversation".into(), session.into()],
+            (Self::Antigravity, Some(session)) => vec![self.program().into(), "--settings".into(), wiring, "--conversation".into(), session.into()],
             // Its conversations are kept in one place for all folders: `--continue` would pick the
             // last one anywhere, maybe another project's. A new conversation instead.
-            (Self::Antigravity, None) => vec![self.program().into()],
+            (Self::Antigravity, None) => vec![self.program().into(), "--settings".into(), wiring],
             (Self::Codex, session) => {
                 let mut argv = vec![self.program().to_string(), "resume".into()];
                 argv.extend(codex_hooks(Path::new(&wiring)));
@@ -334,7 +334,7 @@ impl Provider {
                 Some(argv)
             }
             Self::Antigravity => {
-                let mut argv = vec![self.program().to_string(), "--conversation".into(), session.into()];
+                let mut argv = vec![self.program().to_string(), "--settings".into(), wiring, "--conversation".into(), session.into()];
                 argv.extend(self.mode_args(mode));
                 argv.push(format!("--prompt-interactive={prompt}"));
                 Some(argv)
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(can(|s| s.takes_effort), [Provider::Claude, Provider::Codex, Provider::Antigravity]);
         assert_eq!(can(|s| s.efforts_by_model), [Provider::Codex]);
         assert_eq!(can(|s| s.delegates_worktree), [Provider::Claude]);
-        assert_eq!(can(|s| !s.plan), [Provider::OpenCode, Provider::Antigravity]);
+        assert_eq!(can(|s| !s.plan), [Provider::OpenCode]);
         assert_eq!(can(|s| s.conversation && !s.transcript), [Provider::CommandCode, Provider::Antigravity]);
     }
 
@@ -620,17 +620,19 @@ mod tests {
     /// conversation picked up by its id (`--conversation`), its hooks nowhere on its command line.
     #[test]
     fn builds_antigravity_s_command_lines() {
-        let wiring = Path::new("/data/agents/antigravity-hooks.json");
+        let wiring = Path::new("/data/agents/antigravity-settings.json");
         let agy = |mode, prompt| Provider::Antigravity.launch("ab-12", "Fix", wiring, mode, None, prompt).unwrap();
-        assert_eq!(agy(None, Some("--go")), ["agy", "--prompt-interactive=--go"]);
-        assert_eq!(agy(Some("plan"), None), ["agy", "--mode", "plan"]);
-        assert_eq!(agy(Some("acceptEdits"), Some("Go")), ["agy", "--mode", "accept-edits", "--prompt-interactive=Go"]);
-        assert_eq!(agy(Some("auto"), None), ["agy", "--mode", "auto"]);
-        assert_eq!(agy(Some("default"), None), ["agy"]);
+        let s = ["agy", "--settings", "/data/agents/antigravity-settings.json"];
+        let with = |more: &[&str]| s.iter().chain(more).map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(agy(None, Some("--go")), with(&["--prompt-interactive=--go"]));
+        assert_eq!(agy(Some("plan"), None), with(&["--mode", "plan"]));
+        assert_eq!(agy(Some("acceptEdits"), Some("Go")), with(&["--mode", "accept-edits", "--prompt-interactive=Go"]));
+        assert_eq!(agy(Some("auto"), None), with(&["--mode", "auto"]));
+        assert_eq!(agy(Some("default"), None), with(&[]));
         assert!(Provider::Antigravity.launch("ab-12", "Fix", wiring, Some("yolo"), None, None).is_err());
-        assert_eq!(Provider::Antigravity.resume("ab-12", Some("05955b2c-2b9b"), wiring, Some("plan")), ["agy", "--conversation", "05955b2c-2b9b", "--mode", "plan"]);
-        assert_eq!(Provider::Antigravity.resume("ab-12", None, wiring, None), ["agy"], "never another project's last conversation");
-        assert_eq!(Provider::Antigravity.resume_with("05955b2c", wiring, None, "go on").unwrap(), ["agy", "--conversation", "05955b2c", "--prompt-interactive=go on"]);
+        assert_eq!(Provider::Antigravity.resume("ab-12", Some("05955b2c-2b9b"), wiring, Some("plan")), with(&["--conversation", "05955b2c-2b9b", "--mode", "plan"]));
+        assert_eq!(Provider::Antigravity.resume("ab-12", None, wiring, None), with(&[]), "never another project's last conversation");
+        assert_eq!(Provider::Antigravity.resume_with("05955b2c", wiring, None, "go on").unwrap(), with(&["--conversation", "05955b2c", "--prompt-interactive=go on"]));
         let cli = crate::config::CliConfig { model: Some("gemini-4-neon-high".into()), effort: Some("xhigh".into()), ..Default::default() };
         assert_eq!(Provider::Antigravity.with_cli(vec!["agy".into()], &cli), ["agy", "--model", "gemini-4-neon-high", "--effort", "xhigh"]);
         assert_eq!(Provider::Antigravity.with_dirs(vec!["agy".into(), "--continue".into()], &[PathBuf::from("/w/helm")]), ["agy", "--add-dir", "/w/helm", "--continue"]);

@@ -12,6 +12,11 @@
 //!   that Esc interrupted the turn: both are read off its screen (`screen`, `apply_screens`) and
 //!   written to its log as a hook would.
 //! - **Answers**: an empty output leaves agy to decide (`{}` refuses the tool).
+//! - **Status line**: its `statusLine` command is handed, at each refresh, its context window
+//!   and its plan's quota, which no hook nor file of its tells. Prism gives its agents its own
+//!   (`--settings`, `settings_json`) — `prism hook` again, which tells it by its words (`is_status`)
+//!   and writes the context to the agent's log and the quota to the usage cache (`status_line`).
+//!   It replaces, in Prism's agents only, a status line of your own.
 
 use std::path::{Path, PathBuf};
 
@@ -201,6 +206,58 @@ pub fn write_plugin(dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The settings Prism's agents are launched with (`--settings <file>`, for their session only):
+/// its status line, through `command` (`prism hook`, as Codex's hooks).
+pub fn settings_json(command: &str) -> Value {
+    json!({ "statusLine": { "type": "command", "command": command } })
+}
+
+/// The JSON is its status line's (`statusLine`), not a hook's event.
+pub fn is_status(v: &Value) -> bool {
+    v.get("product").and_then(Value::as_str) == Some("antigravity") && v.get("context_window").is_some_and(Value::is_object) && v.get("hookEventName").is_none()
+}
+
+/// How much of its window the context fills, as its status line is told (`context_window`).
+fn context_of(v: &Value) -> Option<crate::context::ContextUse> {
+    let w = v.get("context_window")?;
+    let size = w.get("context_window_size").and_then(Value::as_u64).filter(|s| *s > 0)?;
+    let pct = w.get("used_percentage").and_then(Value::as_f64)?;
+    let used = (pct / 100.0 * size as f64).round() as u64;
+    (used > 0).then_some(crate::context::ContextUse { used, size: Some(size) })
+}
+
+/// The text its status line shows: its model, how full its context is, what is used of its 5 h.
+fn status_text(v: &Value) -> String {
+    let model = v.pointer("/model/display_name").and_then(Value::as_str).filter(|m| !m.is_empty());
+    let context = v.pointer("/context_window/used_percentage").and_then(Value::as_f64).map(|p| format!("{p:.0}% context"));
+    let five = v.pointer("/quota/gemini-5h/remaining_fraction").and_then(Value::as_f64).map(|left| format!("5h {:.0}%", ((1.0 - left) * 100.0).clamp(0.0, 100.0)));
+    [model.map(String::from), context, five].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// Its status line `v`, for the agent `agent` of the data folder `work`: its context written to
+/// the agent's log when it changed (a `Context` line, as Command Code's mod writes), its quota to
+/// the usage cache; the text to show.
+pub fn status_line(work: &Path, agent: Option<&str>, v: &Value) -> String {
+    if let Some(agent) = agent.filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        && let Some(context) = context_of(v)
+    {
+        let events = work.join("events");
+        // The last one written: its status line refreshes many times a second while it works.
+        let seen = events.join(format!("{agent}.agy-context"));
+        if std::fs::read_to_string(&seen).ok().and_then(|s| s.trim().parse::<u64>().ok()) != Some(context.used) {
+            let model = v.pointer("/model/id").and_then(Value::as_str).map(String::from);
+            let line = crate::hook::Line { t: chrono::Utc::now().timestamp_millis(), event: "Context".into(), context: Some(context), model, ..Default::default() };
+            if crate::hook::append(&events, agent, &line).is_ok() {
+                let _ = std::fs::write(&seen, context.used.to_string());
+            }
+        }
+    }
+    if let Some(quota) = v.get("quota").filter(|q| q.is_object()) {
+        prism_collectors::usage::antigravity::save(quota);
+    }
+    status_text(v)
 }
 
 /// What agy shows on its screen that its hooks do not say.
@@ -429,6 +486,34 @@ mod tests {
         let long_ago = std::time::Instant::now() - IDLE_FOR;
         assert_eq!(apply_screen(IDLE, &mut status, &mut needs, Some(long_ago)).unwrap().event, "Interrupt");
         assert_eq!(status, SessionStatus::NeedsYou);
+    }
+
+    fn status(used_percentage: f64) -> Value {
+        json!({
+            "product": "antigravity", "agent_state": "idle",
+            "model": { "id": "Gemini 4 Neon (High)", "display_name": "Gemini 4 Neon (High)" },
+            "context_window": { "context_window_size": 1_048_576, "used_percentage": used_percentage, "total_input_tokens": 13788 },
+            "transcript_path": "/secret/transcript.jsonl"
+        })
+    }
+
+    #[test]
+    fn its_status_line_tells_its_context_once() {
+        assert!(is_status(&status(1.0)) && !is_status(&json!({ "hookEventName": "Stop", "conversationId": "c" })));
+        let work = std::env::temp_dir().join(format!("prism-agy-status-{}", std::process::id()));
+        let agent = "1baa9fd3-0223";
+        assert_eq!(status_line(&work, Some(agent), &status(1.3149261474609375)), "Gemini 4 Neon (High) · 1% context");
+        status_line(&work, Some(agent), &status(1.3149261474609375));
+        status_line(&work, Some(agent), &status(2.0));
+        status_line(&work, Some("../x"), &status(3.0));
+        let log = std::fs::read_to_string(work.join("events").join(format!("{agent}.jsonl"))).unwrap();
+        let lines: Vec<crate::hook::Line> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2, "written when it changed only: {log}");
+        assert_eq!(lines[0].event, "Context");
+        assert_eq!(lines[0].context, Some(crate::context::ContextUse { used: 13788, size: Some(1_048_576) }));
+        assert_eq!(lines[0].model.as_deref(), Some("Gemini 4 Neon (High)"));
+        assert!(!log.contains("secret"));
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]

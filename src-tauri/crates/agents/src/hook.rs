@@ -136,6 +136,16 @@ pub fn main(work: &Path) -> ExitCode {
     if std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut raw).is_err() {
         return ExitCode::SUCCESS;
     }
+    // Antigravity CLI's status line (`antigravity::settings_json`): its context and quota kept, its text shown.
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
+        && crate::antigravity::is_status(&v)
+    {
+        if std::env::var("PRISM_CLI").ok().as_deref() == Some(crate::antigravity::CLI) {
+            let text = crate::antigravity::status_line(work, std::env::var("PRISM_AGENT").ok().as_deref(), &v);
+            let _ = writeln!(std::io::stdout(), "{text}");
+        }
+        return ExitCode::SUCCESS;
+    }
     // Antigravity CLI's event, in Claude Code's words; one Prism has no use for: nothing.
     let agy = crate::antigravity::is_its(&raw);
     // An `agy` another CLI's agent started (its command): not the agent's own conversation.
@@ -511,7 +521,7 @@ fn timeout(event: &str) -> u64 {
 }
 const WORKTREE_TIMEOUT: u64 = 600;
 
-fn command(exe: &Path, dir: &Path) -> String {
+pub(crate) fn command(exe: &Path, dir: &Path) -> String {
     command_for(exe, dir, cfg!(windows))
 }
 

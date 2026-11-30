@@ -233,7 +233,13 @@ impl Meter {
             Provider::CommandCode => command_code::fetch(http).await,
             Provider::Codex => codex::fetch(home.clone()).await,
             Provider::OpenCode => return (Err(tr("OpenCode has no plan").into()), BACKOFF_MAX),
-            Provider::Antigravity => return (Err(tr("Antigravity CLI shows its quota on its screen only (/usage)").into()), BACKOFF_MAX),
+            // Written by its agents' status line, nothing to call nor to cache again.
+            Provider::Antigravity => {
+                return match cache::load(Provider::Antigravity, None) {
+                    Some(usage) => (Ok(usage), POLL),
+                    None => (Err(tr("no Antigravity CLI session yet").into()), POLL),
+                };
+            }
         };
         if let Err(expired) = &result
             && self.plan.provider == Provider::Claude
@@ -361,8 +367,9 @@ async fn fetch(http: &reqwest::Client, home: Option<&Path>, exact: bool) -> Resu
     Ok((parse(&body), body))
 }
 
-/// Disk cache of the last response (percentages and reset dates, nothing else).
-mod cache {
+/// Disk cache of the last response (percentages and reset dates, nothing else). Antigravity CLI's
+/// is written by `prism hook` from its status line (`antigravity::save`), only read here.
+pub mod cache {
     use chrono::{DateTime, Utc};
     use serde::{Deserialize, Serialize};
     use std::path::PathBuf;
@@ -383,7 +390,7 @@ mod cache {
 
     /// One file per CLI and account: Claude Code's usual one keeps the name it had when it was
     /// the only one; an account's adds its name (its letters and digits).
-    fn path(provider: Provider, account: Option<&str>) -> Option<PathBuf> {
+    pub(super) fn path(provider: Provider, account: Option<&str>) -> Option<PathBuf> {
         let mut name = match provider {
             Provider::Claude => "claude-usage".to_string(),
             p => format!("usage-{}", serde_json::to_value(p).ok()?.as_str()?),
@@ -395,6 +402,12 @@ mod cache {
         Some(dirs::cache_dir()?.join("app.prism.desktop").join(format!("{name}.json")))
     }
 
+    /// The body of the last reading, if it is `provider`'s.
+    pub(super) fn body(provider: Provider, account: Option<&str>) -> Option<serde_json::Value> {
+        let saved: Saved = serde_json::from_slice(&std::fs::read(path(provider, account)?).ok()?).ok()?;
+        (saved.provider == provider && saved.account.as_deref() == account).then_some(saved.body)
+    }
+
     /// The last reading, if it is `provider`'s.
     pub fn load(provider: Provider, account: Option<&str>) -> Option<ClaudeUsage> {
         let saved: Saved = serde_json::from_slice(&std::fs::read(path(provider, account)?).ok()?).ok()?;
@@ -403,7 +416,8 @@ mod cache {
             Provider::Claude => super::parse(&saved.body),
             Provider::CommandCode => super::command_code::parse(&saved.body),
             Provider::Codex => super::codex::parse(&saved.body),
-            Provider::OpenCode | Provider::Antigravity => return None,
+            Provider::Antigravity => super::antigravity::parse(&saved.body),
+            Provider::OpenCode => return None,
         };
         // Codex's is dated by its measurement (`measured_at`), older than the reading itself.
         Some(ClaudeUsage { fetched_at: saved.fetched_at.min(usage.fetched_at), ..usage })
@@ -713,6 +727,74 @@ mod tests {
         assert!(u.seven_day.unwrap().resets_at.is_none());
         assert_eq!(u.others.len(), 1);
         assert_eq!(u.others[0].0, "seven_day_opus");
+    }
+}
+
+/// Antigravity CLI's plan usage: no endpoint to call, nor a file of its own; its status line
+/// (`statusLine`, given to Prism's agents) is told its quota at each refresh, and `prism hook` saves
+/// it in the cache (`save`): as of its agents' last refresh. Its windows say what is left
+/// (`remaining_fraction`): Gemini's models' 5 h and week, and the same for third-party models
+/// (`3p-…`), kept aside when used.
+pub mod antigravity {
+    use chrono::{DateTime, Utc};
+    use serde_json::Value;
+
+    use crate::{
+        agents::provider::Provider,
+        state::{ClaudeUsage, UsageWindow},
+    };
+
+    /// Saved again at least this often while unchanged, so that its date says it is current.
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// `quota` of its status line, saved when it changed or has aged (an agent's every refresh,
+    /// several times a second while it works, would rewrite it for nothing).
+    pub fn save(quota: &Value) {
+        let Some(path) = super::cache::path(Provider::Antigravity, None) else { return };
+        let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|e| e < FRESH));
+        if fresh && super::cache::body(Provider::Antigravity, None).as_ref() == Some(quota) {
+            return;
+        }
+        super::cache::save(Provider::Antigravity, None, quota);
+    }
+
+    pub fn parse(body: &Value) -> ClaudeUsage {
+        let window = |name: &str| -> Option<UsageWindow> {
+            let v = body.get(name)?;
+            let left = v.get("remaining_fraction")?.as_f64()?;
+            // An unused window has no reset (`1970-01-01T00:00:00Z`); a passed one is empty again.
+            let resets_at = v.get("reset_time").and_then(Value::as_str).and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc)).filter(|t| t.timestamp() > 0);
+            Some(match resets_at {
+                Some(at) if at <= Utc::now() => UsageWindow { utilization: 0.0, resets_at: None },
+                _ => UsageWindow { utilization: ((1.0 - left) * 100.0).clamp(0.0, 100.0), resets_at },
+            })
+        };
+        let others = [("3p-5h", "third_party_five_hour"), ("3p-weekly", "third_party_seven_day")]
+            .into_iter()
+            .filter_map(|(key, name)| window(key).filter(|w| w.utilization > 0.0).map(|w| (name.to_string(), w)))
+            .collect();
+        ClaudeUsage { five_hour: window("gemini-5h"), seven_day: window("gemini-weekly"), others, fetched_at: Utc::now() }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_what_is_left_of_each_window() {
+            let body = serde_json::json!({
+                "3p-5h": { "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z", "reset_in_seconds": 0 },
+                "3p-weekly": { "remaining_fraction": 0.5, "reset_time": "2999-01-01T00:00:00Z" },
+                "gemini-5h": { "remaining_fraction": 0.75, "reset_time": "2999-01-01T00:00:00Z" },
+                "gemini-weekly": { "remaining_fraction": 0.9, "reset_time": "2000-01-01T00:00:00Z" }
+            });
+            let usage = parse(&body);
+            let five = usage.five_hour.unwrap();
+            assert!((five.utilization - 25.0).abs() < 1e-9 && five.resets_at.is_some_and(|t| t.timestamp() > 0));
+            assert_eq!(usage.seven_day, Some(UsageWindow { utilization: 0.0, resets_at: None }), "reset since: empty");
+            assert_eq!(usage.others.len(), 1, "an unused third-party window is left out");
+            assert_eq!(usage.others[0].0, "third_party_seven_day");
+        }
     }
 }
 

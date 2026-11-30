@@ -7,7 +7,7 @@ export const PROVIDER_SPECS: Record<AgentProvider, ProviderSpec> = {
     "conversation": true,
     "delegates_worktree": false,
     "efforts_by_model": false,
-    "plan": false,
+    "plan": true,
     "program": "agy",
     "provider": "antigravity",
     "resumes_with_prompt": true,

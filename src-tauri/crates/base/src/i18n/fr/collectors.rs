@@ -110,7 +110,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("mentions are not offered on this tracker", "ce gestionnaire de tickets ne propose pas les mentions"),
     ("only your own comments can be edited", "seuls vos propres commentaires peuvent être modifiés"),
     ("OpenCode has no plan", "OpenCode n’a pas de forfait"),
-    ("Antigravity CLI shows its quota on its screen only (/usage)", "Antigravity CLI ne montre son quota que sur son écran (/usage)"),
+    ("no Antigravity CLI session yet", "pas encore de session Antigravity CLI"),
     ("pipeline {id} is already {status}", "le pipeline {id} est déjà {status}"),
     ("pipeline {id} is not one Prism displays", "le pipeline {id} n’est pas affiché par Prism"),
     ("pipeline {id} is {status}: nothing to retry", "le pipeline {id} est {status} : rien à relancer"),
