@@ -134,7 +134,11 @@ impl Agents {
                 _ => None,
             })
             .context(tr("this question is no longer asked"))?;
-        let menu = if self.provider(id)? == Provider::CommandCode { question::Menu::CommandCode } else { question::Menu::Claude };
+        let menu = match self.provider(id)? {
+            Provider::CommandCode => question::Menu::CommandCode,
+            Provider::Antigravity => question::Menu::Antigravity,
+            _ => question::Menu::Claude,
+        };
         let steps = ask.keys(answers, menu)?;
         let tmux = &self.inner.tmux;
         tmux.leave_copy_mode(id).await?;

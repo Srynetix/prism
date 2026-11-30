@@ -328,6 +328,34 @@ fn reads_antigravity_s_transcript() {
     let _ = std::fs::remove_file(path);
 }
 
+/// Its question (`ask_question`, as agy 1.5.20 writes it): Claude Code's, running until its
+/// result, then answered a line per question.
+#[test]
+fn reads_an_antigravity_question() {
+    let ask = json!({ "name": "ask_question", "args": { "questions": [
+        { "is_multi_select": false, "options": ["(Recommended) Blue", "Green"], "question": "Which colour?" },
+        { "is_multi_select": true, "options": ["Apple", "Mango"], "question": "Which fruits?" },
+    ] } });
+    let steps = [
+        json!({ "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:48:20Z", "content": "<USER_REQUEST>
+Ask me
+</USER_REQUEST>" }),
+        json!({ "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:37Z", "model": "gemini-4-neon-high", "tool_calls": [ask] }),
+    ];
+    let path = file("antigravity-ask", &steps);
+    let c = read(&path, None, 10);
+    let Entry::Tool(t) = &c.turns[0].entries[0] else { panic!("{:?}", c.turns[0].entries) };
+    let a = t.ask.as_ref().expect("its question");
+    assert_eq!((t.tool.as_str(), t.state, a.call.as_str()), ("AskUserQuestion", "running", "agy-1-0"));
+    assert_eq!((a.questions[0].options[1].label.as_str(), a.questions[0].multi, a.questions[1].multi), ("Green", false, true));
+    let answered = json!({ "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T15:49:00Z", "content": "Created At: 2026-11-30T16:48:37+01:00\nCompleted At: 2026-11-30T16:49:00+01:00\nA1: Green\nA2: Apple, Juice" });
+    let path = file("antigravity-ask", &[steps[0].clone(), steps[1].clone(), answered]);
+    let c = read(&path, None, 10);
+    let Entry::Tool(t) = &c.turns[0].entries[0] else { panic!() };
+    assert_eq!((t.state, t.ask.as_ref().unwrap().answers.clone()), ("ok", vec![Some("Green".into()), Some("Apple, Juice".into())]));
+    let _ = std::fs::remove_file(path);
+}
+
 /// A call refused in agy's menu writes no result: the next reply's calls get their own.
 #[test]
 fn an_antigravity_call_without_result_ends_at_the_next_reply() {

@@ -6,7 +6,11 @@
 //! choices takes your own words ("Type something"), the one after it moves on. One choice takes a
 //! choice or your words: both go as words, the choice's label first. Command Code's menu (1.88) is
 //! the same but for two things: no digit reaches the line for your words (the arrows do), and its
-//! review tab is always there, one question picked at once included.
+//! review tab is always there, one question picked at once included. Antigravity CLI's (1.5.20)
+//! has no review tab: a single choice's digit picks it and moves on, the last question's sends
+//! them all; a multiple one's ticks it, → moves on, Enter on the last sends them all. The line
+//! after the choices (« Write-in... », its digit) opens a field for your words, Enter takes them
+//! and moves on (or sends all, on the last).
 
 use anyhow::{bail, ensure, Result};
 use prism_base::tr;
@@ -55,6 +59,7 @@ pub struct Answer {
 pub enum Menu {
     Claude,
     CommandCode,
+    Antigravity,
 }
 
 /// A step of the answer: a key pressed, a text pasted, or typed (where a paste is not taken).
@@ -90,11 +95,12 @@ impl Ask {
         }
     }
 
-    /// The answers Command Code gave its model, a line per question: `Which color? → Blue`.
+    /// The answers Command Code gave its model, a line per question: `Which color? → Blue`;
+    /// Antigravity CLI's, a line per question by its number: `A1: Blue`.
     pub fn answered_text(&mut self, text: &str) {
-        for (q, a) in self.questions.iter().zip(self.answers.iter_mut()) {
-            let lead = format!("{} → ", q.question);
-            *a = text.lines().find_map(|l| l.strip_prefix(&lead)).map(|t| t.trim().to_string());
+        for (i, (q, a)) in self.questions.iter().zip(self.answers.iter_mut()).enumerate() {
+            let leads = [format!("{} → ", q.question), format!("A{}: ", i + 1)];
+            *a = text.lines().find_map(|l| leads.iter().find_map(|lead| l.strip_prefix(lead.as_str()))).map(|t| t.trim().to_string());
         }
     }
 
@@ -104,11 +110,12 @@ impl Ask {
         const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
         ensure!(answers.len() == self.questions.len(), "{} answers for {} questions", answers.len(), self.questions.len());
         let mut steps = Vec::new();
-        for (q, a) in self.questions.iter().zip(answers) {
+        let last = self.questions.len().saturating_sub(1);
+        for (i, (q, a)) in self.questions.iter().zip(answers).enumerate() {
             let n = q.options.len();
             // Down to the line for your words, from the first.
             let words = |steps: &mut Vec<Step>| match menu {
-                Menu::Claude => steps.push(Step::Key(DIGITS[n])),
+                Menu::Claude | Menu::Antigravity => steps.push(Step::Key(DIGITS[n])),
                 Menu::CommandCode => steps.extend(std::iter::repeat_n(Step::Key("Down"), n)),
             };
             // The choices and the line for your words, each a digit.
@@ -121,6 +128,16 @@ impl Ask {
             if q.multi {
                 ensure!(!picks.is_empty() || text.is_some(), "“{}”: nothing picked", q.header);
                 steps.extend(picks.iter().map(|p| Step::Key(DIGITS[*p as usize - 1])));
+                if menu == Menu::Antigravity {
+                    match text {
+                        Some(t) => {
+                            words(&mut steps);
+                            steps.extend([Step::Paste(t.to_string()), Step::Key("Enter")]);
+                        }
+                        None => steps.push(Step::Key(if i == last { "Enter" } else { "Right" })),
+                    }
+                    continue;
+                }
                 // The cursor is still on the first line: down to the line for your words, then to
                 // the one that moves on.
                 steps.extend(std::iter::repeat_n(Step::Key("Down"), n));
@@ -146,6 +163,9 @@ impl Ask {
                 }
             }
         }
+        if menu == Menu::Antigravity {
+            return Ok(steps);
+        }
         if menu == Menu::CommandCode || self.questions.len() > 1 || self.questions.iter().any(|q| q.multi) {
             steps.push(Step::Key("1"));
         }
@@ -153,14 +173,16 @@ impl Ask {
     }
 
     /// Its menu is on `screen` (`capture-pane -e`): a question's tab ("Enter to select") or the
-    /// review one ("Ready to submit", Command Code's "← to go back and edit"), one of its questions
+    /// review one ("Ready to submit", Command Code's "← to go back and edit"; Antigravity CLI's
+    /// "Write-in..." choice), one of its questions
     /// written on it. Before the keys, so they go to its menu only; after them, the answer was not
     /// taken while it still shows.
     pub fn on_screen(&self, screen: &str) -> bool {
         // Words alone: a question wrapped on the screen's width is the same.
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let screen = words(&screen.lines().map(crate::suggestion::visible).collect::<Vec<_>>().join("\n"));
-        let menu = screen.contains("Enter to select") || screen.contains("Ready to submit") || screen.contains("to go back and edit");
+        // Antigravity CLI's: its last choice, « Write-in... », gone once answered.
+        let menu = screen.contains("Enter to select") || screen.contains("Ready to submit") || screen.contains("to go back and edit") || screen.contains("Write-in...");
         menu && self.questions.iter().any(|q| {
             let q = words(&q.question);
             !q.is_empty() && screen.contains(&q.chars().take(40).collect::<String>())
@@ -220,6 +242,24 @@ mod tests {
         let mut a = ask();
         a.answered_text("Which color? → Blue\nWhich fruits? → Apple, Kiwi, Mango\n\nContinue with the user's answers in mind.");
         assert_eq!(a.answers, vec![Some("Blue".into()), Some("Apple, Kiwi, Mango".into())]);
+    }
+
+    /// The keys tried on Antigravity CLI 1.5.20's menu: no review tab, → past a multiple choice,
+    /// Enter on the last sends all; its answers a line each by number.
+    #[test]
+    fn answers_as_antigravitys_menu_takes_them() {
+        use Step::{Key, Paste};
+        let a = ask();
+        assert_eq!(a.keys(&[pick(&[2], None), pick(&[1, 3], None)], Menu::Antigravity).unwrap(), vec![Key("2"), Key("1"), Key("3"), Key("Enter")]);
+        assert_eq!(a.keys(&[pick(&[], Some("Green")), pick(&[2], Some("Mango"))], Menu::Antigravity).unwrap(), vec![Key("3"), Paste("Green".into()), Key("Enter"), Key("2"), Key("4"), Paste("Mango".into()), Key("Enter")]);
+        let first = Ask { questions: vec![a.questions[1].clone(), a.questions[0].clone()], ..ask() };
+        assert_eq!(first.keys(&[pick(&[1], None), pick(&[1], None)], Menu::Antigravity).unwrap(), vec![Key("1"), Key("Right"), Key("1")], "→ past a multiple choice");
+        let mut a = ask();
+        a.answered_text("Created At: 2026-11-30T21:56:17+01:00\nA1: Green\nA2: (Recommended) Apple, Mango");
+        assert_eq!(a.answers, vec![Some("Green".into()), Some("(Recommended) Apple, Mango".into())]);
+        let screen = "? Which color?\nQuestion 1/2: Which color?\n> 1. Red\n  2. Blue\n  3. Write-in...\n  ↑/↓ Navigate · → Next · enter Select · esc Skip";
+        assert!(a.on_screen(screen));
+        assert!(!a.on_screen("? Which color?\n> Green\n? Which fruits?\n> Apple\n? for shortcuts"), "answered: its menu gone");
     }
 
     /// Screens of Claude Code 2.1.306's menu, its colors as `capture-pane -e` gives them.

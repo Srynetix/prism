@@ -246,7 +246,8 @@ impl Fold {
     /// (`USER_INPUT`, in `<USER_REQUEST>`), its replies (`PLANNER_RESPONSE`: its words, its
     /// thinking, its calls without ids), each call's result in a step of its own (`GENERIC`, in the
     /// order of the calls, before its next reply); folded as Claude Code's, its tools under Claude
-    /// Code's names. A call with no result by its next reply (refused, cancelled) ended there: its
+    /// Code's names, its question (`ask_question`) as Claude Code's, answered by its result (`A1:
+    /// Blue`). A call with no result by its next reply (refused, cancelled) ended there: its
     /// result never pairs with a later call.
     pub(super) fn antigravity(&mut self, r: &Value) {
         let at = r.get("created_at").cloned().unwrap_or(Value::Null);
@@ -289,6 +290,8 @@ impl Fold {
             (Some("MODEL"), Some("GENERIC")) => {
                 let Some(id) = self.agy_calls.pop_front() else { return };
                 let (output, failed) = agy_result(content, r.get("status").and_then(Value::as_str) == Some("ERROR"));
+                // A question's answers, a line each (`A1: Blue`).
+                self.answered_text(Some(&id), &output);
                 let line = serde_json::json!({ "type": "user", "timestamp": at, "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": failed }] } });
                 self.claude(&line);
             }

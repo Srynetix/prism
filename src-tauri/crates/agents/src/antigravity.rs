@@ -41,6 +41,9 @@ pub fn translate(raw: &str) -> Option<String> {
         "SessionStart" => "SessionStart",
         // The first model call of a turn: your prompt sent (or a resume's).
         "PreInvocation" if v.get("invocationNum").and_then(Value::as_u64) == Some(0) => "UserPromptSubmit",
+        // Its question waits for you as Claude Code's does (`AskUserQuestion` through the
+        // permissions): your turn.
+        "PreToolUse" if call.and_then(|c| c.get("name")).and_then(Value::as_str) == Some("ask_question") => "PermissionRequest",
         "PreToolUse" => "PreToolUse",
         "PostToolUse" if s("error").is_some() => "PostToolUseFailure",
         "PostToolUse" => "PostToolUse",
@@ -63,10 +66,11 @@ pub fn translate(raw: &str) -> Option<String> {
         _ => return None,
     };
     out["hook_event_name"] = json!(event);
-    if let Some(call) = call.filter(|_| event.contains("ToolUse")) {
+    if let Some(call) = call.filter(|_| event.contains("ToolUse") || event == "PermissionRequest") {
         let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
         out["tool_name"] = json!(tool(name));
-        out["tool_input"] = input(call.get("args").unwrap_or(&Value::Null));
+        let args = call.get("args").unwrap_or(&Value::Null);
+        out["tool_input"] = question_input(args).unwrap_or_else(|| input(args));
         out["tool_use_id"] = json!(call.get("id").and_then(Value::as_str));
     }
     Some(out.to_string())
@@ -86,6 +90,7 @@ pub(crate) fn tool(name: &str) -> &str {
         "search_web" => "WebSearch",
         "read_url_content" => "WebFetch",
         "invoke_subagent" => "Task",
+        "ask_question" => "AskUserQuestion",
         other => other,
     }
 }
@@ -103,9 +108,28 @@ fn input(args: &Value) -> Value {
     Value::Object(out)
 }
 
+/// Its question (`ask_question`: `questions`, each its `question`, its `options` as labels,
+/// `is_multi_select`) as Claude Code's `AskUserQuestion` input; `None` for anything else.
+fn question_input(args: &Value) -> Option<Value> {
+    let questions: Vec<Value> = args
+        .get("questions")?
+        .as_array()?
+        .iter()
+        .map(|q| {
+            let options: Vec<Value> = q.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|o| json!({ "label": o })).collect();
+            json!({ "question": q.get("question").and_then(Value::as_str).unwrap_or_default(), "header": "", "multiSelect": q.get("is_multi_select").and_then(Value::as_bool) == Some(true), "options": options })
+        })
+        .collect();
+    Some(json!({ "questions": questions }))
+}
+
 /// A tool's arguments for its Chat (`conversation`): those of `input`, and what shows an edit as
-/// Claude Code's does (a file's content, the text replaced), and a search's pattern.
+/// Claude Code's does (a file's content, the text replaced), and a search's pattern; its question
+/// as Claude Code's.
 pub(crate) fn chat_input(args: &Value) -> Value {
+    if let Some(q) = question_input(args) {
+        return q;
+    }
     let mut out = input(args);
     let s = |keys: &[&str]| keys.iter().find_map(|k| args.get(*k).and_then(Value::as_str)).map(str::to_string);
     for (key, from) in [("content", &["Content", "CodeContent"][..]), ("old_string", &["TargetContent"]), ("new_string", &["ReplacementContent"]), ("pattern", &["Query", "Pattern", "SearchPattern"])] {
@@ -290,6 +314,11 @@ pub fn screen(text: &str) -> Screen {
     // Its menu is under its last rule, its history above (a reply's « 1. Yes » list is no menu).
     let rule = lines.iter().rposition(|l| l.trim().starts_with("────")).map_or(0, |r| r + 1);
     let below = &lines[rule..];
+    // Its question's menu (`ask_question`, its last choice « Write-in... »), a « Yes / No » one
+    // included: no permission.
+    if below.iter().any(|l| option(l).is_some_and(|r| r.starts_with("Write-in"))) {
+        return Screen::Other;
+    }
     let yes = below.iter().any(|l| option(l).is_some_and(|r| r.starts_with("Yes")));
     let no = below.iter().any(|l| option(l).is_some_and(|r| r.starts_with("No")));
     if yes && no {
@@ -430,6 +459,11 @@ mod tests {
         assert_eq!(w["tool_input"], json!({ "file_path": "/w/app/hello.txt" }), "never the content");
         let failed = json!({ "conversationId": "a6af", "hookEventName": "PostToolUse", "error": "exit 1", "toolCall": { "args": {}, "id": "c3", "name": "run_command" } });
         assert_eq!(read(failed)["hook_event_name"], "PostToolUseFailure");
+        // Its question: your turn, as Claude Code's `AskUserQuestion` asks it.
+        let ask = json!({ "conversationId": "a6af", "hookEventName": "PreToolUse", "toolCall": { "args": { "questions": [{ "is_multi_select": true, "options": ["A", "B"], "question": "Which?" }] }, "id": "c4", "name": "ask_question" } });
+        let q = read(ask);
+        assert_eq!((q["hook_event_name"].as_str(), q["tool_name"].as_str(), q["tool_use_id"].as_str()), (Some("PermissionRequest"), Some("AskUserQuestion"), Some("c4")));
+        assert_eq!(q["tool_input"]["questions"][0], json!({ "question": "Which?", "header": "", "multiSelect": true, "options": [{ "label": "A" }, { "label": "B" }] }));
     }
 
     #[test]
@@ -554,5 +588,8 @@ mod tests {
         // A reply listing « 1. Yes / 2. No » in its history: no menu.
         let listed = format!("● Options:\n  1. Yes, keep it\n  2. No, drop it\n{IDLE}");
         assert_eq!(screen(&listed), Screen::Idle);
+        // Its question's menu, « Yes / No » as its choices: no permission.
+        let question = "Question\n────────────\nQuestion 2/2: Would you like to continue?\n> 1. (Recommended) Yes\n  2. No\n  3. Write-in...\n  ↑/↓ Navigate · ← Back · enter Submit All · esc Skip\nesc to cancel        auto · Gemini 4 Neon · high";
+        assert_eq!(screen(question), Screen::Other);
     }
 }
