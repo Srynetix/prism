@@ -1,4 +1,5 @@
 import type { AgentProvider, ClaudeUsage, Snapshot, UsageWindow } from './types'
+import { PROVIDER_SPECS } from './bindings/provider-specs'
 import { dateFormat } from './locale'
 import { t } from './i18n.svelte'
 
@@ -104,7 +105,7 @@ export interface PlanSection {
 
 /**
  * The plan usage of each CLI in use: `[agents] provider`'s first, then those other agents run on, in
- * the order the backend reads them; OpenCode, which has no plan, only while one of its agents runs.
+ * the order the backend reads them; a CLI with no plan (OpenCode, Antigravity CLI) only while one of its agents runs.
  */
 export function planSections(s: Snapshot): PlanSection[] {
   const configured = s.agents_settings?.provider ?? 'claude'
@@ -112,7 +113,9 @@ export function planSections(s: Snapshot): PlanSection[] {
   const running = (p: AgentProvider, account: string | null) => (s.agents ?? []).filter((a) => a.state === 'running' && a.provider === p && (a.account ?? null) === account).length
   const out: PlanSection[] = [{ provider: configured, account: mine, usage: s.usage ?? null, error: s.errors.usage, configured: true, agents: running(configured, mine) }]
   for (const o of s.other_usage ?? []) out.push({ provider: o.provider, account: o.account ?? null, usage: o.usage, error: o.error ?? undefined, configured: false, agents: running(o.provider, o.account ?? null) })
-  if (configured !== 'opencode' && running('opencode', null)) out.push({ provider: 'opencode', account: null, usage: null, error: undefined, configured: false, agents: running('opencode', null) })
+  for (const p of Object.keys(PROVIDER_SPECS) as AgentProvider[]) {
+    if (!PROVIDER_SPECS[p].plan && p !== configured && running(p, null)) out.push({ provider: p, account: null, usage: null, error: undefined, configured: false, agents: running(p, null) })
+  }
   // A configured CLI without a plan, with no agent: nothing to say about it.
   return out.filter((p) => p.usage?.five_hour || p.usage?.seven_day || p.agents || p.error)
 }

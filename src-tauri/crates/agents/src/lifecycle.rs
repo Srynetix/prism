@@ -557,7 +557,7 @@ impl Agents {
     }
 
     /// Grants once the permission the agent is asking for: key 1 of the CLI's question
-    /// ("1. Yes"), Enter on OpenCode's ("Allow once"), `y` on Codex's ("Yes, proceed"); ctrl+a on
+    /// ("1. Yes", Antigravity CLI's too), Enter on OpenCode's ("Allow once"), `y` on Codex's ("Yes, proceed"); ctrl+a on
     /// Command Code's plan review (Approve), where a digit would start a comment. With no pending
     /// request, nothing is sent.
     pub async fn allow(&self, id: &str) -> Result<()> {

@@ -120,6 +120,7 @@ impl Agents {
             Some(t) => Some(PathBuf::from(t)).filter(|t| t.is_file()).or_else(located),
             None if provider.finds_transcript() => usage::find_transcript(self.home_of(id).as_deref(), session.as_deref().unwrap_or(id)),
             None if provider == Provider::CommandCode => session.as_deref().and_then(usage::find_command_code_transcript),
+            None if provider == Provider::Antigravity => session.as_deref().and_then(crate::antigravity::transcript_of),
             None => None,
         };
         Ok(transcript.filter(|t| t.is_file()))

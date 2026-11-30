@@ -3,6 +3,10 @@
 /** The config.toml keys that have a default, by dotted path. */
 export const DEFAULT_KEYS: string[] = [
   "agents.accounts",
+  "agents.antigravity.args",
+  "agents.antigravity.bin",
+  "agents.antigravity.effort",
+  "agents.antigravity.model",
   "agents.aside.default_action",
   "agents.aside.desktop",
   "agents.aside.enabled",

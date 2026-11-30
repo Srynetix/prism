@@ -58,7 +58,7 @@ pub async fn list(provider: Provider, argv: Vec<String>, cwd: PathBuf) -> Result
             let Some(home) = Provider::Codex.home(None) else { return Ok(Vec::new()) };
             Ok(tokio::task::spawn_blocking(move || codex_prompts(&home.join("prompts"))).await?)
         }
-        Provider::OpenCode | Provider::CommandCode => Ok(Vec::new()),
+        Provider::OpenCode | Provider::CommandCode | Provider::Antigravity => Ok(Vec::new()),
     }
 }
 

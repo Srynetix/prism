@@ -76,11 +76,13 @@ pub(super) struct Fold {
     pub(super) line: u64,
     /// Reminders read before any turn: the first one's.
     pub(super) early: Vec<Entry>,
+    /// Antigravity CLI's calls waiting for their result, in order: its results name none.
+    pub(super) agy_calls: std::collections::VecDeque<String>,
 }
 
 impl Fold {
     pub(super) fn new(names: Names) -> Self {
-        Self { names, turns: Turns::default(), calls: HashMap::new(), replies: HashSet::new(), plan: Vec::new(), launching: HashMap::new(), background: Vec::new(), notifications: HashSet::new(), model: None, codex_total: 0, plan_files: HashMap::new(), plan_file: None, proposals: 0, line: 0, early: Vec::new() }
+        Self { names, turns: Turns::default(), calls: HashMap::new(), replies: HashSet::new(), plan: Vec::new(), launching: HashMap::new(), background: Vec::new(), notifications: HashSet::new(), model: None, codex_total: 0, plan_files: HashMap::new(), plan_file: None, proposals: 0, line: 0, early: Vec::new(), agy_calls: Default::default() }
     }
 
     /// The turn under way; one without a prompt when the transcript starts with the agent's words.

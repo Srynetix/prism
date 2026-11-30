@@ -35,6 +35,7 @@ const PREVIEW: SetupDetection = {
     { provider: 'command-code', path: null, version: null },
     { provider: 'opencode', path: null, version: null },
     { provider: 'codex', path: '/opt/homebrew/bin/codex', version: 'codex-cli 0.162.1' },
+    { provider: 'antigravity', path: null, version: null },
   ],
   tmux: 'tmux 3.5a',
   folders: ['~/Development'],

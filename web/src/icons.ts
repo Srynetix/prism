@@ -32,6 +32,7 @@ import ChartSpline from '@lucide/svelte/icons/chart-spline'
 import Command from '@lucide/svelte/icons/command'
 import SquareSquare from '@lucide/svelte/icons/square-square'
 import SquareChevronRight from '@lucide/svelte/icons/square-chevron-right'
+import Orbit from '@lucide/svelte/icons/orbit'
 import CheckCheck from '@lucide/svelte/icons/check-check'
 import Check from '@lucide/svelte/icons/check'
 import Info from '@lucide/svelte/icons/info'
@@ -232,6 +233,7 @@ export const ICONS = {
   commandcode: Command, // ⌘, Command Code
   opencode: SquareSquare, // ⧈, OpenCode
   codex: SquareChevronRight, // ›_, Codex
+  antigravity: Orbit, // ◎, Antigravity CLI
   rocket: Rocket, // deployment in progress (🚀)
   clock: Clock, // meeting (◷)
   calendar: CalendarDays, // date picker

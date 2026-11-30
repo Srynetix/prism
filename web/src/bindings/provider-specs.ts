@@ -3,6 +3,18 @@ import type { AgentProvider } from './AgentProvider'
 import type { ProviderSpec } from './ProviderSpec'
 
 export const PROVIDER_SPECS: Record<AgentProvider, ProviderSpec> = {
+  "antigravity": {
+    "conversation": true,
+    "delegates_worktree": false,
+    "efforts_by_model": false,
+    "plan": false,
+    "program": "agy",
+    "provider": "antigravity",
+    "resumes_with_prompt": true,
+    "takes_dirs": true,
+    "takes_effort": true,
+    "transcript": false
+  },
   "claude": {
     "conversation": true,
     "delegates_worktree": true,

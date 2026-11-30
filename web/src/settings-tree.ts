@@ -121,6 +121,7 @@ export const TREE: TreeNode[] = [
           { id: 'cli-command-code', label: t('Command Code'), sections: ['agents-command-code'], provider: 'command-code', color: 'var(--text-muted)' },
           { id: 'cli-opencode', label: t('OpenCode'), sections: ['agents-opencode'], provider: 'opencode', color: 'var(--text-muted)' },
           { id: 'cli-codex', label: t('Codex'), sections: ['agents-codex'], provider: 'codex', color: 'var(--text-muted)' },
+          { id: 'cli-antigravity', label: t('Antigravity CLI'), sections: ['agents-antigravity'], provider: 'antigravity', color: 'var(--text-muted)' },
         ],
       },
       { id: 'quick-answers', label: t('Quick answers'), sections: ['agents-quick'], toggle: 'agents-quick', group: 'session' },

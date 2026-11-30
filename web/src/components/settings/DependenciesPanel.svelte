@@ -19,6 +19,7 @@
     cmdc: t('Agent CLI · Command Code'),
     opencode: t('Agent CLI · OpenCode'),
     codex: t('Agent CLI · Codex'),
+    agy: t('Agent CLI · Antigravity CLI'),
     glab: t('GitLab: merge requests, pipelines, releases'),
     gh: t('GitHub: pull requests, checks, releases'),
     kubectl: t('Kubernetes: pods, logs, shells'),

@@ -1,0 +1,401 @@
+//! Antigravity CLI (`agy`): how Prism follows it. Observed with agy 1.5.20.
+//!
+//! - **Hooks**: agy loads none from its command line nor from `--settings`, only from its folder
+//!   (`~/.gemini/config/hooks.json`), a workspace's (`.agents/hooks.json`) or a plugin's. Prism's
+//!   is a plugin of its own, `~/.gemini/config/plugins/prism` (`write_plugin`): its script calls
+//!   `prism hook` for the agents Prism launched only (`PRISM_AGENT`, `PRISM_EVENTS` in their
+//!   environment), and does nothing for the sessions you start yourself. agy hands a plugin's
+//!   hook only a command inside the plugin (`./hook.sh`).
+//! - **Events** (`translate`): `SessionStart`, `PreInvocation` / `PostInvocation` (each model
+//!   call), `PreToolUse` / `PostToolUse`, `Stop`; in camelCase (`conversationId`, `toolCall`),
+//!   put here in Claude Code's words for `prism hook`. No event says a permission is asked nor
+//!   that Esc interrupted the turn: both are read off its screen (`screen`, `apply_screens`) and
+//!   written to its log as a hook would.
+//! - **Answers**: an empty output leaves agy to decide (`{}` refuses the tool).
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+/// The event is Antigravity CLI's: its words (`conversationId`, `hookEventName`), not Claude Code's.
+pub fn is_its(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw).is_ok_and(|v| v.get("conversationId").is_some() && v.get("session_id").is_none())
+}
+
+/// Antigravity CLI's event as Claude Code would send it (`hook::Input`); `None` for those Prism has
+/// no use for (a model call but the first of a turn).
+pub fn translate(raw: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty());
+    let session = s("conversationId")?;
+    // Its `cwd` is empty in an interactive session: its first workspace instead.
+    let cwd = s("cwd").map(str::to_string).or_else(|| v.get("workspacePaths")?.as_array()?.first()?.as_str().filter(|p| !p.is_empty()).map(str::to_string));
+    let mut out = json!({ "session_id": session, "cwd": cwd, "transcript_path": s("transcriptPath") });
+    let call = v.get("toolCall");
+    let event = match s("hookEventName")? {
+        "SessionStart" => "SessionStart",
+        // The first model call of a turn: your prompt sent (or a resume's).
+        "PreInvocation" if v.get("invocationNum").and_then(Value::as_u64) == Some(0) => "UserPromptSubmit",
+        "PreToolUse" => "PreToolUse",
+        "PostToolUse" if s("error").is_some() => "PostToolUseFailure",
+        "PostToolUse" => "PostToolUse",
+        "Stop" => match failure(s("terminationReason"), s("error")) {
+            Some(kind) => {
+                out["error"] = json!(kind);
+                out["last_assistant_message"] = json!(s("error").unwrap_or_default());
+                "StopFailure"
+            }
+            None => {
+                // Not idle yet: work goes on in the background (a command, a subagent).
+                if v.get("fullyIdle").and_then(Value::as_bool) == Some(false) {
+                    out["background_tasks"] = json!([{}]);
+                }
+                "Stop"
+            }
+        },
+        _ => return None,
+    };
+    out["hook_event_name"] = json!(event);
+    if let Some(call) = call.filter(|_| event.contains("ToolUse")) {
+        let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
+        out["tool_name"] = json!(tool(name));
+        out["tool_input"] = input(call.get("args").unwrap_or(&Value::Null));
+        out["tool_use_id"] = json!(call.get("id").and_then(Value::as_str));
+    }
+    Some(out.to_string())
+}
+
+/// Its tools under Claude Code's names, those Prism reads (a command, a file written); the others
+/// as they are.
+pub(crate) fn tool(name: &str) -> &str {
+    match name {
+        "run_command" => "Bash",
+        "write_file" | "write_to_file" => "Write",
+        "replace_file_content" | "multi_replace_file_content" | "edit_file" => "Edit",
+        "view_file" | "read_file" => "Read",
+        "list_dir" => "LS",
+        "grep_search" => "Grep",
+        "find_by_name" => "Glob",
+        "search_web" => "WebSearch",
+        "read_url_content" => "WebFetch",
+        "invoke_subagent" => "Task",
+        other => other,
+    }
+}
+
+/// A tool's arguments under Claude Code's keys, those Prism reads: the command, its summary, the
+/// file, the URL — never a file's content.
+fn input(args: &Value) -> Value {
+    let s = |keys: &[&str]| keys.iter().find_map(|k| args.get(*k).and_then(Value::as_str)).filter(|t| !t.is_empty());
+    let mut out = serde_json::Map::new();
+    for (key, from) in [("command", &["CommandLine", "Command"][..]), ("description", &["toolSummary"]), ("file_path", &["Path", "TargetFile", "AbsolutePath", "File", "FilePath"]), ("url", &["Url", "URL"])] {
+        if let Some(v) = s(from) {
+            out.insert(key.into(), json!(v));
+        }
+    }
+    Value::Object(out)
+}
+
+/// A tool's arguments for its Chat (`conversation`): those of `input`, and what shows an edit as
+/// Claude Code's does (a file's content, the text replaced), and a search's pattern.
+pub(crate) fn chat_input(args: &Value) -> Value {
+    let mut out = input(args);
+    let s = |keys: &[&str]| keys.iter().find_map(|k| args.get(*k).and_then(Value::as_str)).map(str::to_string);
+    for (key, from) in [("content", &["Content", "CodeContent"][..]), ("old_string", &["TargetContent"]), ("new_string", &["ReplacementContent"]), ("pattern", &["Query", "Pattern", "SearchPattern"])] {
+        if let (Some(v), Some(o)) = (s(from), out.as_object_mut()) {
+            o.insert(key.into(), json!(v));
+        }
+    }
+    out
+}
+
+/// Its conversation's transcript, by its id (`conversationId`): what its `SessionStart` names.
+pub fn transcript_of(conversation: &str) -> Option<PathBuf> {
+    if conversation.is_empty() || !conversation.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return None;
+    }
+    let path = dirs::home_dir()?.join(".gemini/antigravity-cli/brain").join(conversation).join(".system_generated/logs/transcript_full.jsonl");
+    path.is_file().then_some(path)
+}
+
+/// The kind of API error (`hook::ERROR_KINDS`) that ended its turn, from its reason and message;
+/// `None`: it ended well.
+fn failure(reason: Option<&str>, error: Option<&str>) -> Option<&'static str> {
+    let error = error?;
+    if reason.is_some_and(|r| r.eq_ignore_ascii_case("NO_TOOL_CALL")) && error.is_empty() {
+        return None;
+    }
+    let low = error.to_lowercase();
+    Some(if low.contains("resource_exhausted") || low.contains("quota") || low.contains("429") || low.contains("rate limit") {
+        "rate_limit"
+    } else if low.contains("overloaded") || low.contains("unavailable") || low.contains("503") || low.contains("529") {
+        "overloaded"
+    } else if low.contains("unauthenticated") || low.contains("401") || low.contains("sign in") || low.contains("log in") {
+        "authentication_failed"
+    } else if low.contains("not found") && low.contains("model") {
+        "model_not_found"
+    } else if low.contains("500") || low.contains("internal") {
+        "server_error"
+    } else {
+        "unknown"
+    })
+}
+
+/// Prism's plugin in agy's folder.
+pub fn plugin_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(".gemini").join("config").join("plugins").join("prism"))
+}
+
+/// Its hook script: Prism's agents only, through the data folder their environment names
+/// (`PRISM_EVENTS`, its `events` folder): the same script for every profile, its `bin/prism`
+/// (`stable_exe`) following the Prism that launched it.
+pub const HOOK_SCRIPT: &str = r#"#!/bin/sh
+# Prism: reports the state of the agents Prism launched (PRISM_AGENT) to it; nothing for the others.
+[ -n "$PRISM_AGENT" ] && [ -n "$PRISM_EVENTS" ] || exit 0
+work=$(dirname "$PRISM_EVENTS")
+[ -x "$work/bin/prism" ] || exit 0
+exec "$work/bin/prism" hook "$work"
+"#;
+
+/// The events it listens to.
+pub const EVENTS: [&str; 5] = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"];
+
+/// Its `hooks.json`: every event calls the script; a tool's events for every tool.
+pub fn hooks_json() -> Value {
+    let hook = json!({ "type": "command", "command": "./hook.sh", "timeout": 10 });
+    let events: serde_json::Map<String, Value> = EVENTS
+        .iter()
+        .map(|e| (e.to_string(), if e.ends_with("ToolUse") { json!([{ "matcher": "*", "hooks": [hook.clone()] }]) } else { json!([hook.clone()]) }))
+        .collect();
+    json!({ "prism": events })
+}
+
+/// Writes Prism's plugin into `dir` (`plugin_dir`), each file only when it differs: agy reads it
+/// at each start.
+pub fn write_plugin(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let manifest = json!({ "name": "prism", "description": "Tells Prism the state of the agents it launched; does nothing in other sessions." });
+    let files: [(&str, Vec<u8>, u32); 3] = [
+        ("plugin.json", serde_json::to_vec_pretty(&manifest)?, 0o644),
+        ("hooks.json", serde_json::to_vec_pretty(&hooks_json())?, 0o644),
+        ("hook.sh", HOOK_SCRIPT.as_bytes().to_vec(), 0o755),
+    ];
+    for (name, content, _mode) in files {
+        let path = dir.join(name);
+        if std::fs::read(&path).is_ok_and(|c| c == content) {
+            continue;
+        }
+        std::fs::write(&path, &content)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(_mode))?;
+        }
+    }
+    Ok(())
+}
+
+/// What agy shows on its screen that its hooks do not say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Screen {
+    /// Its permission menu: « Requesting permission for: <what> … > 1. Yes, … »; `what`, its lines.
+    Permission { what: Option<String> },
+    /// At its prompt, its turn over (« ? for shortcuts », no « esc to cancel »).
+    Idle,
+    /// Working, or nothing known for sure.
+    Other,
+}
+
+/// Reads agy's screen (`capture-pane`, its colours out).
+pub fn screen(text: &str) -> Screen {
+    let lines: Vec<String> = text.lines().map(crate::suggestion::visible).collect();
+    let last = lines.iter().rposition(|l| !l.trim().is_empty());
+    let Some(last) = last else { return Screen::Other };
+    if let Some(at) = lines.iter().rposition(|l| l.trim() == "Requesting permission for:") {
+        let menu = lines[at..].iter().any(|l| {
+            let l = l.trim_start().trim_start_matches('>').trim_start();
+            l.starts_with("1. Yes")
+        });
+        if menu {
+            let what: Vec<&str> = lines[at + 1..].iter().map(|l| l.trim()).take_while(|l| !l.is_empty() && !l.ends_with('?')).collect();
+            let what = (!what.is_empty()).then(|| what.join(" ")).map(|w| if w.chars().count() > 160 { format!("{}…", w.chars().take(159).collect::<String>()) } else { w });
+            return Screen::Permission { what };
+        }
+    }
+    let status = lines[last].trim_start();
+    if status.starts_with("? for shortcuts") {
+        return Screen::Idle;
+    }
+    Screen::Other
+}
+
+/// Its screen is read while it works, or waits on a permission read there.
+pub fn watched(a: &crate::state::Agent) -> bool {
+    use crate::state::{AgentState, SessionStatus};
+    a.provider == crate::provider::Provider::Antigravity && a.state == AgentState::Running && matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool)
+}
+
+/// How long its prompt is seen back, its hooks saying nothing, before its turn is taken for over:
+/// its `Stop` comes within moments of a turn's end, none after Esc.
+const IDLE_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Since when each agent's prompt is seen back while its log says it works.
+static IDLE_SINCE: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
+
+/// What the screens of Antigravity CLI's agents (`screens`, those read) say that their hooks do
+/// not, written to their logs as Claude Code's hooks would (where it stays, and the rest follows:
+/// Allow, its alerts): a permission asked (`PermissionRequest`), then answered in its terminal
+/// (`PermissionReplied`); its turn ended by Esc, its prompt back for a while (`Interrupt`, as Codex's).
+pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &std::collections::HashMap<String, String>) {
+    use crate::state::SessionStatus;
+    let mut since = IDLE_SINCE.lock().unwrap();
+    let since = since.get_or_insert_default();
+    since.retain(|id, _| list.iter().any(|a| a.id == *id && watched(a)));
+    let log = |id: &str, line: crate::hook::Line| {
+        if let Err(e) = crate::hook::append(events, id, &line) {
+            tracing::warn!("agents: {id}: {} not logged: {e}", line.event);
+        }
+    };
+    for a in list.iter_mut().filter(|a| watched(a)) {
+        let Some(text) = screens.get(&a.id) else { continue };
+        if let Some(line) = apply_screen(text, &mut a.status, &mut a.needs_action, since.get(&a.id).copied()) {
+            log(&a.id, line);
+        }
+        match screen(text) {
+            Screen::Idle if a.status != SessionStatus::NeedsYou => {
+                since.entry(a.id.clone()).or_insert_with(std::time::Instant::now);
+            }
+            _ => {
+                since.remove(&a.id);
+            }
+        }
+    }
+}
+
+/// One agent's screen `text` applied to its `status` and `needs_action`; `idle_since`: since when
+/// its prompt is seen back. The line to write to its log, if any.
+fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>, idle_since: Option<std::time::Instant>) -> Option<crate::hook::Line> {
+    use crate::state::SessionStatus;
+    let t = chrono::Utc::now().timestamp_millis();
+    match screen(text) {
+        Screen::Permission { what } if *status != SessionStatus::WaitingTool => {
+            let tool = if text.contains("Run this command?") { "Bash" } else { "a tool" };
+            *needs_action = Some(match &what {
+                Some(w) => format!("Allow {tool}: {w}"),
+                None => format!("Allow {tool}"),
+            });
+            *status = SessionStatus::WaitingTool;
+            Some(crate::hook::Line { t, event: "PermissionRequest".into(), tool: Some(tool.into()), what, ..Default::default() })
+        }
+        Screen::Other if *status == SessionStatus::WaitingTool => {
+            (*status, *needs_action) = (SessionStatus::Running, None);
+            Some(crate::hook::Line { t, event: "PermissionReplied".into(), ..Default::default() })
+        }
+        Screen::Idle if idle_since.is_some_and(|at| at.elapsed() >= IDLE_FOR) => {
+            (*status, *needs_action) = (SessionStatus::NeedsYou, None);
+            Some(crate::hook::Line { t, event: "Interrupt".into(), ..Default::default() })
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(raw: Value) -> Value {
+        serde_json::from_str(&translate(&raw.to_string()).unwrap()).unwrap()
+    }
+
+    /// agy 1.5.20's, as captured (paths shortened).
+    #[test]
+    fn puts_its_events_in_claude_code_s_words() {
+        let start = json!({ "artifactDirectoryPath": "/h/brain/a6af", "conversationId": "a6af0e2a-004c", "cwd": "", "hookEventName": "SessionStart", "lastUserInput": "go", "modelName": "gemini-4-neon-high", "transcriptPath": "/h/brain/a6af/.system_generated/logs/transcript_full.jsonl", "workspacePaths": ["/w/app"] });
+        assert!(is_its(&start.to_string()));
+        let s = read(start);
+        assert_eq!((s["session_id"].as_str(), s["hook_event_name"].as_str(), s["cwd"].as_str()), (Some("a6af0e2a-004c"), Some("SessionStart"), Some("/w/app")));
+        assert_eq!(s["transcript_path"], "/h/brain/a6af/.system_generated/logs/transcript_full.jsonl");
+        let pre = json!({ "conversationId": "a6af", "cwd": "/w/app", "hookEventName": "PreToolUse", "stepIdx": 2, "toolCall": { "args": { "CommandLine": "ls -a", "WaitMsBeforeAsync": 5000, "toolSummary": "List directory entries" }, "id": "call_45", "name": "run_command" } });
+        let p = read(pre);
+        assert_eq!((p["tool_name"].as_str(), p["tool_use_id"].as_str()), (Some("Bash"), Some("call_45")));
+        assert_eq!(p["tool_input"], json!({ "command": "ls -a", "description": "List directory entries" }));
+        let write = json!({ "conversationId": "a6af", "hookEventName": "PostToolUse", "error": "", "toolCall": { "args": { "Content": "secret", "Path": "/w/app/hello.txt" }, "id": "c2", "name": "write_file" } });
+        let w = read(write);
+        assert_eq!((w["hook_event_name"].as_str(), w["tool_name"].as_str()), (Some("PostToolUse"), Some("Write")));
+        assert_eq!(w["tool_input"], json!({ "file_path": "/w/app/hello.txt" }), "never the content");
+        let failed = json!({ "conversationId": "a6af", "hookEventName": "PostToolUse", "error": "exit 1", "toolCall": { "args": {}, "id": "c3", "name": "run_command" } });
+        assert_eq!(read(failed)["hook_event_name"], "PostToolUseFailure");
+    }
+
+    #[test]
+    fn a_turn_starts_with_its_first_model_call() {
+        let call = |n: u64| json!({ "conversationId": "a6af", "hookEventName": "PreInvocation", "invocationNum": n, "initialNumSteps": 1 }).to_string();
+        assert_eq!(serde_json::from_str::<Value>(&translate(&call(0)).unwrap()).unwrap()["hook_event_name"], "UserPromptSubmit");
+        assert_eq!(translate(&call(1)), None);
+        assert_eq!(translate(&json!({ "conversationId": "a6af", "hookEventName": "PostInvocation", "invocationNum": 0 }).to_string()), None);
+    }
+
+    #[test]
+    fn a_stop_says_how_it_ended() {
+        let stop = |reason: &str, error: &str, idle: bool| read(json!({ "conversationId": "a6af", "hookEventName": "Stop", "terminationReason": reason, "error": error, "fullyIdle": idle, "executionNum": 0 }));
+        let ok = stop("NO_TOOL_CALL", "", true);
+        assert_eq!((ok["hook_event_name"].as_str(), ok.get("background_tasks")), (Some("Stop"), None));
+        assert_eq!(stop("NO_TOOL_CALL", "", false)["background_tasks"].as_array().map(Vec::len), Some(1));
+        let quota = stop("ERROR", "RESOURCE_EXHAUSTED: quota exceeded", true);
+        assert_eq!((quota["hook_event_name"].as_str(), quota["error"].as_str()), (Some("StopFailure"), Some("rate_limit")));
+        assert_eq!(stop("ERROR", "something odd", true)["error"], "unknown");
+    }
+
+    #[test]
+    fn claude_code_s_events_are_not_its() {
+        assert!(!is_its(r#"{"session_id":"x","hook_event_name":"Stop"}"#));
+        assert!(!is_its("not json"));
+    }
+
+    #[test]
+    fn its_plugin_calls_prism_for_prism_s_agents_only() {
+        let hooks = hooks_json();
+        assert_eq!(hooks["prism"]["PreToolUse"][0]["hooks"][0]["command"], "./hook.sh");
+        assert_eq!(hooks["prism"]["Stop"][0]["command"], "./hook.sh", "a non-tool event takes its handlers directly");
+        assert!(HOOK_SCRIPT.contains("[ -n \"$PRISM_AGENT\" ]"));
+        let dir = std::env::temp_dir().join(format!("prism-agy-plugin-{}", std::process::id()));
+        write_plugin(&dir).unwrap();
+        write_plugin(&dir).unwrap();
+        assert!(dir.join("plugin.json").is_file() && dir.join("hook.sh").is_file());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Its screens, as captured (agy 1.5.20).
+    const PERMISSION: &str = "> Run this exact shell command: mkdir -p sub && mv hello.txt sub/\n● Ran (mkdir -p sub && mv hello.txt sub/) (ctrl+o to expand)\nCommand\n────────────\nRequesting permission for:\n   mkdir -p sub && mv hello.txt sub/\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with 'mkdir'\n  3. Yes, and always allow for commands that start with 'mkdir' (Persist to settings.json)\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel                                Gemini 4 Neon · high\n";
+    const IDLE: &str = "> Write an essay\n  ⎿  Interrupted · What should Antigravity CLI do instead?\n──────────\n>\n──────────\n? for shortcuts                                Gemini 4 Neon · high\n\n";
+    const WORKING: &str = "● Ran (cat hello.txt) (ctrl+o to expand)\n⢿  Running command...\n──────────\n> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n──────────\nesc to cancel                                auto · Gemini 4 Neon · high\n";
+
+    #[test]
+    fn writes_what_its_screen_says_to_its_log() {
+        use crate::state::SessionStatus;
+        let (mut status, mut needs) = (SessionStatus::Running, None);
+        let line = apply_screen(PERMISSION, &mut status, &mut needs, None).unwrap();
+        assert_eq!((line.event.as_str(), line.tool.as_deref(), line.what.as_deref()), ("PermissionRequest", Some("Bash"), Some("mkdir -p sub && mv hello.txt sub/")));
+        assert_eq!((status, needs.as_deref()), (SessionStatus::WaitingTool, Some("Allow Bash: mkdir -p sub && mv hello.txt sub/")));
+        // Still asked: nothing more written.
+        assert!(apply_screen(PERMISSION, &mut status, &mut needs, None).is_none());
+        // Answered in its terminal.
+        assert_eq!(apply_screen(WORKING, &mut status, &mut needs, None).unwrap().event, "PermissionReplied");
+        assert_eq!((status, needs.as_deref()), (SessionStatus::Running, None));
+        assert!(apply_screen(WORKING, &mut status, &mut needs, None).is_none());
+        // Its prompt back: only after a while (its `Stop` comes first at a turn's end).
+        assert!(apply_screen(IDLE, &mut status, &mut needs, None).is_none());
+        assert!(apply_screen(IDLE, &mut status, &mut needs, Some(std::time::Instant::now())).is_none());
+        let long_ago = std::time::Instant::now() - IDLE_FOR;
+        assert_eq!(apply_screen(IDLE, &mut status, &mut needs, Some(long_ago)).unwrap().event, "Interrupt");
+        assert_eq!(status, SessionStatus::NeedsYou);
+    }
+
+    #[test]
+    fn reads_what_its_screen_says() {
+        assert_eq!(screen(PERMISSION), Screen::Permission { what: Some("mkdir -p sub && mv hello.txt sub/".into()) });
+        assert_eq!(screen(IDLE), Screen::Idle);
+        assert_eq!(screen(WORKING), Screen::Other);
+        assert_eq!(screen(""), Screen::Other);
+    }
+}

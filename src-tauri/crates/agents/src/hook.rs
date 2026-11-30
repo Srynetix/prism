@@ -1,6 +1,8 @@
 //! `prism hook <folder>`: the command Claude Code's hooks call for each agent
 //! launched by Prism (see `hooks_settings`), and Codex's, which send the same events
-//! (see `codex_overrides`). It runs before the rest of the app, reads
+//! (see `codex_overrides`); Antigravity CLI's, through Prism's plugin (`antigravity_plugin`), send
+//! theirs in their own words, put in Claude Code's first (`antigravity`). It runs before the rest
+//! of the app, reads
 //! the event on standard input and appends a line for it to the session's log, then hands
 //! back right away: with no output, Claude carries on as if the hook did not exist.
 //! `WorktreeCreate` and `WorktreeRemove` also do the work: see `worktree`.
@@ -134,6 +136,16 @@ pub fn main(work: &Path) -> ExitCode {
     if std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut raw).is_err() {
         return ExitCode::SUCCESS;
     }
+    // Antigravity CLI's event, in Claude Code's words; one Prism has no use for: nothing.
+    let agy = crate::antigravity::is_its(&raw);
+    let raw = if agy {
+        match crate::antigravity::translate(&raw) {
+            Some(r) => r,
+            None => return ExitCode::SUCCESS,
+        }
+    } else {
+        raw
+    };
     let Ok(mut input) = serde_json::from_str::<Input>(&raw) else { return ExitCode::SUCCESS };
     let conversation = keyed_by_agent(&mut input, std::env::var("PRISM_AGENT").ok());
     let t = chrono::Utc::now().timestamp_millis();
@@ -145,7 +157,11 @@ pub fn main(work: &Path) -> ExitCode {
             // Its own worktree removed by a command of its own or of a subagent: refused, said why
             // (`guard.rs`). Not logged, nor watched: it never runs, no PostToolUse closes it.
             if input.hook_event_name == "PreToolUse" && input.tool_name.as_deref() == Some("Bash") && removes_own_folder(&input) {
-                let out = serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": crate::guard::REFUSED } });
+                let out = if agy {
+                    serde_json::json!({ "decision": "deny", "reason": crate::guard::REFUSED })
+                } else {
+                    serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": crate::guard::REFUSED } })
+                };
                 let _ = writeln!(std::io::stdout(), "{out}");
                 return ExitCode::SUCCESS;
             }
@@ -164,8 +180,9 @@ pub fn main(work: &Path) -> ExitCode {
                 let line = Line { t, event: "WorktreeAdopted".into(), what: Some(path), ..Default::default() };
                 let _ = append(&events, &session, &line);
             }
-            // What became of the tasks it proposed in passing: told now, in its context.
-            if let Some(out) = std::env::var("PRISM_AGENT").ok().filter(|_| !sub && takes_news(&event)).and_then(|agent| news_output(&event, crate::asides::take_news(&events, &agent))) {
+            // What became of the tasks it proposed in passing: told now, in its context. Antigravity
+            // CLI has no Prism MCP server to propose any, nor takes Claude Code's answer.
+            if let Some(out) = std::env::var("PRISM_AGENT").ok().filter(|_| !sub && !agy && takes_news(&event)).and_then(|agent| news_output(&event, crate::asides::take_news(&events, &agent))) {
                 let _ = writeln!(std::io::stdout(), "{out}");
             }
             ExitCode::SUCCESS

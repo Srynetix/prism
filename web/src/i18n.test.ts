@@ -45,7 +45,7 @@ describe('dictionaries', () => {
    */
   it('say every word of the code in French', () => {
     const SAME = new Set<string>([
-      'Agenda', 'Alias', 'alias', 'Animations', 'Application', 'Attention', 'Claude Code', 'ClickUp', 'Clusters', 'Code', 'Codex', 'Command Code', 'Cron', 'Env', 'GitHub', 'GitLab', 'Gmail', 'Instances', 'Interface', 'JQL', 'Jira', 'Kubernetes', 'Microsoft 365', 'Namespace', 'Namespaces', 'Obsidian', 'OpenCode', 'Palette', 'Podcasts', 'Port', 'Sessions', 'Site', 'Tenant', 'Tracker', 'Tunnel', 'URL', 'YouTube',
+      'Agenda', 'Alias', 'Antigravity CLI', 'alias', 'Animations', 'Application', 'Attention', 'Claude Code', 'ClickUp', 'Clusters', 'Code', 'Codex', 'Command Code', 'Cron', 'Env', 'GitHub', 'GitLab', 'Gmail', 'Instances', 'Interface', 'JQL', 'Jira', 'Kubernetes', 'Microsoft 365', 'Namespace', 'Namespaces', 'Obsidian', 'OpenCode', 'Palette', 'Podcasts', 'Port', 'Sessions', 'Site', 'Tenant', 'Tracker', 'Tunnel', 'URL', 'YouTube',
     ])
     const code = Object.values(import.meta.glob(['./**/*.{ts,svelte}', '!./i18n/**', '!./bindings/**', '!./**/*.test.ts'], { query: '?raw', import: 'default', eager: true })) as string[]
     const unescape = (s: string) => s.replace(/\\n/g, '\n').replace(/\\(['"\\])/g, '$1')

@@ -9,6 +9,10 @@
 //! check: Is this a project you created or one you trust? … ❯ No, exit / Yes, I trust this folder
 //! … Enter to confirm · Esc to cancel » — no digits, « No, exit » picked first. Earlier versions:
 //! « Do you trust the files in this folder? … 1. Yes, proceed / 2. No, exit ».
+//!
+//! Antigravity CLI 1.5.20, a folder never trusted (it then adds it to `trustedWorkspaces`): «
+//! Accessing workspace: <folder> Do you trust the contents of this project? … > Yes, I trust this
+//! folder / No, exit · ↑/↓ Navigate · enter Confirm » — « Yes » picked first, `>` its cursor.
 
 use anyhow::{bail, Result};
 use prism_base::i18n::tr;
@@ -79,8 +83,39 @@ pub fn read(provider: Provider, screen: &str) -> Option<AgentGate> {
             };
             Some(AgentGate { kind, folder: None, answerable: false, parent: None })
         }
+        Provider::Antigravity => {
+            let asks = text.contains(AGY_ASKS) && lines.iter().any(|l| CLAUDE_YES.contains(&label(l)));
+            asks.then(|| AgentGate { kind: GateKind::Folder, folder: agy_folder(&lines), answerable: agy_keys(&lines, true).is_ok() && agy_keys(&lines, false).is_ok(), parent: None })
+        }
         Provider::CommandCode | Provider::OpenCode => None,
     }
+}
+
+/// Antigravity CLI's question.
+const AGY_ASKS: &str = "Do you trust the contents of this project?";
+
+/// The folder Antigravity CLI names: the lines after « Accessing workspace: » up to its question
+/// or a blank one (a long path wraps).
+fn agy_folder(lines: &[String]) -> Option<String> {
+    let start = lines.iter().position(|l| l.contains("Accessing workspace:"))?;
+    let path: String = lines[start + 1..].iter().map(|l| l.trim()).skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty() && !l.contains(AGY_ASKS)).collect();
+    (!path.is_empty()).then_some(path)
+}
+
+/// Antigravity CLI's menu: its cursor `>`, the arrows from it to the line wanted, then Enter.
+fn agy_keys(lines: &[String], yes: bool) -> Result<Vec<&'static str>> {
+    let unknown = || anyhow::anyhow!(tr("its question is not one Prism knows: answer it in its terminal"));
+    let ask = lines.iter().rposition(|l| l.contains(AGY_ASKS)).ok_or_else(unknown)?;
+    let options: Vec<&String> = lines[ask..].iter().filter(|l| CLAUDE_YES.contains(&label(l)) || CLAUDE_NO.contains(&label(l))).collect();
+    if options.len() != 2 {
+        return Err(unknown());
+    }
+    let want = options.iter().position(|l| if yes { CLAUDE_YES.contains(&label(l)) } else { CLAUDE_NO.contains(&label(l)) }).ok_or_else(unknown)?;
+    let at = options.iter().position(|l| l.trim_start().starts_with('>')).ok_or_else(unknown)?;
+    let arrow = if want > at { "Down" } else { "Up" };
+    let mut keys = vec![arrow; want.abs_diff(at)];
+    keys.push("Enter");
+    Ok(keys)
 }
 
 /// Claude Code's menu: the arrows from the line picked to the one wanted, then Enter.
@@ -107,6 +142,7 @@ pub fn keys(provider: Provider, screen: &str, kind: GateKind, yes: bool) -> Resu
     }
     match provider {
         Provider::Claude => claude_keys(&lines(screen), yes),
+        Provider::Antigravity => agy_keys(&lines(screen), yes),
         _ => bail!(tr("its question is not one Prism knows: answer it in its terminal")),
     }
 }
@@ -144,6 +180,21 @@ mod tests {
         // Its cursor not found: not answered blind.
         assert!(keys(Provider::Claude, &CLAUDE.replace('❯', " "), GateKind::Folder, true).is_err());
         assert!(!read(Provider::Claude, &CLAUDE.replace('❯', " ")).unwrap().answerable);
+    }
+
+    /// Antigravity CLI 1.5.20's, as captured.
+    const AGY: &str = "Accessing workspace:\n/private/tmp/scratchpad/agyws2\nDo you trust the contents of this project?\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm\n                                              auto · Gemini 4 Neon · high\n";
+
+    #[test]
+    fn reads_and_answers_antigravity_s_trust_of_its_folder() {
+        let g = read(Provider::Antigravity, AGY).unwrap();
+        assert_eq!((g.kind, g.answerable), (GateKind::Folder, true));
+        assert_eq!(g.folder.as_deref(), Some("/private/tmp/scratchpad/agyws2"));
+        assert_eq!(keys(Provider::Antigravity, AGY, GateKind::Folder, true).unwrap(), ["Enter"]);
+        assert_eq!(keys(Provider::Antigravity, AGY, GateKind::Folder, false).unwrap(), ["Down", "Enter"]);
+        // Its prompt, `>` too: no question.
+        assert_eq!(read(Provider::Antigravity, "> Auto mode: edits & safe commands auto-approved\n? for shortcuts"), None);
+        assert!(!read(Provider::Antigravity, &AGY.replace("> Yes", "  Yes")).unwrap().answerable, "its cursor not found");
     }
 
     #[test]

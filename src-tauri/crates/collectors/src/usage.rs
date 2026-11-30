@@ -233,6 +233,7 @@ impl Meter {
             Provider::CommandCode => command_code::fetch(http).await,
             Provider::Codex => codex::fetch(home.clone()).await,
             Provider::OpenCode => return (Err(tr("OpenCode has no plan").into()), BACKOFF_MAX),
+            Provider::Antigravity => return (Err(tr("Antigravity CLI shows its quota on its screen only (/usage)").into()), BACKOFF_MAX),
         };
         if let Err(expired) = &result
             && self.plan.provider == Provider::Claude
@@ -402,7 +403,7 @@ mod cache {
             Provider::Claude => super::parse(&saved.body),
             Provider::CommandCode => super::command_code::parse(&saved.body),
             Provider::Codex => super::codex::parse(&saved.body),
-            Provider::OpenCode => return None,
+            Provider::OpenCode | Provider::Antigravity => return None,
         };
         // Codex's is dated by its measurement (`measured_at`), older than the reading itself.
         Some(ClaudeUsage { fetched_at: saved.fetched_at.min(usage.fetched_at), ..usage })

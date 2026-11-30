@@ -13,7 +13,8 @@ pub struct AgentsConfig {
     /// The Agents view; without it, Claude actions open Claude Desktop.
     pub enabled: bool,
     /// The coding agent CLI new agents run, and whose plan usage the status bar shows:
-    /// `claude` (Claude Code), `command-code` (Command Code), `opencode` (OpenCode, no plan usage) or `codex` (Codex).
+    /// `claude` (Claude Code), `command-code` (Command Code), `opencode` (OpenCode, no plan usage), `codex` (Codex)
+    /// or `antigravity` (Antigravity CLI, `agy`, no plan usage).
     /// An agent keeps its own when it resumes.
     pub provider: crate::agents::provider::Provider,
     /// Where the menus' Claude actions go: `agent` (Prism launcher) or `desktop`.
@@ -69,6 +70,8 @@ pub struct AgentsConfig {
     pub opencode: CliConfig,
     /// Codex's (`[agents.codex]`).
     pub codex: CliConfig,
+    /// Antigravity CLI's (`[agents.antigravity]`).
+    pub antigravity: CliConfig,
     /// One-click answers to an agent at its prompt (`[agents.quick_answers]`).
     pub quick_answers: QuickAnswersConfig,
     /// Agents launched in one click on a repository (`[[agents.quick_actions]]`), the same job each
@@ -337,6 +340,7 @@ impl AgentsConfig {
             Provider::CommandCode => &self.command_code,
             Provider::OpenCode => &self.opencode,
             Provider::Codex => &self.codex,
+            Provider::Antigravity => &self.antigravity,
         }
     }
 }
@@ -683,6 +687,7 @@ impl Default for AgentsConfig {
             command_code: CliConfig::default(),
             opencode: CliConfig::default(),
             codex: CliConfig::default(),
+            antigravity: CliConfig::default(),
             quick_answers: QuickAnswersConfig::default(),
             quick_actions: Vec::new(),
             routines: Vec::new(),
