@@ -254,8 +254,10 @@ impl Fold {
         let content = r.get("content").and_then(Value::as_str).unwrap_or_default();
         match (r.get("source").and_then(Value::as_str), r.get("type").and_then(Value::as_str)) {
             (Some("USER_EXPLICIT"), Some("USER_INPUT")) => {
-                // A prompt sent while calls waited (Esc): they are over.
-                self.agy_calls.clear();
+                // A prompt sent while calls waited (Esc): they ended there, cut short.
+                for id in std::mem::take(&mut self.agy_calls) {
+                    self.result(Some(&id), at.as_str(), true, None);
+                }
                 let text = tagged(content, "USER_REQUEST").map(str::trim).unwrap_or(content);
                 self.claude(&serde_json::json!({ "type": "user", "timestamp": at, "message": { "role": "user", "content": text } }));
             }

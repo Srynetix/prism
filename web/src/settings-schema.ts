@@ -382,7 +382,7 @@ export const SCHEMA: SectionSpec[] = [
   },
   {
     id: 'agents-antigravity', label: t('Antigravity CLI'), table: '[agents.antigravity]', path: ['agents', 'antigravity'],
-    intro: t('Antigravity CLI’s (agy) own keys, wherever it runs: as the default CLI or for a repository (Repositories › Agent). Prism follows it through a plugin of its own in ~/.gemini/config/plugins/prism, written at each launch, which does nothing in the sessions you start yourself; a permission it asks and Esc are read off its screen. It has no plan usage to show (its /usage), nor Prism’s tools (in passing, the assistant).'),
+    intro: t('Antigravity CLI’s (agy) own keys, wherever it runs: as the default CLI or for a repository (Repositories › Agent). Prism follows it through a plugin of its own in ~/.gemini/config/plugins/prism, written at each launch, which does nothing in the sessions you start yourself; a permission it asks and Esc are read off its screen. Its context and plan usage come from a status line of Prism’s, given to its agents only; it has no Prism tools (in passing, the assistant).'),
     fields: cliFields('antigravity'),
   },
   {

@@ -319,8 +319,9 @@ impl Agents {
         attach::prune(&work.join("attach"));
         hook::prune_watch(&work.join("watch"));
         // One CLI's wiring not written leaves the others working: its agents only lack Prism's hooks.
+        // Files of the data folder only: Antigravity CLI's plugin, in your home, waits for its first agent.
         for provider in Provider::ALL {
-            if let Err(e) = write_wiring(&work, provider) {
+            if let Err(e) = write_wiring(&work, provider, false) {
                 tracing::warn!("agents: {} wiring not written: {e:#}", provider.program());
             }
         }
@@ -737,7 +738,9 @@ fn carried(legs: &[crate::state::AgentLeg], provider: Provider, session: &str) -
 
 /// A CLI's wiring file, owner-only: the hooks call back this very binary, so it follows the app
 /// (development, release) wherever it is; and what the file says runs in every agent of that CLI.
-fn write_wiring(work: &Path, provider: Provider) -> Result<()> {
+/// `launching`: one of its agents is about to start, Antigravity CLI's plugin is written too (in
+/// its folder, out of the data folder: never for a CLI you do not use).
+pub(crate) fn write_wiring(work: &Path, provider: Provider, launching: bool) -> Result<()> {
     let exe = std::env::current_exe().context("locating the Prism executable")?;
     // Prism's MCP server, whole or « in passing » alone (`mcp_args`): its executable's path follows Prism's.
     if let Err(e) = provider.write_mcp(work) {
@@ -754,8 +757,10 @@ fn write_wiring(work: &Path, provider: Provider) -> Result<()> {
         // (`stable_exe`); here, the settings it is launched with (`--settings`): its status line.
         Provider::Antigravity => {
             let exe = stable_exe(work, &exe)?;
-            let dir = antigravity::plugin_dir().context("no home folder for Antigravity CLI's plugin")?;
-            antigravity::write_plugin(&dir).with_context(|| format!("writing {}", dir.display()))?;
+            if launching {
+                let dir = antigravity::plugin_dir().context("no home folder for Antigravity CLI's plugin")?;
+                antigravity::write_plugin(&dir).with_context(|| format!("writing {}", dir.display()))?;
+            }
             serde_json::to_vec_pretty(&antigravity::settings_json(&hook::command(&exe, work)))?
         }
     };

@@ -105,7 +105,7 @@ export interface PlanSection {
 
 /**
  * The plan usage of each CLI in use: `[agents] provider`'s first, then those other agents run on, in
- * the order the backend reads them; a CLI with no plan (OpenCode, Antigravity CLI) only while one of its agents runs.
+ * the order the backend reads them; a CLI with no plan (OpenCode) only while one of its agents runs.
  */
 export function planSections(s: Snapshot): PlanSection[] {
   const configured = s.agents_settings?.provider ?? 'claude'

@@ -135,8 +135,8 @@ export const tokensOf = (text: string) => Math.ceil(text.length / 4)
 
 /**
  * The CLI to suggest when the agent's is used up: among those installed, other than its own, the
- * one whose plan is the least used (no reading counts as half used; a CLI with no plan, OpenCode or
- * Antigravity CLI, last).
+ * one whose plan is the least used (no reading counts as half used; a CLI with no plan, OpenCode,
+ * last).
  */
 export function suggestTarget(current: AgentProvider, installed: AgentProvider[], use: (p: AgentProvider) => number | null): AgentProvider | null {
   const score = (p: AgentProvider) => (!PROVIDER_SPECS[p].plan ? 99 : (use(p) ?? 50))

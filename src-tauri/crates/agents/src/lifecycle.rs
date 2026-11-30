@@ -578,6 +578,7 @@ impl Agents {
     /// The agent's permission, just answered from Prism: said in its hook log (`PermissionReplied`),
     /// so that it is no longer shown waiting while the tool runs.
     pub(crate) fn permission_answered(&self, id: &str) {
+        crate::antigravity::answered(id);
         let line = hook::Line { t: Utc::now().timestamp_millis(), event: "PermissionReplied".into(), ..Default::default() };
         if let Err(e) = hook::append(&self.inner.events, id, &line) {
             tracing::warn!("agents: {id}: {e}");
@@ -613,6 +614,8 @@ impl Agents {
                 let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.jsonl")));
             }
         }
+        // What its status line last wrote (Antigravity CLI, `antigravity::status_line`).
+        let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.agy-context")));
         // An intent left pending (Claude did not start) must not be used by another agent.
         let name = record.worktree.as_ref().and_then(|w| w.file_name()).map(|n| n.to_string_lossy().into_owned());
         if let Some(name) = name {
@@ -748,7 +751,7 @@ impl Agents {
     /// What makes the CLI report to Prism: hooks settings, mod, plugin, or Codex's hooks — written
     /// again for each launch and resume, whatever another program left in its file meanwhile.
     pub(crate) fn wiring(&self, provider: Provider) -> PathBuf {
-        if let Err(e) = write_wiring(&self.inner.work, provider) {
+        if let Err(e) = write_wiring(&self.inner.work, provider, true) {
             tracing::warn!("agents: writing {}'s wiring: {e:#}", provider.wiring_file());
         }
         self.inner.work.join(provider.wiring_file())

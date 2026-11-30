@@ -51,7 +51,9 @@ pub fn translate(raw: &str) -> Option<String> {
                 "StopFailure"
             }
             None => {
-                // Not idle yet: work goes on in the background (a command, a subagent).
+                // Not idle yet: work goes on in the background (a command, a subagent). When it
+                // ends, agy reports it (`PostToolUse`), takes a turn of its own on it and stops
+                // again, idle: its `Stop` ends the background as Claude Code's does.
                 if v.get("fullyIdle").and_then(Value::as_bool) == Some(false) {
                     out["background_tasks"] = json!([{}]);
                 }
@@ -322,11 +324,25 @@ const IDLE_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 /// Since when each agent's prompt is seen back while its log says it works.
 static IDLE_SINCE: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
 
+/// How long its menu, seen again after Prism answered it, is taken for the one answered: agy may
+/// not have redrawn its screen yet.
+const ANSWER_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When Prism last answered each agent's permission (`answered`).
+static ANSWERED: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
+
+/// Prism just answered the agent `id`'s permission (Allow, a key typed from its terminal view):
+/// its menu, still on the screen for a moment, is no new request.
+pub fn answered(id: &str) {
+    ANSWERED.lock().unwrap().get_or_insert_default().insert(id.to_string(), std::time::Instant::now());
+}
+
 /// What the screens of Antigravity CLI's agents (`screens`, those read) say that their hooks do
 /// not, written to their logs as Claude Code's hooks would (where it stays, and the rest follows:
 /// Allow, its alerts): a permission asked (`PermissionRequest`), then answered in its terminal
-/// (`PermissionReplied`: its menu gone, working again); its turn ended by Esc, its prompt back for a
-/// while (`Interrupt`, as Codex's) — not in the background, where its prompt is back too.
+/// (`PermissionReplied`: its menu gone, working again or its prompt back); its turn ended by Esc, its
+/// prompt back for a while (`Interrupt`, as Codex's) — not in the background, where its prompt is
+/// back too. Its menu seen again just after Prism answered it is the one answered (`answered`).
 pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &std::collections::HashMap<String, String>) {
     use crate::state::SessionStatus;
     let mut since = IDLE_SINCE.lock().unwrap();
@@ -337,13 +353,19 @@ pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &
             tracing::warn!("agents: {id}: {} not logged: {e}", line.event);
         }
     };
+    let mut answered = ANSWERED.lock().unwrap();
+    let answered = answered.get_or_insert_default();
+    answered.retain(|_, at| at.elapsed() < ANSWER_SHOWN_FOR);
     for a in list.iter_mut().filter(|a| watched(a)) {
         let Some(text) = screens.get(&a.id) else { continue };
+        if answered.contains_key(&a.id) && matches!(screen(text), Screen::Permission { .. }) {
+            continue;
+        }
         if let Some(line) = apply_screen(text, &mut a.status, &mut a.needs_action, since.get(&a.id).copied()) {
             log(&a.id, line);
         }
         match screen(text) {
-            Screen::Idle if matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool) => {
+            Screen::Idle if a.status == SessionStatus::Running => {
                 since.entry(a.id.clone()).or_insert_with(std::time::Instant::now);
             }
             _ => {
@@ -368,11 +390,13 @@ fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_acti
             *status = SessionStatus::WaitingTool;
             Some(crate::hook::Line { t, event: "PermissionRequest".into(), tool: Some(tool.into()), what, ..Default::default() })
         }
-        Screen::Working if *status == SessionStatus::WaitingTool => {
+        // Its menu gone: answered in its terminal, working again — or, in the background or after
+        // Esc, its prompt back at once. Its log then says whether it is still in the background.
+        Screen::Working | Screen::Idle if *status == SessionStatus::WaitingTool => {
             (*status, *needs_action) = (SessionStatus::Running, None);
             Some(crate::hook::Line { t, event: "PermissionReplied".into(), ..Default::default() })
         }
-        Screen::Idle if matches!(*status, SessionStatus::Running | SessionStatus::WaitingTool) && idle_since.is_some_and(|at| at.elapsed() >= IDLE_FOR) => {
+        Screen::Idle if *status == SessionStatus::Running && idle_since.is_some_and(|at| at.elapsed() >= IDLE_FOR) => {
             (*status, *needs_action) = (SessionStatus::NeedsYou, None);
             Some(crate::hook::Line { t, event: "Interrupt".into(), ..Default::default() })
         }
@@ -476,10 +500,12 @@ mod tests {
         assert!(apply_screen(cut, &mut waiting, &mut needs.clone(), None).is_none());
         assert!(apply_screen("Running command...\n", &mut waiting, &mut needs.clone(), None).is_none(), "nothing known: unchanged");
         assert_eq!(waiting, SessionStatus::WaitingTool);
-        // In the background: a permission is read, its prompt back is no interruption.
+        // In the background: a permission is read, its prompt back is no interruption; once answered,
+        // its prompt back at once says so (its log puts it back in the background).
         let mut background = SessionStatus::Background;
         assert!(apply_screen(IDLE, &mut background, &mut needs.clone(), Some(std::time::Instant::now() - IDLE_FOR)).is_none());
         assert_eq!(apply_screen(PERMISSION, &mut background, &mut needs.clone(), None).unwrap().event, "PermissionRequest");
+        assert_eq!(apply_screen(IDLE, &mut background, &mut needs.clone(), None).unwrap().event, "PermissionReplied");
         // Its prompt back: only after a while (its `Stop` comes first at a turn's end).
         assert!(apply_screen(IDLE, &mut status, &mut needs, None).is_none());
         assert!(apply_screen(IDLE, &mut status, &mut needs, Some(std::time::Instant::now())).is_none());

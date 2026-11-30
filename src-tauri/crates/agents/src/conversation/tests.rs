@@ -340,13 +340,18 @@ fn an_antigravity_call_without_result_ends_at_the_next_reply() {
         result(2, "a"),
         reply(3, json!([cmd("echo c")])),
         result(4, "c"),
+        // Cut short by Esc, then another prompt: it ends there too, not running forever.
+        reply(5, json!([cmd("sleep 99")])),
+        json!({ "step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:49:20Z", "content": "<USER_REQUEST>
+stop
+</USER_REQUEST>" }),
     ]);
     let c = read(&path, Some(Path::new("/x")), 10);
     let tools: Vec<(&str, &str, Option<&str>)> = c.turns[0].entries.iter().filter_map(|e| match e {
         Entry::Tool(t) => Some((t.what.as_deref().unwrap_or_default(), t.state, t.output.as_deref())),
         _ => None,
     }).collect();
-    assert_eq!(tools, [("echo a", "ok", Some("a")), ("rm -rf b", "failed", None), ("echo c", "ok", Some("c"))]);
+    assert_eq!(tools, [("echo a", "ok", Some("a")), ("rm -rf b", "failed", None), ("echo c", "ok", Some("c")), ("sleep 99", "failed", None)]);
     let _ = std::fs::remove_file(path);
 }
 
