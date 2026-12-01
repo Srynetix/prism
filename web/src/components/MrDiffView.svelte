@@ -328,6 +328,19 @@
     }
     return null
   }
+  /**
+   * The height of the area the diff scrolls in (`scroller`): the tree, stuck under the bar, ends
+   * at its bottom edge, not the window's — a drawer or a panel is shorter, the last files would be
+   * out of reach.
+   */
+  let areaH = $state(0)
+  $effect(() => {
+    const area = root && scroller(root)
+    if (!area) return
+    const ro = new ResizeObserver(() => (areaH = area.clientHeight))
+    ro.observe(area)
+    return () => ro.disconnect()
+  })
   /** The files' sections, in page order: read again only once one comes or goes (`lazy`). */
   let sections: HTMLElement[] | null = null
   /** The top of the visible area, under the bar. */
@@ -991,7 +1004,7 @@
   </div>
 {/snippet}
 
-<div class="diff" class:phone bind:this={root} style:--bar-h={barH ? `${barH}px` : null}>
+<div class="diff" class:phone bind:this={root} style:--bar-h={barH ? `${barH}px` : null} style:--area-h={areaH ? `${areaH}px` : null}>
   {#if phone}
     {@const x = files[shownFile]}
     <div class="bar pbar" bind:offsetHeight={barH}>
@@ -1155,7 +1168,8 @@
   .link.files-btn.on { font-weight: 600; }
   @container (min-width: 900px) {
     .layout { grid-template-columns: 230px minmax(0, 1fr); }
-    .tree, .tree.shown { position: sticky; top: calc(var(--bar-h, 38px) - var(--diff-pad-y, 12px) + 4px); display: flex; max-height: calc(100vh - 140px); padding: 0; border: none; }
+    /* Stuck under the bar, down to the scrolling area's bottom edge (`--area-h`), its padding kept. */
+    .tree, .tree.shown { position: sticky; top: calc(var(--bar-h, 38px) - var(--diff-pad-y, 12px) + 4px); display: flex; max-height: calc(var(--area-h, 100vh) - var(--bar-h, 38px) - 4px - var(--diff-pad-y, 12px)); padding: 0; border: none; }
     .files-btn { display: none; }
   }
   .titem { display: flex; align-items: center; gap: 5px; padding: 2px 4px; border-radius: var(--r5); }
