@@ -410,6 +410,7 @@ export default {
   'the Claude Code hooks': 'les hooks de Claude Code',
   'Prism’s Command Code mod': 'le mod Command Code de Prism',
   'Prism’s OpenCode plugin': 'le plugin OpenCode de Prism',
+  'Prism’s Antigravity CLI plugin': 'le plugin Antigravity CLI de Prism',
   'the Codex hooks': 'les hooks de Codex',
   'Every worktree of the primary repository: what it is for, who works in it, and which ones to clean up.': 'Chaque worktree du dépôt principal : à quoi il sert, qui y travaille, et lesquels nettoyer.',
   'Linked ticket and {mr}, the Prism agents and Claude Desktop sessions in it (archived ones too), behind/ahead, changes, unpushed commits, size.': 'Ticket et {mr} liés, les agents Prism et sessions Claude Desktop qui s’y trouvent (archivées aussi), retard/avance, modifications, commits non poussés, taille.',

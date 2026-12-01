@@ -22,7 +22,8 @@ export type AgentsConfig = {
 enabled: boolean, 
 /**
  * The coding agent CLI new agents run, and whose plan usage the status bar shows:
- * `claude` (Claude Code), `command-code` (Command Code), `opencode` (OpenCode, no plan usage) or `codex` (Codex).
+ * `claude` (Claude Code), `command-code` (Command Code), `opencode` (OpenCode, no plan usage), `codex` (Codex)
+ * or `antigravity` (Antigravity CLI, `agy`).
  * An agent keeps its own when it resumes.
  */
 provider: AgentProvider, 
@@ -109,6 +110,10 @@ opencode: CliConfig,
  * Codex's (`[agents.codex]`).
  */
 codex: CliConfig, 
+/**
+ * Antigravity CLI's (`[agents.antigravity]`).
+ */
+antigravity: CliConfig, 
 /**
  * One-click answers to an agent at its prompt (`[agents.quick_answers]`).
  */

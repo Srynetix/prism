@@ -298,6 +298,91 @@ fn reads_command_codes_transcript() {
     assert_eq!(t.entries.last(), Some(&Entry::Text { text: "Fixed.".into() }));
 }
 
+/// As Antigravity CLI 1.5.20 writes it (`transcript_full.jsonl`, paths shortened): its calls
+/// without ids, their results in steps of their own, in order; an error step a failed call.
+#[test]
+fn reads_antigravity_s_transcript() {
+    let path = file("antigravity", &[
+        json!({ "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:48:20Z", "content": "<USER_REQUEST>\nCreate a file hello.txt containing hi, then run cat hello.txt\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-30T16:48:20+01:00.\n</ADDITIONAL_METADATA>" }),
+        json!({ "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:37Z", "model": "gemini-4-neon-high", "input_tokens": 10226, "cache_read_tokens": 0, "output_tokens": 85, "thinking": "Writing the file first.", "tool_calls": [{ "name": "write_file", "args": { "Content": "hi\n", "Overwrite": true, "Path": "/x/hello.txt" } }] }),
+        json!({ "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T15:48:38Z", "content": "Created At: 2026-11-30T16:48:37+01:00\nCompleted At: 2026-11-30T16:48:38+01:00\nCreated file /x/hello.txt" }),
+        json!({ "step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:43Z", "model": "gemini-4-neon-high", "input_tokens": 2244, "cache_read_tokens": 8169, "output_tokens": 43, "tool_calls": [{ "name": "run_command", "args": { "CommandLine": "cat hello.txt", "WaitMsBeforeAsync": 5000, "toolSummary": "Display hello.txt contents" } }, { "name": "run_command", "args": { "CommandLine": "false" } }] }),
+        json!({ "step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T15:48:44Z", "content": "Created At: 2026-11-30T16:48:43+01:00\nCompleted At: 2026-11-30T16:48:44+01:00\nCommand exited with code 0.\n\nCommand output:\nhi\r\n" }),
+        json!({ "step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "ERROR", "created_at": "2026-11-30T15:48:45Z", "content": "Created At: 2026-11-30T16:48:45+01:00\nCompleted At: 2026-11-30T16:48:45+01:00\nEncountered error in step execution: tool call denied by pre-tool hook: " }),
+        json!({ "step_index": 6, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:46Z", "model": "gemini-4-neon-high", "input_tokens": 100, "cache_read_tokens": 0, "output_tokens": 10, "content": "Created hello.txt." }),
+        json!({ "step_index": 7, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:50:49Z", "content": "<USER_REQUEST>\nThanks\n</USER_REQUEST>" }),
+    ]);
+    let c = read(&path, Some(Path::new("/x")), 10);
+    assert_eq!(c.total, 2);
+    let t = &c.turns[0];
+    assert_eq!((t.prompt.as_str(), t.model.as_deref(), t.tokens), ("Create a file hello.txt containing hi, then run cat hello.txt", Some("gemini-4-neon-high"), 10226 + 85 + 2244 + 8169 + 43 + 110));
+    assert!(matches!(&t.entries[0], Entry::Thinking { text, .. } if text == "Writing the file first."));
+    let Entry::Tool(write) = &t.entries[1] else { panic!("{:?}", t.entries) };
+    assert_eq!((write.tool.as_str(), write.kind, write.what.as_deref(), write.state, write.added), ("Write", "write", Some("hello.txt"), "ok", 1));
+    let Entry::Tool(cat) = &t.entries[2] else { panic!() };
+    assert_eq!((cat.kind, cat.what.as_deref(), cat.state, cat.output.as_deref()), ("command", Some("cat hello.txt"), "ok", Some("hi")));
+    let Entry::Tool(denied) = &t.entries[3] else { panic!() };
+    assert_eq!(denied.state, "failed");
+    assert_eq!(t.entries.last(), Some(&Entry::Text { text: "Created hello.txt.".into() }));
+    assert_eq!(c.turns[1].prompt, "Thanks");
+    let _ = std::fs::remove_file(path);
+}
+
+/// Its question (`ask_question`, as agy 1.5.20 writes it): Claude Code's, running until its
+/// result, then answered a line per question.
+#[test]
+fn reads_an_antigravity_question() {
+    let ask = json!({ "name": "ask_question", "args": { "questions": [
+        { "is_multi_select": false, "options": ["(Recommended) Blue", "Green"], "question": "Which colour?" },
+        { "is_multi_select": true, "options": ["Apple", "Mango"], "question": "Which fruits?" },
+    ] } });
+    let steps = [
+        json!({ "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:48:20Z", "content": "<USER_REQUEST>
+Ask me
+</USER_REQUEST>" }),
+        json!({ "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:37Z", "model": "gemini-4-neon-high", "tool_calls": [ask] }),
+    ];
+    let path = file("antigravity-ask", &steps);
+    let c = read(&path, None, 10);
+    let Entry::Tool(t) = &c.turns[0].entries[0] else { panic!("{:?}", c.turns[0].entries) };
+    let a = t.ask.as_ref().expect("its question");
+    assert_eq!((t.tool.as_str(), t.state, a.call.as_str()), ("AskUserQuestion", "running", "agy-1-0"));
+    assert_eq!((a.questions[0].options[1].label.as_str(), a.questions[0].multi, a.questions[1].multi), ("Green", false, true));
+    let answered = json!({ "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T15:49:00Z", "content": "Created At: 2026-11-30T16:48:37+01:00\nCompleted At: 2026-11-30T16:49:00+01:00\nA1: Green\nA2: Apple, Juice" });
+    let path = file("antigravity-ask", &[steps[0].clone(), steps[1].clone(), answered]);
+    let c = read(&path, None, 10);
+    let Entry::Tool(t) = &c.turns[0].entries[0] else { panic!() };
+    assert_eq!((t.state, t.ask.as_ref().unwrap().answers.clone()), ("ok", vec![Some("Green".into()), Some("Apple, Juice".into())]));
+    let _ = std::fs::remove_file(path);
+}
+
+/// A call refused in agy's menu writes no result: the next reply's calls get their own.
+#[test]
+fn an_antigravity_call_without_result_ends_at_the_next_reply() {
+    let reply = |step: u64, calls: Value| json!({ "step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-30T15:48:37Z", "model": "gemini-4-neon-high", "tool_calls": calls });
+    let result = |step: u64, out: &str| json!({ "step_index": step, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-30T15:48:38Z", "content": format!("Command exited with code 0.\n\nCommand output:\n{out}") });
+    let cmd = |c: &str| json!({ "name": "run_command", "args": { "CommandLine": c } });
+    let path = file("antigravity-refused", &[
+        json!({ "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:48:20Z", "content": "<USER_REQUEST>\ngo\n</USER_REQUEST>" }),
+        reply(1, json!([cmd("echo a"), cmd("rm -rf b")])),
+        result(2, "a"),
+        reply(3, json!([cmd("echo c")])),
+        result(4, "c"),
+        // Cut short by Esc, then another prompt: it ends there too, not running forever.
+        reply(5, json!([cmd("sleep 99")])),
+        json!({ "step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-30T15:49:20Z", "content": "<USER_REQUEST>
+stop
+</USER_REQUEST>" }),
+    ]);
+    let c = read(&path, Some(Path::new("/x")), 10);
+    let tools: Vec<(&str, &str, Option<&str>)> = c.turns[0].entries.iter().filter_map(|e| match e {
+        Entry::Tool(t) => Some((t.what.as_deref().unwrap_or_default(), t.state, t.output.as_deref())),
+        _ => None,
+    }).collect();
+    assert_eq!(tools, [("echo a", "ok", Some("a")), ("rm -rf b", "failed", None), ("echo c", "ok", Some("c")), ("sleep 99", "failed", None)]);
+    let _ = std::fs::remove_file(path);
+}
+
 /// As Claude Code 2.1.303 writes it: the plan in its file, `ExitPlanMode` without it (or with
 /// a stale one), refused with words, edited, then approved with words.
 #[test]

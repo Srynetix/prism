@@ -1,4 +1,5 @@
 import type { AgentProvider, HandoffMaterial } from './types'
+import { PROVIDER_SPECS } from './bindings/provider-specs'
 import { oneLine, quoted } from './untrusted'
 
 /**
@@ -134,10 +135,11 @@ export const tokensOf = (text: string) => Math.ceil(text.length / 4)
 
 /**
  * The CLI to suggest when the agent's is used up: among those installed, other than its own, the
- * one whose plan is the least used (no reading counts as half used; OpenCode, with no plan, last).
+ * one whose plan is the least used (no reading counts as half used; a CLI with no plan, OpenCode,
+ * last).
  */
 export function suggestTarget(current: AgentProvider, installed: AgentProvider[], use: (p: AgentProvider) => number | null): AgentProvider | null {
-  const score = (p: AgentProvider) => (p === 'opencode' ? 99 : (use(p) ?? 50))
+  const score = (p: AgentProvider) => (!PROVIDER_SPECS[p].plan ? 99 : (use(p) ?? 50))
   const others = installed.filter((p) => p !== current && score(p) < 99.5)
   return others.sort((a, b) => score(a) - score(b))[0] ?? installed.find((p) => p !== current) ?? null
 }
@@ -156,7 +158,7 @@ export const sameTarget = (a: Target, b: Target) => a.provider === b.provider &&
  * (`suggestTarget`) under its default account.
  */
 export function suggestAccount(current: Target, targets: Target[], use: (t: Target) => number | null): Target | null {
-  const score = (t: Target) => (t.provider === 'opencode' ? 99 : (use(t) ?? 50))
+  const score = (t: Target) => (!PROVIDER_SPECS[t.provider].plan ? 99 : (use(t) ?? 50))
   const mine = targets.filter((t) => t.provider === current.provider && !sameTarget(t, current) && score(t) < 99.5).sort((a, b) => score(a) - score(b))
   if (mine[0]) return mine[0]
   const firsts = new Map<AgentProvider, Target>()

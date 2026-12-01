@@ -1,5 +1,5 @@
 //! An agent's conversation as a phone reads it (its Chat tab): its transcript — Claude Code's,
-//! Command Code's, or Codex's rollout — read again as turns, each your prompt then what the agent answered and did:
+//! Command Code's, Antigravity CLI's, or Codex's rollout — read again as turns, each your prompt then what the agent answered and did:
 //! its text (Markdown), its tool calls in a line each, a file's edit as a short diff, a command's
 //! output as its last lines. Unlike the terminal's history, never cut at a width nor mixed with the
 //! CLI's frame. The phone already watches the terminal that shows all of it: this is the same
@@ -457,6 +457,8 @@ impl Reading {
             self.fold.line = self.end + i as u64;
             if r.get("payload").is_some() {
                 self.fold.codex(&r);
+            } else if r.get("step_index").is_some() {
+                self.fold.antigravity(&r);
             } else if r.get("type").and_then(Value::as_str) == Some("message") {
                 self.fold.command_code(&r);
             } else {

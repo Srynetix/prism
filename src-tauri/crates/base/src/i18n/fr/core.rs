@@ -48,6 +48,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("not a displayable image", "pas une image affichable"),
     ("the log is empty: {path}", "le log est vide : {path}"),
     ("Command Code has no auto permission mode", "Command Code n’a pas de mode d’autorisation auto"),
+    ("Antigravity CLI agents are not supported on Windows yet", "Les agents Antigravity CLI ne sont pas encore pris en charge sous Windows"),
     ("invalid label: “{label}”", "étiquette invalide : « {label} »"),
     ("label given twice: “{label}”", "étiquette donnée deux fois : « {label} »"),
     ("a routine has no name", "une routine n’a pas de nom"),

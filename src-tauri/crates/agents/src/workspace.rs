@@ -207,13 +207,14 @@ impl Agents {
     }
 
     /// The scratchpad of the agent's session: Claude Code's is Prism's id, or the conversation's
-    /// since a `/clear`; Command Code's its own (reported by the mod at start); OpenCode and Codex have none.
+    /// since a `/clear`; Command Code's its own (reported by the mod at start); OpenCode, Codex and
+    /// Antigravity CLI have none.
     pub(crate) fn scratchpad(&self, id: &str) -> Option<PathBuf> {
         let provider = self.inner.registry.lock().unwrap().get(id)?.provider;
         let session = match provider {
             Provider::Claude => self.inner.folds.lock().unwrap().get(id).and_then(|f| f.session.clone()).unwrap_or_else(|| id.to_string()),
             Provider::CommandCode => self.inner.folds.lock().unwrap().get(id)?.session.clone()?,
-            Provider::OpenCode | Provider::Codex => return None,
+            Provider::OpenCode | Provider::Codex | Provider::Antigravity => return None,
         };
         // It names a folder: nothing but a UUID.
         if session.is_empty() || !session.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {

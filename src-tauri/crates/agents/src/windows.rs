@@ -7,7 +7,8 @@ impl Agents {
     pub(crate) fn window(&self, provider: Provider, model: Option<&str>) -> Option<u64> {
         match provider {
             // Codex's transcript tells it with the tokens.
-            Provider::Claude | Provider::Codex => None,
+            // Antigravity CLI's: unknown (its transcript gives tokens, not the window).
+            Provider::Claude | Provider::Codex | Provider::Antigravity => None,
             Provider::CommandCode => self.command_code_window(model),
             Provider::OpenCode => self.opencode_window(model?),
         }

@@ -50,11 +50,11 @@
   const AGENT_IDS = Object.keys(CLIS) as AgentProvider[]
   const FORGE_CLI = { gitlab: 'glab', github: 'gh' } as const
   const TRACKERS: Record<TrackerChoice, string> = { clickup: 'ClickUp', jira: 'Jira', obsidian: 'Obsidian', none: t('No tracker') }
-  const AGENT_LOGO = { claude: 'claude', 'command-code': 'commandcode', opencode: 'opencode', codex: 'codex' } as const
+  const AGENT_LOGO = { claude: 'claude', 'command-code': 'commandcode', opencode: 'opencode', codex: 'codex', antigravity: 'antigravity' } as const
   /** Where to get what is missing. */
   const INSTALL: Record<string, string> = {
     gitlab: 'https://gitlab.com/gitlab-org/cli', github: 'https://cli.github.com',
-    claude: 'https://docs.claude.com/en/docs/claude-code/setup', 'command-code': 'https://commandcode.ai', opencode: 'https://opencode.ai', codex: 'https://github.com/openai/codex',
+    claude: 'https://docs.claude.com/en/docs/claude-code/setup', 'command-code': 'https://commandcode.ai', opencode: 'https://opencode.ai', codex: 'https://github.com/openai/codex', antigravity: 'https://antigravity.google/docs/cli/reference/',
   }
 
   /* ---------- What the config says today: a skipped step keeps it ---------- */

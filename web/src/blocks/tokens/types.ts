@@ -5,4 +5,4 @@ import type { TokenDay } from '../../bindings/TokenDay'
 export type { TokensState, TokenDay }
 
 /** The tools' names, as `[tokens] sources` writes them. */
-export const TOOL_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'command-code': 'Command Code', opencode: 'OpenCode' }
+export const TOOL_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', 'command-code': 'Command Code', opencode: 'OpenCode', antigravity: 'Antigravity CLI' }

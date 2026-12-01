@@ -70,7 +70,7 @@ fixed version and a **Fix CVE** action for each finding.
 
 ![Worktrees linked to tickets, MRs and agents](docs/screenshots/worktrees.png)
 
-Launch Claude Code, Command Code, OpenCode or Codex agents in real terminals inside Prism, one worktree
+Launch Claude Code, Command Code, OpenCode, Codex or Antigravity CLI agents in real terminals inside Prism, one worktree
 per ticket. Prism shows which agent is working, which one waits for you, what it changed, and
 sends your review notes back as a prompt. Stale worktrees are spotted and cleaned up safely.
 
@@ -138,7 +138,7 @@ type. Prism finds these tools in the PATH of your login shell, even when opened 
 | GitLab | [`glab`](https://gitlab.com/gitlab-org/cli), logged in: `glab auth login` | `brew install glab` |
 | GitHub | [`gh`](https://cli.github.com), logged in: `gh auth login` | `brew install gh` |
 | Worktrees, agents | `git` | Xcode Command Line Tools |
-| Agents | [`tmux`](https://github.com/tmux/tmux) (not on Windows: a process of Prism's own, `prism sessions`, holds them, and they outlive the window as in tmux), and the agent CLI: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`), Command Code (`cmd`), [OpenCode](https://opencode.ai) (`opencode`) or [Codex](https://github.com/openai/codex) (`codex`) | `brew install tmux` |
+| Agents | [`tmux`](https://github.com/tmux/tmux) (not on Windows: a process of Prism's own, `prism sessions`, holds them, and they outlive the window as in tmux), and the agent CLI: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`), Command Code (`cmd`), [OpenCode](https://opencode.ai) (`opencode`), [Codex](https://github.com/openai/codex) (`codex`) or [Antigravity CLI](https://antigravity.google/docs/cli/reference/) (`agy`) | `brew install tmux` |
 | Claude plan usage | Claude Code, logged in with a Claude.ai plan | |
 | Vulnerabilities | [`trivy`](https://trivy.dev); for images, `docker login` to the registry (or `gcloud` for GCP's) | `brew install trivy` |
 | Kubernetes: pods, environments, ArgoCD | a `~/.kube/config` with read access; `kubectl` for Settings' checks and context list; `gke-gcloud-auth-plugin` for GKE | `brew install kubectl` |

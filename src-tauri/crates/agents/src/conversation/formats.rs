@@ -1,4 +1,4 @@
-//! Each CLI's transcript lines (Claude Code's, Command Code's, Codex's rollout) read into the
+//! Each CLI's transcript lines (Claude Code's, Command Code's, Antigravity CLI's, Codex's rollout) read into the
 //! fold, and what they hold in their own way: pasted images and text, `!` commands, diffs.
 
 use super::*;
@@ -242,6 +242,63 @@ impl Fold {
         }
     }
 
+    /// A step of Antigravity CLI's transcript (`transcript_full.jsonl`): your prompt
+    /// (`USER_INPUT`, in `<USER_REQUEST>`), its replies (`PLANNER_RESPONSE`: its words, its
+    /// thinking, its calls without ids), each call's result in a step of its own (`GENERIC`, in the
+    /// order of the calls, before its next reply); folded as Claude Code's, its tools under Claude
+    /// Code's names, its question (`ask_question`) as Claude Code's, answered by its result (`A1:
+    /// Blue`). A call with no result by its next reply (refused, cancelled) ended there: its
+    /// result never pairs with a later call.
+    pub(super) fn antigravity(&mut self, r: &Value) {
+        let at = r.get("created_at").cloned().unwrap_or(Value::Null);
+        let step = r.get("step_index").and_then(Value::as_u64).unwrap_or_default();
+        let content = r.get("content").and_then(Value::as_str).unwrap_or_default();
+        match (r.get("source").and_then(Value::as_str), r.get("type").and_then(Value::as_str)) {
+            (Some("USER_EXPLICIT"), Some("USER_INPUT")) => {
+                // A prompt sent while calls waited (Esc): they ended there, cut short.
+                for id in std::mem::take(&mut self.agy_calls) {
+                    self.result(Some(&id), at.as_str(), true, None);
+                }
+                let text = tagged(content, "USER_REQUEST").map(str::trim).unwrap_or(content);
+                self.claude(&serde_json::json!({ "type": "user", "timestamp": at, "message": { "role": "user", "content": text } }));
+            }
+            (Some("MODEL"), Some("PLANNER_RESPONSE")) => {
+                for id in std::mem::take(&mut self.agy_calls) {
+                    self.result(Some(&id), at.as_str(), true, None);
+                }
+                let mut blocks = Vec::new();
+                if let Some(t) = r.get("thinking").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+                    blocks.push(serde_json::json!({ "type": "thinking", "thinking": t }));
+                }
+                if !content.trim().is_empty() {
+                    blocks.push(serde_json::json!({ "type": "text", "text": content }));
+                }
+                for (i, call) in r.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                    let id = format!("agy-{step}-{i}");
+                    let name = call.get("name").and_then(Value::as_str).unwrap_or("tool");
+                    let input = crate::antigravity::chat_input(call.get("args").unwrap_or(&Value::Null));
+                    blocks.push(serde_json::json!({ "type": "tool_use", "id": id, "name": crate::antigravity::tool(name), "input": input }));
+                    self.agy_calls.push_back(id);
+                }
+                let tokens = ["input_tokens", "output_tokens", "cache_read_tokens"].iter().filter_map(|k| r.get(*k).and_then(Value::as_u64)).sum::<u64>();
+                let model = r.get("model").and_then(Value::as_str).unwrap_or_default();
+                self.claude(&serde_json::json!({ "type": "assistant", "timestamp": at, "message": { "model": model, "content": blocks } }));
+                if tokens > 0 {
+                    self.spent(model, tokens, None);
+                }
+            }
+            (Some("MODEL"), Some("GENERIC")) => {
+                let Some(id) = self.agy_calls.pop_front() else { return };
+                let (output, failed) = agy_result(content, r.get("status").and_then(Value::as_str) == Some("ERROR"));
+                // A question's answers, a line each (`A1: Blue`).
+                self.answered_text(Some(&id), &output);
+                let line = serde_json::json!({ "type": "user", "timestamp": at, "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": failed }] } });
+                self.claude(&line);
+            }
+            _ => {}
+        }
+    }
+
     /// A line of Codex's rollout.
     pub(super) fn codex(&mut self, r: &Value) {
         let at = r.get("timestamp").and_then(Value::as_str);
@@ -464,6 +521,16 @@ pub(super) fn content_text(v: &Value) -> String {
         Value::Array(blocks) => blocks.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     }
+}
+
+/// An Antigravity CLI call's result: its text without its timestamps (« Created At: … »), and
+/// whether it failed (an error step, or a command's non-zero exit code).
+pub(super) fn agy_result(text: &str, error: bool) -> (String, bool) {
+    let body: Vec<&str> = text.lines().skip_while(|l| l.starts_with("Created At:") || l.starts_with("Completed At:")).collect();
+    let body = body.join("\n");
+    let code = body.lines().find_map(|l| l.strip_prefix("Command exited with code ")).and_then(|c| c.trim_end_matches('.').parse::<i64>().ok());
+    let output = body.split_once("Command output:\n").map_or(body.as_str(), |(_, o)| o).trim().to_string();
+    (output, error || code.is_some_and(|c| c != 0))
 }
 
 /// A Codex output: JSON with its `output` and exit code, or plain text (`Exit code: n` heading it).

@@ -4,6 +4,12 @@ import type { AgentsConfig } from './AgentsConfig'
 /** `[agents]` as Prism reads it when config.toml says nothing. */
 export const AGENTS_DEFAULTS: AgentsConfig = {
   "accounts": [],
+  "antigravity": {
+    "args": [],
+    "bin": null,
+    "effort": null,
+    "model": null
+  },
   "aside": {
     "default_action": "launch",
     "desktop": true,

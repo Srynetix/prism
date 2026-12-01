@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { siClaude, siClickup, siDocker, siGithub, siGitlab, siGooglecloud, siJira, siKubernetes, siObsidian, siOpencode } from 'simple-icons'
+  import { siClaude, siClickup, siDocker, siGithub, siGitlab, siGooglecloud, siJira, siKubernetes, siObsidian, siOpencode, siGooglegemini } from 'simple-icons'
 
   import { actorProvider } from '../agent-cli'
 
@@ -14,10 +14,10 @@
   }
 
   /** Source tool logos (simple-icons, CC0), in their brand color; black ones in the text color. */
-  const ICONS = { gitlab: siGitlab, github: siGithub, clickup: siClickup, docker: siDocker, obsidian: siObsidian, jira: siJira, kubernetes: siKubernetes, claude: siClaude, opencode: siOpencode, gcp: siGooglecloud }
-  /** `agent`: whoever runs the agent actions, Claude, Command Code, OpenCode or Codex (agent-cli.ts), in `repo` if given. */
+  const ICONS = { gitlab: siGitlab, github: siGithub, clickup: siClickup, docker: siDocker, obsidian: siObsidian, jira: siJira, kubernetes: siKubernetes, claude: siClaude, opencode: siOpencode, gcp: siGooglecloud, antigravity: siGooglegemini }
+  /** `agent`: whoever runs the agent actions, Claude, Command Code, OpenCode, Codex or Antigravity CLI (its Gemini mark; agent-cli.ts), in `repo` if given. */
   let { name, size = 14, repo }: { name: keyof typeof ICONS | 'agent' | 'commandcode' | 'codex' | 'alert'; size?: number; repo?: string } = $props()
-  const AGENTS = { claude: 'claude', 'command-code': 'commandcode', opencode: 'opencode', codex: 'codex' } as const
+  const AGENTS = { claude: 'claude', 'command-code': 'commandcode', opencode: 'opencode', codex: 'codex', antigravity: 'antigravity' } as const
   const shown = $derived(name === 'agent' ? AGENTS[actorProvider(repo)] : name)
   const commandCode = $derived(shown === 'commandcode')
   const icon = $derived(shown === 'alert' || shown === 'commandcode' || shown === 'codex' ? null : ICONS[shown])

@@ -557,7 +557,7 @@ impl Agents {
     }
 
     /// Grants once the permission the agent is asking for: key 1 of the CLI's question
-    /// ("1. Yes"), Enter on OpenCode's ("Allow once"), `y` on Codex's ("Yes, proceed"); ctrl+a on
+    /// ("1. Yes", Antigravity CLI's too), Enter on OpenCode's ("Allow once"), `y` on Codex's ("Yes, proceed"); ctrl+a on
     /// Command Code's plan review (Approve), where a digit would start a comment. With no pending
     /// request, nothing is sent.
     pub async fn allow(&self, id: &str) -> Result<()> {
@@ -578,6 +578,7 @@ impl Agents {
     /// The agent's permission, just answered from Prism: said in its hook log (`PermissionReplied`),
     /// so that it is no longer shown waiting while the tool runs.
     pub(crate) fn permission_answered(&self, id: &str) {
+        crate::antigravity::answered(id);
         let line = hook::Line { t: Utc::now().timestamp_millis(), event: "PermissionReplied".into(), ..Default::default() };
         if let Err(e) = hook::append(&self.inner.events, id, &line) {
             tracing::warn!("agents: {id}: {e}");
@@ -613,6 +614,8 @@ impl Agents {
                 let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.jsonl")));
             }
         }
+        // What its status line last wrote (Antigravity CLI, `antigravity::status_line`).
+        let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.agy-context")));
         // An intent left pending (Claude did not start) must not be used by another agent.
         let name = record.worktree.as_ref().and_then(|w| w.file_name()).map(|n| n.to_string_lossy().into_owned());
         if let Some(name) = name {
@@ -748,7 +751,7 @@ impl Agents {
     /// What makes the CLI report to Prism: hooks settings, mod, plugin, or Codex's hooks — written
     /// again for each launch and resume, whatever another program left in its file meanwhile.
     pub(crate) fn wiring(&self, provider: Provider) -> PathBuf {
-        if let Err(e) = write_wiring(&self.inner.work, provider) {
+        if let Err(e) = write_wiring(&self.inner.work, provider, true) {
             tracing::warn!("agents: writing {}'s wiring: {e:#}", provider.wiring_file());
         }
         self.inner.work.join(provider.wiring_file())
@@ -779,6 +782,11 @@ impl Agents {
     /// given (`launch`), not a default declared since.
     pub(crate) fn env(&self, id: &str, provider: Provider, mode: Option<&str>, launch: Option<&state::LaunchSpec>) -> Vec<String> {
         let mut env = vec![format!("PRISM_AGENT={id}"), format!("PRISM_EVENTS={}", self.inner.events.display())];
+        // Antigravity CLI's plugin is in its folder, run by any `agy`: by this one only, not one
+        // another agent's command starts (`antigravity::HOOK_SCRIPT`).
+        if provider == Provider::Antigravity {
+            env.push(format!("PRISM_CLI={}", crate::antigravity::CLI));
+        }
         // Prism's MCP server gives it the assistant's tools (`prism mcp`, its other end checks it).
         if launch.is_some_and(|l| l.assistant) {
             env.push("PRISM_ASSISTANT=1".into());

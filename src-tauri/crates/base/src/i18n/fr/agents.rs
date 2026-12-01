@@ -200,6 +200,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("the exploration took more than {s} s: ask a narrower question", "l’exploration a pris plus de {s} s : posez une question plus précise"),
     ("the exploration failed: {why}", "l’exploration a échoué : {why}"),
     ("Command Code cannot explore a repository on its own: pick another CLI for the assistant ([agents.assistant] provider)", "Command Code ne sait pas explorer un repo seul : choisissez un autre CLI pour l’assistant ([agents.assistant] provider)"),
+    ("Antigravity CLI cannot explore a repository read-only for sure: pick another CLI for the assistant ([agents.assistant] provider)", "Antigravity CLI ne garantit pas d’explorer un repo en lecture seule : choisissez un autre CLI pour l’assistant ([agents.assistant] provider)"),
     // Projects › Branches
     ("a protected branch", "une branche protégée"),
     ("the clone is on it", "le clone est dessus"),

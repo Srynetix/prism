@@ -1,7 +1,7 @@
 //! The models an agent CLI offers, for Settings' model field (`[agents.<cli>] model`): Claude
 //! Code's aliases and current models (it keeps no list), Codex's catalog (`models_cache.json`,
-//! those it lists), Command Code's `cmd --list-models`, OpenCode's cached catalog. Their names
-//! only; any other name may be typed.
+//! those it lists), Command Code's `cmd --list-models`, OpenCode's cached catalog, Antigravity
+//! CLI's `agy models`. Their names only; any other name may be typed.
 
 use super::{context, provider::Provider};
 
@@ -20,13 +20,15 @@ pub fn valid_effort(effort: &str) -> bool {
 
 /// The reasoning efforts `provider` takes, lowest first, as the CLI tells them: Claude Code's
 /// `--help` (`--effort <level> … (low, medium, high, xhigh, max)`), the levels Codex's catalog
-/// gives `model` (failing that, its first listed model). Empty for another CLI, or unread.
+/// gives `model` (failing that, its first listed model), Antigravity CLI's `--help`
+/// (`--effort … (low|medium|high|xhigh|max)`). Empty for another CLI, or unread.
 pub async fn efforts(provider: Provider, program: &str, model: Option<&str>) -> Vec<String> {
     match provider {
-        Provider::Claude => {
+        Provider::Claude | Provider::Antigravity => {
             let run = crate::platform::command(program).arg("--help").stdin(std::process::Stdio::null()).kill_on_drop(true).output();
             match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
-                Ok(Ok(out)) => parse_claude_efforts(&String::from_utf8_lossy(&out.stdout)),
+                // agy prints its help on its error output.
+                Ok(Ok(out)) => parse_claude_efforts(&format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))),
                 _ => Vec::new(),
             }
         }
@@ -50,7 +52,7 @@ fn parse_claude_efforts(help: &str) -> Vec<String> {
     let rest = &help[at..];
     let Some(open) = rest.find('(').filter(|o| *o < 400) else { return Vec::new() };
     let Some(close) = rest[open..].find(')') else { return Vec::new() };
-    rest[open + 1..open + close].split(',').map(|e| e.split_whitespace().collect::<String>()).filter(|e| valid_effort(e)).collect()
+    rest[open + 1..open + close].split([',', '|']).map(|e| e.split_whitespace().collect::<String>()).filter(|e| valid_effort(e)).collect()
 }
 
 fn parse_codex_efforts(raw: &[u8], model: Option<&str>) -> Vec<String> {
@@ -69,6 +71,7 @@ pub async fn list(provider: Provider, program: &str) -> Vec<String> {
         Provider::Claude => CLAUDE.iter().map(|m| m.to_string()).collect(),
         Provider::Codex => tokio::task::spawn_blocking(codex).await.unwrap_or_default(),
         Provider::CommandCode => command_code(program).await,
+        Provider::Antigravity => antigravity(program).await,
         Provider::OpenCode => tokio::task::spawn_blocking(|| {
             let mut models: Vec<String> = context::opencode_windows().unwrap_or_default().into_keys().collect();
             models.sort();
@@ -90,6 +93,19 @@ fn parse_codex(raw: &[u8]) -> Vec<String> {
     let catalog: serde_json::Value = serde_json::from_slice(raw).unwrap_or_default();
     let models = catalog.get("models").and_then(|m| m.as_array()).into_iter().flatten();
     models.filter(|m| m.get("visibility").and_then(|v| v.as_str()) != Some("hide")).filter_map(|m| m.get("slug").and_then(|s| s.as_str())).map(String::from).collect()
+}
+
+/// `agy models`: a model per line, its name, a tab, its description.
+async fn antigravity(program: &str) -> Vec<String> {
+    let run = crate::platform::command(program).arg("models").stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+    match tokio::time::timeout(std::time::Duration::from_secs(20), run).await {
+        Ok(Ok(out)) if out.status.success() => parse_antigravity(&String::from_utf8_lossy(&out.stdout)),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_antigravity(out: &str) -> Vec<String> {
+    out.lines().filter_map(|l| l.split_once('\t')).map(|(name, _)| name.trim()).filter(|n| valid(n)).map(String::from).collect()
 }
 
 async fn command_code(program: &str) -> Vec<String> {
@@ -148,6 +164,10 @@ mod tests {
         let help = "  --effort <level>        Effort level for the current session\n                          (low, medium, high, xhigh,\n                          max)\n  --model <model>";
         assert_eq!(parse_claude_efforts(help), ["low", "medium", "high", "xhigh", "max"]);
         assert!(parse_claude_efforts("  --model <model>  (opus)").is_empty());
+        // agy 1.5.20's `--help`, on its error output.
+        let agy = "  --effort                        Reasoning effort for the current CLI session (low|medium|high|xhigh|max)\n  -i  Short alias";
+        assert_eq!(parse_claude_efforts(agy), ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(parse_antigravity("Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n"), ["gemini-4-neon-high", "gemini-pro-orchestrator"]);
         let codex = br#"{"models":[{"slug":"a","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},{"slug":"b","supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]}]}"#;
         assert_eq!(parse_codex_efforts(codex, Some("b")), ["minimal", "xhigh"]);
         assert_eq!(parse_codex_efforts(codex, None), ["low", "high"]);

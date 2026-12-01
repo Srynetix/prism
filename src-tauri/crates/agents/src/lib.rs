@@ -1,8 +1,9 @@
-//! Agents: coding agent sessions (Claude Code, Command Code, OpenCode or Codex, see `provider`) that Prism launches itself.
+//! Agents: coding agent sessions (Claude Code, Command Code, OpenCode, Codex or Antigravity CLI, see `provider`) that Prism launches itself.
 //! Each runs in a session of Prism's tmux server, which keeps it alive without Prism; the
 //! Agents view attaches to it through a pseudo-terminal to display it.
 
 pub mod activity;
+pub mod antigravity;
 pub mod asides;
 mod attach;
 pub mod branches;
@@ -217,7 +218,7 @@ pub struct NewWorktree {
     #[serde(default)]
     pub base: Option<String>,
     /// Other repositories given a worktree of the same name and branch, the agent working in all
-    /// of them (`--add-dir`): Claude Code and Codex only.
+    /// of them (`--add-dir`): Claude Code, Codex and Antigravity CLI only.
     #[serde(default)]
     pub also: Vec<String>,
 }
@@ -318,8 +319,9 @@ impl Agents {
         attach::prune(&work.join("attach"));
         hook::prune_watch(&work.join("watch"));
         // One CLI's wiring not written leaves the others working: its agents only lack Prism's hooks.
+        // Files of the data folder only: Antigravity CLI's plugin, in your home, waits for its first agent.
         for provider in Provider::ALL {
-            if let Err(e) = write_wiring(&work, provider) {
+            if let Err(e) = write_wiring(&work, provider, false) {
                 tracing::warn!("agents: {} wiring not written: {e:#}", provider.program());
             }
         }
@@ -481,16 +483,18 @@ impl Agents {
         // A gate already read is read again until it is gone; an agent resumed, until a hook comes.
         let (gated, relaunched) = (self.inner.gates.lock().unwrap().clone(), self.inner.relaunched.lock().unwrap().clone());
         let asks = |a: &Agent| {
-            matches!(a.provider, Provider::Claude | Provider::Codex)
+            matches!(a.provider, Provider::Claude | Provider::Codex | Provider::Antigravity)
                 && a.state == AgentState::Running
                 && (a.last_activity.is_none() || quick::at_prompt(a.state, a.status) || gated.contains_key(&a.id) || relaunched.get(&a.id).is_some_and(|at| a.last_activity.is_none_or(|l| l <= *at)))
         };
         // Every one's screen in a single tmux call.
-        let ids: Vec<String> = list.iter().filter(|a| (a.provider == Provider::Claude && quick::at_prompt(a.state, a.status)) || asks(a)).map(|a| a.id.clone()).collect();
+        // Antigravity CLI's, while it works: its hooks say neither a permission asked nor Esc.
+        let ids: Vec<String> = list.iter().filter(|a| (a.provider == Provider::Claude && quick::at_prompt(a.state, a.status)) || asks(a) || antigravity::watched(a)).map(|a| a.id.clone()).collect();
         let screens = self.inner.tmux.screens(&ids).await;
         for a in list.iter_mut().filter(|a| ids.contains(&a.id)) {
             a.suggestion = screens.get(&a.id).and_then(|s| suggestion::read(s));
         }
+        antigravity::apply_screens(&self.inner.events, &mut list, &screens);
         self.apply_gates(&mut list, &screens);
         // Those marked read wait for me no more, until they move again.
         for a in &mut list {
@@ -734,7 +738,9 @@ fn carried(legs: &[crate::state::AgentLeg], provider: Provider, session: &str) -
 
 /// A CLI's wiring file, owner-only: the hooks call back this very binary, so it follows the app
 /// (development, release) wherever it is; and what the file says runs in every agent of that CLI.
-fn write_wiring(work: &Path, provider: Provider) -> Result<()> {
+/// `launching`: one of its agents is about to start, Antigravity CLI's plugin is written too (in
+/// its folder, out of the data folder: never for a CLI you do not use).
+pub(crate) fn write_wiring(work: &Path, provider: Provider, launching: bool) -> Result<()> {
     let exe = std::env::current_exe().context("locating the Prism executable")?;
     // Prism's MCP server, whole or « in passing » alone (`mcp_args`): its executable's path follows Prism's.
     if let Err(e) = provider.write_mcp(work) {
@@ -747,6 +753,16 @@ fn write_wiring(work: &Path, provider: Provider) -> Result<()> {
         // Through a script of a path that stays (`stable_exe`): Codex asks again to approve
         // hooks whose command changed, as Prism's path does from one build or place to another.
         Provider::Codex => serde_json::to_vec_pretty(&hook::codex_overrides(&stable_exe(work, &exe)?, work))?,
+        // Its hooks from Prism's plugin in its own folder, whose script runs `<work>/bin/prism`
+        // (`stable_exe`); here, the settings it is launched with (`--settings`): its status line.
+        Provider::Antigravity => {
+            let exe = stable_exe(work, &exe)?;
+            if launching {
+                let dir = antigravity::plugin_dir().context("no home folder for Antigravity CLI's plugin")?;
+                antigravity::write_plugin(&dir).with_context(|| format!("writing {}", dir.display()))?;
+            }
+            serde_json::to_vec_pretty(&antigravity::settings_json(&hook::command(&exe, work)))?
+        }
     };
     let file = work.join(provider.wiring_file());
     // Left alone when already right: Command Code watches its mod and reloads it, in every

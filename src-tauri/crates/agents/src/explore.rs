@@ -1,7 +1,8 @@
 //! The assistant's read-only subagent (`assistant_explore`): the CLI run once, without a terminal,
 //! in a repository's clone, on a question; its last answer, a synthesis, is all the assistant gets.
 //! Claude Code in plan mode with its read tools only, Codex in its read-only sandbox, OpenCode in
-//! its plan agent; Command Code has no such mode.
+//! its plan agent; Command Code has no such mode, and Antigravity CLI's plan mode is not known to
+//! keep it read-only (no tool to take away, its trust asked of a new folder with no one to answer).
 
 use std::{path::Path, process::Stdio, time::Duration};
 
@@ -56,6 +57,7 @@ pub fn command(provider: Provider, cli: &config::CliConfig, prompt: &str, out: &
             return Ok(argv);
         }
         Provider::OpenCode => vec![program, "run".into(), "--agent".into(), "plan".into(), prompt.into()],
+        Provider::Antigravity => bail!(tr("Antigravity CLI cannot explore a repository read-only for sure: pick another CLI for the assistant ([agents.assistant] provider)")),
         Provider::CommandCode => bail!(tr("Command Code cannot explore a repository on its own: pick another CLI for the assistant ([agents.assistant] provider)")),
     };
     // Its executable, model and effort, without the user's extra options (they may ask a terminal).

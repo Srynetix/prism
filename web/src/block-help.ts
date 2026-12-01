@@ -49,7 +49,7 @@ export const BLOCK_HELP: Record<BlockId, BlockHelp> = {
       ]
     },
     get source() {
-      return t('Prism agents (tmux) and {hooks}; never the conversation text.', { hooks: { claude: t('the Claude Code hooks'), 'command-code': t('Prism’s Command Code mod'), opencode: t('Prism’s OpenCode plugin'), codex: t('the Codex hooks') }[agentsSettings().provider] ?? t('the Claude Code hooks') })
+      return t('Prism agents (tmux) and {hooks}; never the conversation text.', { hooks: { claude: t('the Claude Code hooks'), 'command-code': t('Prism’s Command Code mod'), opencode: t('Prism’s OpenCode plugin'), codex: t('the Codex hooks'), antigravity: t('Prism’s Antigravity CLI plugin') }[agentsSettings().provider] ?? t('the Claude Code hooks') })
     },
   },
   worktrees: {

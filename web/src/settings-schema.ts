@@ -25,7 +25,7 @@ export type Source = 'kube' | 'apps' | 'envs' | 'stages' | 'calendars' | 'kinds'
 export type CheckSpec = 'gitlab_project' | 'kube_context' | 'git_repo' | 'directory' | 'gcloud' | 'agent_tools' | 'agent_cli' | { kind: 'kube_namespace'; context: string } | { kind: 'agent_bin'; cli: AgentCli }
 
 /** The agent CLIs, as `[agents] provider` names them; each has its `[agents.<cli>]` table. */
-export const AGENT_CLIS = ['claude', 'command-code', 'opencode', 'codex'] as const
+export const AGENT_CLIS = ['claude', 'command-code', 'opencode', 'codex', 'antigravity'] as const
 export type AgentCli = (typeof AGENT_CLIS)[number]
 
 export interface Column {
@@ -92,14 +92,14 @@ export interface SectionSpec {
 }
 
 /** Examples of a CLI's model names, for its model field. */
-const MODEL_EXAMPLES: Record<AgentCli, string> = { claude: 'opus, sonnet, claude-opus-5-5', codex: 'gpt-6.1-sol', 'command-code': 'deepseek/deepseek-v4-pro', opencode: 'anthropic/claude-sonnet-5-5' }
+const MODEL_EXAMPLES: Record<AgentCli, string> = { claude: 'opus, sonnet, claude-opus-5-5', codex: 'gpt-6.1-sol', 'command-code': 'deepseek/deepseek-v4-pro', opencode: 'anthropic/claude-sonnet-5-5', antigravity: 'gemini-4-neon-high' }
 
 /** How an agent CLI is launched (`[agents.<cli>]`): its executable, model and extra arguments. */
 const cliFields = (cli: AgentCli): FieldSpec[] => [
   { key: 'bin', label: t('Binary'), hint: t('The executable: a name in the PATH, or a path (~ allowed). Empty: {program} from the PATH. Used by new agents and on resume.', { program: cliProgram(cli) }), kind: 'text', optional: true, placeholder: cliProgram(cli), check: { kind: 'agent_bin', cli } },
   { key: 'model', label: t('Model'), hint: t('Run by new agents and on resume (--model), in the CLI’s own names ({examples}): those it offers are suggested, any other may be typed. The launcher can pick another for one agent. Empty: the CLI’s default.', { examples: MODEL_EXAMPLES[cli] }), kind: 'text', optional: true, placeholder: t('the CLI’s default'), options: `models:${cli}` },
   ...(PROVIDER_SPECS[cli].takes_effort
-    ? [{ key: 'effort', label: t('Effort'), hint: t('The reasoning effort new agents and resumes run with ({option}), in the CLI’s own levels: those it offers are suggested. The launcher and an agent’s header can pick another for one agent. Empty: the CLI’s default.', { option: cli === 'claude' ? '--effort' : 'model_reasoning_effort' }), kind: 'text' as const, optional: true, placeholder: t('the CLI’s default'), options: `efforts:${cli}` as const }]
+    ? [{ key: 'effort', label: t('Effort'), hint: t('The reasoning effort new agents and resumes run with ({option}), in the CLI’s own levels: those it offers are suggested. The launcher and an agent’s header can pick another for one agent. Empty: the CLI’s default.', { option: cli === 'codex' ? 'model_reasoning_effort' : '--effort' }), kind: 'text' as const, optional: true, placeholder: t('the CLI’s default'), options: `efforts:${cli}` as const }]
     : []),
   { key: 'args', label: t('Extra arguments'), hint: t('Added to every launch and resume, right after the executable, one per line (--verbose). A running agent keeps its own until it restarts.'), kind: 'list' },
 ]
@@ -303,10 +303,10 @@ export const SCHEMA: SectionSpec[] = [
   },
   {
     id: 'agents', label: t('Agents'), table: '[agents]', path: ['agents'],
-    intro: t('Claude Code, Command Code, OpenCode or Codex sessions in Prism terminals, kept alive by tmux when Prism quits. The agent actions of the menus open their launcher. What every CLI shares is here; each CLI’s own keys (binary, arguments; Claude Desktop for Claude Code) are on its page below.'),
+    intro: t('Claude Code, Command Code, OpenCode, Codex or Antigravity CLI sessions in Prism terminals, kept alive by tmux when Prism quits. The agent actions of the menus open their launcher. What every CLI shares is here; each CLI’s own keys (binary, arguments; Claude Desktop for Claude Code) are on its page below.'),
     fields: [
       { key: 'enabled', label: t('Agents view'), hint: t('Off: no Agents view, the agent actions open Claude Desktop.'), kind: 'toggle' },
-      { key: 'provider', syn: t('cli, default agent'), label: t('Agent CLI'), hint: t('Run by new agents (claude: Claude Code, command-code: Command Code, opencode: OpenCode, codex: Codex) unless their repository names its own (Repositories › Agent), and whose plan usage the status bar shows (none for OpenCode). A running agent keeps its own.'), kind: 'select', options: [...AGENT_CLIS], check: 'agent_tools' },
+      { key: 'provider', syn: t('cli, default agent'), label: t('Agent CLI'), hint: t('Run by new agents (claude: Claude Code, command-code: Command Code, opencode: OpenCode, codex: Codex, antigravity: Antigravity CLI) unless their repository names its own (Repositories › Agent), and whose plan usage the status bar shows (none for OpenCode). A running agent keeps its own.'), kind: 'select', options: [...AGENT_CLIS], check: 'agent_tools' },
       { key: 'target', label: t('Agent actions open'), hint: keys(t('agent: the launcher of the Agents view (⇧-click launches at once). desktop: a Claude Desktop session, as before.')), kind: 'select', options: ['agent', 'desktop'] },
       { key: 'worktrees_dir', advanced: true, label: t('Worktrees folder'), hint: t('Where new agent worktrees go. Empty: next to their repository (<repo>.worktrees).'), kind: 'path', optional: true, placeholder: '<repo>.worktrees', check: 'directory' },
       { key: 'scratch_dir', advanced: true, syn: t('no project, outside a project, scratch'), label: t('Folder of the agents outside a project'), hint: t('Where an agent launched with No project gets a folder of its own (one per agent, dated, made at launch). Empty: agents/ in the profile’s folder.'), kind: 'path', optional: true, placeholder: '<profile>/agents' },
@@ -379,6 +379,11 @@ export const SCHEMA: SectionSpec[] = [
     id: 'agents-codex', label: t('Codex'), table: '[agents.codex]', path: ['agents', 'codex'],
     intro: t('Codex’s own keys, wherever it runs: as the default CLI or for a repository (Repositories › Agent). Prism’s hooks go on its command line (-c), trusted once in the agent’s terminal.'),
     fields: cliFields('codex'),
+  },
+  {
+    id: 'agents-antigravity', label: t('Antigravity CLI'), table: '[agents.antigravity]', path: ['agents', 'antigravity'],
+    intro: t('Antigravity CLI’s (agy) own keys, wherever it runs: as the default CLI or for a repository (Repositories › Agent). Prism follows it through a plugin of its own in ~/.gemini/config/plugins/prism, written at each launch, which does nothing in the sessions you start yourself; a permission it asks and Esc are read off its screen. Its context and plan usage come from a status line of Prism’s, given to its agents only; it has no Prism tools (in passing, the assistant).'),
+    fields: cliFields('antigravity'),
   },
   {
     id: 'forge', label: t('Forge'), table: '[forge]', path: ['forge'],
@@ -545,7 +550,7 @@ export const SCHEMA: SectionSpec[] = [
           { key: 'merge_queue', label: t('Queue'), kind: 'toggle', width: '60px' },
           { key: 'ticket_required', label: t('Ticket'), kind: 'toggle', width: '60px' },
           { key: 'pipelines', label: t('Pipelines'), kind: 'toggle', width: '75px' },
-          { key: 'agent', label: t('Agent'), kind: 'select', options: ['claude', 'command-code', 'opencode', 'codex'], optional: true, placeholder: tc('settings', 'default'), width: '130px', check: 'agent_cli' },
+          { key: 'agent', label: t('Agent'), kind: 'select', options: [...AGENT_CLIS], optional: true, placeholder: tc('settings', 'default'), width: '130px', check: 'agent_cli' },
           { key: 'forge', label: t('Forge'), kind: 'select', options: ['gitlab', 'github'], optional: true, placeholder: t('profile’s'), width: '110px' },
         ],
       },

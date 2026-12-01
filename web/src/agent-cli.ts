@@ -6,7 +6,7 @@ import { PROVIDER_SPECS } from './bindings/provider-specs'
 import type { ProviderSpec } from './bindings/ProviderSpec'
 
 /**
- * Vocabulary of the agents' CLI (`[agents] provider`): Claude Code, Command Code, OpenCode or Codex. What
+ * Vocabulary of the agents' CLI (`[agents] provider`): Claude Code, Command Code, OpenCode, Codex or Antigravity CLI. What
  * Prism's agents run follows the provider, or their repository's (`[[repos]] agent`); what opens in
  * Claude Desktop (`[agents] target = "desktop"`, the desktop sessions) stays Claude.
  */
@@ -33,6 +33,7 @@ const LOOKS: Record<AgentProvider, Look> = {
   'command-code': { name: 'Command Code', cli: 'Command Code', icon: 'commandcode', resume: 'cmd --session', allow: '“1. Yes”', color: 'var(--violet)' },
   opencode: { name: 'OpenCode', cli: 'OpenCode', icon: 'opencode', resume: 'opencode --session', allow: '“Allow once”', color: 'var(--text-muted)' },
   codex: { name: 'Codex', cli: 'Codex', icon: 'codex', resume: 'codex resume', allow: '“Yes, proceed (y)”', color: 'var(--src-k8s)' },
+  antigravity: { name: 'Antigravity', cli: 'Antigravity CLI', icon: 'antigravity', resume: 'agy --conversation', allow: '“1. Yes”', color: 'var(--info)' },
 }
 
 export const CLIS = Object.fromEntries(Object.entries(LOOKS).map(([p, look]) => [p, { ...look, ...PROVIDER_SPECS[p as AgentProvider] }])) as Record<AgentProvider, Cli>
@@ -50,10 +51,10 @@ export const providerOf = (repo?: string | null): AgentProvider =>
 /** Who runs the agent actions (in repository `repo`): the agents' CLI, or Claude (Desktop too). */
 export const actorProvider = (repo?: string | null): AgentProvider => (actionsInPrism() ? providerOf(repo) : 'claude')
 
-/** Short name of the agents' CLI, in counters and titles: Claude, Command Code, OpenCode, Codex. */
+/** Short name of the agents' CLI, in counters and titles: Claude, Command Code, OpenCode, Codex, Antigravity. */
 export const agentName = (): string => cliOf(agentsSettings().provider).name
 
-/** Full name of the agents' CLI: Claude Code, Command Code, OpenCode, Codex. */
+/** Full name of the agents' CLI: Claude Code, Command Code, OpenCode, Codex, Antigravity CLI. */
 export const agentCli = (): string => cliOf(agentsSettings().provider).cli
 
 /** Who does an agent action's job (in repository `repo`): the CLI of its agents, otherwise Claude (Desktop too). */
