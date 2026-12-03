@@ -728,15 +728,30 @@ export const allowAgent = (id: string) => invoke('agent_allow', { id })
 export const desktopUrl = (id: string) => (/^local_[A-Za-z0-9-]{1,64}$/.test(id) ? `claude://code/continue?session=${encodeURIComponent(id)}` : undefined)
 
 /**
- * Attaches a terminal to the agent. Its output arrives as raw bytes (`ArrayBuffer`); an
+ * The terminal that last attached each agent or shell (`attachAgent`'s `holder`): an attachment
+ * replaces the one before it, so only that terminal may detach it (`detachAgent`).
+ */
+const holders = new Map<string, object>()
+/**
+ * Attaches a terminal (`holder`) to the agent. Its output arrives as raw bytes (`ArrayBuffer`); an
  * `{ end: true }` object signals the end of the attachment (agent closed, or terminal replaced).
  */
-export async function attachAgent(id: string, cols: number, rows: number, onData: (bytes: Uint8Array) => void, onEnd: () => void) {
+export async function attachAgent(id: string, cols: number, rows: number, onData: (bytes: Uint8Array) => void, onEnd: () => void, holder: object) {
   const channel = new Channel<ArrayBuffer | { end: true }>()
   channel.onmessage = (m) => (m instanceof ArrayBuffer ? onData(new Uint8Array(m)) : onEnd())
+  holders.set(id, holder)
   await invoke('agent_attach', { id, cols, rows, onData: channel })
 }
-export const detachAgent = (id: string) => invoke('agent_detach', { id }).catch(() => {})
+/**
+ * Detaches the terminal `holder` from the agent, unless another terminal attached it since (the
+ * same shell or agent shown again while this one's attach was in flight): that one's attachment
+ * replaced this one, cutting it would leave the new terminal empty.
+ */
+export function detachAgent(id: string, holder: object) {
+  if (holders.get(id) !== holder) return
+  holders.delete(id)
+  void invoke('agent_detach', { id }).catch(() => {})
+}
 /** Keystrokes and pastes: lost without error if the terminal is not (yet) attached. */
 export const writeAgent = (id: string, data: string) => invoke('agent_write', { id, data }).catch(() => {})
 export const resizeAgent = (id: string, cols: number, rows: number) => invoke('agent_resize', { id, cols, rows }).catch(() => {})

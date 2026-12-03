@@ -1,6 +1,6 @@
 <script lang="ts">
   import { holdEscape } from '../layers.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { Terminal } from '@xterm/xterm'
   import { FitAddon } from '@xterm/addon-fit'
   import { WebglAddon } from '@xterm/addon-webgl'
@@ -25,8 +25,16 @@
    */
   /** `active`: the displayed terminal; a hidden terminal stays attached but does not take the keyboard. */
   let { id, onend, active = true }: { id: string; onend?: () => void; active?: boolean } = $props()
+  /**
+   * Its session's key, fixed for this terminal's life: a prop read later (a timer, a promise's
+   * callback after it is gone) gives the current value, another terminal's in a {#key} block (a
+   * shell's tab) — whose attachment its detach would cut, whose copy mode it would read.
+   */
+  const key = untrack(() => id)
+  /** Gone (unmounted): what was in flight drops its result. */
+  let disposed = false
   /** The repositories it works in, whose MRs its `!12` name: once per snapshot, not per hovered line. */
-  const mrScope = $derived(mrScopeOf(id, live.snapshot))
+  const mrScope = $derived(mrScopeOf(key, live.snapshot))
 
   /**
    * Terminal clipboard (OSC 52): a mouse selection in tmux arrives here and goes
@@ -73,8 +81,8 @@
     clearTimeout(copyTimer)
     const read = ++copyRead
     copyTimer = setTimeout(async () => {
-      const on = await inCopyMode(id).catch(() => false)
-      if (read !== copyRead) return
+      const on = await inCopyMode(key).catch(() => false)
+      if (read !== copyRead || disposed) return
       copyMode = on
       if (on) watchCopyMode(1000)
     }, delay)
@@ -88,7 +96,7 @@
   function leave() {
     mayBeInCopyMode = false
     forgetCopyMode()
-    void leaveCopyMode(id).catch(() => {})
+    void leaveCopyMode(key).catch(() => {})
     term?.focus()
   }
   /**
@@ -241,11 +249,12 @@
     })
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] })
 
-    let disposed = false
     // A key while the pane may be in copy mode: out of it first, then the key, in order. Mouse
     // reports (`\e[<…`, `\e[M…`) and focus ones go to tmux as they are, and may enter it.
     let queue: Promise<unknown> = Promise.resolve()
     let leaving = false
+    /** This terminal, as the holder of its attachment (`attachAgent`, `detachAgent`). */
+    const holder = {}
     /** Its attachment (`attach`): true once attached, false if that failed; none before. */
     let link: Promise<boolean> | null = null
     const input = xt.onData((d) => {
@@ -256,27 +265,28 @@
           mayBeInCopyMode = true
           watchCopyMode()
         }
-        return void writeAgent(id, d)
+        return void writeAgent(key, d)
       }
       if (mayBeInCopyMode) {
         mayBeInCopyMode = false
         forgetCopyMode()
         leaving = true
-        queue = leaveCopyMode(id).catch(() => {}).finally(() => (leaving = false))
+        queue = leaveCopyMode(key).catch(() => {}).finally(() => (leaving = false))
       }
-      if (leaving) queue = queue.then(() => writeAgent(id, d))
-      else void writeAgent(id, d)
+      if (leaving) queue = queue.then(() => writeAgent(key, d))
+      else void writeAgent(key, d)
     })
-    const resize = xt.onResize(({ cols, rows }) => link && resizeAgent(id, cols, rows))
+    const resize = xt.onResize(({ cols, rows }) => link && resizeAgent(key, cols, rows))
     // Attached at its frame's size: one hidden from the start (an agent opened on its Chat) waits
     // until it shows. Attached at xterm's 80×24 instead, it would shrink the agent's window (the
     // latest client's size), a tall question's menu scrolled off its screen.
     // Failed, it is tried again at its frame's next size.
     function attach() {
       if (link || disposed) return
-      link = attachAgent(id, xt.cols, xt.rows, (bytes) => xt.write(bytes), () => !disposed && onend?.()).then(
+      link = attachAgent(key, xt.cols, xt.rows, (bytes) => xt.write(bytes), () => !disposed && onend?.(), holder).then(
         () => {
-          if (active) xt.focus()
+          // Gone meanwhile: no focus for a disposed xterm (its detach follows).
+          if (active && !disposed) xt.focus()
           return true
         },
         (e) => {
@@ -313,7 +323,8 @@
       resize.dispose()
       cancelAnimationFrame(frame)
       // Once its attachment is through: a detach sent before it would leave it attached.
-      void link?.then((ok) => ok && detachAgent(id))
+      // Only its own: another terminal of the same key attached since keeps its attachment.
+      void link?.then((ok) => ok && detachAgent(key, holder))
       xt.dispose()
       term = undefined
     }
