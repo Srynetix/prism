@@ -143,6 +143,10 @@
 
   /** Palette close to the mockups'; Claude Code's ANSI colours stay readable with it. */
   onMount(() => {
+    // Its session's key, fixed for this terminal's life: a prop read later (a promise's callback
+    // after it is gone) gives the current value, another terminal's in a {#key} block (a shell's
+    // tab) — whose attachment its detach would cut.
+    const key = id
     const mono = terminalFont() || 'ui-monospace, Menlo, monospace'
     const { scrollback } = agentsSettings()
     const xt = new Terminal({
@@ -256,25 +260,25 @@
           mayBeInCopyMode = true
           watchCopyMode()
         }
-        return void writeAgent(id, d)
+        return void writeAgent(key, d)
       }
       if (mayBeInCopyMode) {
         mayBeInCopyMode = false
         forgetCopyMode()
         leaving = true
-        queue = leaveCopyMode(id).catch(() => {}).finally(() => (leaving = false))
+        queue = leaveCopyMode(key).catch(() => {}).finally(() => (leaving = false))
       }
-      if (leaving) queue = queue.then(() => writeAgent(id, d))
-      else void writeAgent(id, d)
+      if (leaving) queue = queue.then(() => writeAgent(key, d))
+      else void writeAgent(key, d)
     })
-    const resize = xt.onResize(({ cols, rows }) => link && resizeAgent(id, cols, rows))
+    const resize = xt.onResize(({ cols, rows }) => link && resizeAgent(key, cols, rows))
     // Attached at its frame's size: one hidden from the start (an agent opened on its Chat) waits
     // until it shows. Attached at xterm's 80×24 instead, it would shrink the agent's window (the
     // latest client's size), a tall question's menu scrolled off its screen.
     // Failed, it is tried again at its frame's next size.
     function attach() {
       if (link || disposed) return
-      link = attachAgent(id, xt.cols, xt.rows, (bytes) => xt.write(bytes), () => !disposed && onend?.()).then(
+      link = attachAgent(key, xt.cols, xt.rows, (bytes) => xt.write(bytes), () => !disposed && onend?.()).then(
         () => {
           if (active) xt.focus()
           return true
@@ -313,7 +317,7 @@
       resize.dispose()
       cancelAnimationFrame(frame)
       // Once its attachment is through: a detach sent before it would leave it attached.
-      void link?.then((ok) => ok && detachAgent(id))
+      void link?.then((ok) => ok && detachAgent(key))
       xt.dispose()
       term = undefined
     }
