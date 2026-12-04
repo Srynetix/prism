@@ -10,26 +10,14 @@ use serde::Serialize;
 use super::{Cmd, State};
 use crate::agents::branches::{self, Facts, LocalBranch, Need};
 use crate::app::AppState;
-use crate::state::{AgentState, MrState};
+use crate::state::AgentState;
 
 /// A project's clone and what the snapshot says of its branches.
 fn clone_of(state: &AppState, repo: &str) -> Result<(PathBuf, Facts), String> {
     let snap = state.hub.subscribe();
     let snap = snap.borrow();
     let r = snap.repos.iter().find(|r| r.name == repo && r.error.is_none()).ok_or_else(|| tr!("{repo}: no clone of it on this computer", repo = repo))?;
-    let mut mrs: std::collections::HashMap<String, (Option<chrono::DateTime<chrono::Utc>>, bool)> = Default::default();
-    for m in snap.merge_requests.iter().filter(|m| snap.mr_in_repo(m, repo)) {
-        let e = mrs.entry(m.source_branch.clone()).or_default();
-        if m.state == MrState::Opened {
-            e.1 = true;
-        }
-        e.0 = e.0.max(m.merged_at);
-    }
-    for (merged, open) in mrs.values_mut() {
-        if *open {
-            *merged = None;
-        }
-    }
+    let mrs = branches::BranchMrs::of(&snap, repo);
     // An agent at work in a folder: its worktree, one it adopted, its other repositories' (`also`),
     // or below it.
     let mut busy = std::collections::HashMap::new();

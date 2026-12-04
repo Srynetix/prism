@@ -51,7 +51,7 @@ pub async fn agent_remove_scratch(state: State<'_, AppState>, id: String) -> Cmd
 
 /// Worktrees view: removes a worktree and its local branch, if there is nothing to lose and
 /// nobody is working in it (agent running, non-archived desktop session). If the branch's MR
-/// is merged, its commits from before the merge count as delivered (squash). `force`: removed
+/// is merged, the commits its head has count as delivered (squash). `force`: removed
 /// even with changes or unpushed commits, at my request; never when a session
 /// is working in it.
 #[prism_macros::command]
@@ -61,7 +61,7 @@ pub async fn worktree_remove(state: State<'_, AppState>, path: String, force: Op
 
 /// `worktree_remove`'s work, a project's branch deleted with its worktree too (`branches`).
 pub(crate) async fn remove_worktree(state: &AppState, path: String, force: bool) -> Cmd {
-    let merged_at = {
+    let merged = {
         let snap = state.hub.subscribe();
         let snap = snap.borrow();
         let w = snap.worktrees.iter().find(|w| w.path == path).ok_or(tr!("{path} is not a worktree of the repository", path = path))?;
@@ -78,12 +78,12 @@ pub(crate) async fn remove_worktree(state: &AppState, path: String, force: bool)
         if let Some(c) = snap.sessions.iter().find(|c| c.origin == SessionOrigin::Desktop && c.worktree.as_deref().is_some_and(inside)) {
             return Err(tr!("the Claude Desktop session “{title}” uses it: archive it first", title = c.title).into());
         }
-        snap.merged_at(w)
+        crate::agents::branches::merged_of(&snap, w)
     };
     // Its shells (Worktrees view) would be left in a folder that no longer exists.
     state.agents.close_folder_shells(&path).await;
     let dir = std::path::PathBuf::from(&path);
-    match tokio::task::spawn_blocking(move || crate::agents::worktree::remove(&dir, merged_at, force)).await? {
+    match tokio::task::spawn_blocking(move || crate::agents::worktree::remove(&dir, merged, force)).await? {
         Ok(Ok(())) => {
             state.hub.update(|s| {
                 s.worktrees.retain(|w| w.path != path);

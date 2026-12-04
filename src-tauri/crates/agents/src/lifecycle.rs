@@ -643,7 +643,7 @@ impl Agents {
     /// something to lose (a merged MR's commits count as delivered).
     pub(crate) async fn remove_closed_worktree(&self, id: &str, path: PathBuf) -> Result<()> {
         let p = path.display().to_string();
-        let merged_at = {
+        let merged = {
             let snap = self.inner.hub.subscribe();
             let snap = snap.borrow();
             let inside = |dir: &str| dir == p || dir.starts_with(&format!("{p}/"));
@@ -653,10 +653,10 @@ impl Agents {
             if let Some(c) = snap.sessions.iter().find(|c| c.origin == SessionOrigin::Desktop && c.worktree.as_deref().is_some_and(inside)) {
                 bail!(tr!("the Claude Desktop session “{title}” uses it", title = c.title));
             }
-            snap.worktrees.iter().find(|w| w.path == p).and_then(|w| snap.merged_at(w))
+            snap.worktrees.iter().find(|w| w.path == p).and_then(|w| crate::branches::merged_of(&snap, w))
         };
         self.close_folder_shells(&p).await;
-        match tokio::task::spawn_blocking(move || worktree::remove(&path, merged_at, false)).await?? {
+        match tokio::task::spawn_blocking(move || worktree::remove(&path, merged, false)).await?? {
             Ok(()) => {
                 self.inner.hub.update(|s| {
                     s.worktrees.retain(|w| w.path != p);

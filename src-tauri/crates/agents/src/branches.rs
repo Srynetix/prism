@@ -2,8 +2,8 @@
 //! it loses anything; deleted one by one, or in a tidy (`fetch --prune`, `worktree prune`, then
 //! those done and safe). Local branches only: nothing is deleted on the forge.
 //!
-//! Nothing to lose: no commit on no remote branch (after its MR's merge, a squash's commits count as
-//! delivered), no change in its worktree. Done: its MR merged, its upstream gone from origin, or
+//! Nothing to lose: no commit on no remote branch (its MR merged, those its head has count as
+//! delivered, a squash's too), no change in its worktree. Done: its MR merged, its upstream gone from origin, or
 //! nothing of its own beyond the base (merged into it, or never committed on). A tidy deletes only what is both.
 
 use std::collections::HashMap;
@@ -14,6 +14,9 @@ use chrono::{DateTime, Utc};
 use prism_base::{i18n::tr, tr};
 use prism_core::conventions::Conventions;
 use serde::Serialize;
+
+use crate::state::{MrState, Snapshot, Worktree};
+use crate::worktree::Merged;
 
 /// A local branch of a project's clone.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -61,10 +64,49 @@ pub struct Facts {
     /// The clone's base (`main`), compared against on origin.
     pub base: String,
     pub conventions: Conventions,
-    /// By branch: its MRs' latest merge (none open), and whether one is open.
-    pub mrs: HashMap<String, (Option<DateTime<Utc>>, bool)>,
+    /// By branch: what its MRs say.
+    pub mrs: HashMap<String, BranchMrs>,
     /// By folder: the agent working in it.
     pub busy: HashMap<String, String>,
+}
+
+/// What a branch's MRs say: one is open; otherwise the latest merged, when, and its head commit
+/// (what it delivered), as the forge said.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BranchMrs {
+    pub open: bool,
+    pub merged_at: Option<DateTime<Utc>>,
+    pub merged_head: Option<String>,
+}
+
+impl BranchMrs {
+    /// The MRs of the repository `repo` in the snapshot, by their source branch.
+    pub fn of(snap: &Snapshot, repo: &str) -> HashMap<String, BranchMrs> {
+        let mut out: HashMap<String, BranchMrs> = HashMap::new();
+        for m in snap.merge_requests.iter().filter(|m| snap.mr_in_repo(m, repo)) {
+            let e = out.entry(m.source_branch.clone()).or_default();
+            e.open |= m.state == MrState::Opened;
+            if m.merged_at.is_some() && m.merged_at > e.merged_at {
+                (e.merged_at, e.merged_head) = (m.merged_at, m.head_sha.clone());
+            }
+        }
+        // One open: the branch goes on, nothing of it is delivered yet.
+        for e in out.values_mut().filter(|e| e.open) {
+            (e.merged_at, e.merged_head) = (None, None);
+        }
+        out
+    }
+
+    /// Its merge, as what deleting it loses reads it (`worktree::unpushed`).
+    pub fn merged(&self) -> Option<Merged> {
+        self.merged_at.map(|_| Merged { head: self.merged_head.clone() })
+    }
+}
+
+/// The merge of the worktree `w`'s branch, its MRs merged and none open: what removing it loses
+/// counts from its head (`worktree::keep_reason`).
+pub fn merged_of(snap: &Snapshot, w: &Worktree) -> Option<Merged> {
+    BranchMrs::of(snap, &w.repo).get(w.branch.as_deref()?)?.merged()
 }
 
 /// `git` without hooks, its output trimmed.
@@ -198,8 +240,9 @@ async fn branch(repo: &Path, facts: &Facts, here: &Path, base: Option<&str>, bas
     // Its MR's merge counts only for a branch pushed to origin under its own name (gone since or
     // not): a fork's MR, or an old one whose name this branch reuses, says nothing of its commits.
     let pushed_as_itself = r.upstream == format!("origin/{name}");
-    let (merged_at, mr_open) = facts.mrs.get(&name).copied().unwrap_or((None, false));
-    let merged_at = merged_at.filter(|_| pushed_as_itself);
+    let mrs = facts.mrs.get(&name).cloned().unwrap_or_default();
+    let mr_open = mrs.open;
+    let merged = mrs.merged().filter(|_| pushed_as_itself);
     let worktree_path = worktree.as_ref().map(|w| w.display().to_string());
     let locked = if crate::vcs::protected(&name, &facts.conventions) || name == base_name {
         Some(tr("a protected branch").to_string())
@@ -209,24 +252,21 @@ async fn branch(repo: &Path, facts: &Facts, here: &Path, base: Option<&str>, bas
         worktree_path.as_ref().and_then(|w| facts.busy.get(w)).map(|title| tr!("the agent “{title}” works on it", title = title))
     };
     // What it would lose: its worktree's changes and commits (`keep_reason`), or its commits on
-    // no remote branch (its worktree's folder gone too); then an open MR.
-    let keep = match (&worktree, current) {
-        (Some(w), false) if w.is_dir() => {
-            let (w, at) = (w.clone(), merged_at);
-            tokio::task::spawn_blocking(move || crate::worktree::keep_reason(&w, at)).await.map_err(anyhow::Error::from).and_then(|r| r).unwrap_or_else(|e| Some(e.to_string()))
-        }
-        _ => {
-            let since = merged_at.map(|m| format!("--since={}", m.to_rfc3339()));
-            let branch = format!("refs/heads/{name}");
-            let mut args = vec!["rev-list", "--count", branch.as_str(), "--not", "--remotes"];
-            args.extend(since.as_deref());
-            let unpushed = count(&git(repo, &args).await.unwrap_or_default());
-            (unpushed > 0).then(|| if unpushed > 1 { tr!("{n} unpushed commits", n = unpushed) } else { tr!("{n} unpushed commit", n = unpushed) })
-        }
+    // no remote branch (its worktree's folder gone too), less what its merged MR delivered; then an
+    // open MR. Unreadable: kept, the error said.
+    let (dir, rev, in_worktree) = match (&worktree, current) {
+        (Some(w), false) if w.is_dir() => (w.clone(), "HEAD".to_string(), true),
+        _ => (repo.to_path_buf(), format!("refs/heads/{name}"), false),
     };
+    let lost = merged.clone();
+    let keep = tokio::task::spawn_blocking(move || match in_worktree {
+        true => crate::worktree::keep_reason(&dir, lost.as_ref()),
+        false => crate::worktree::unpushed(&dir, &rev, lost.as_ref()),
+    });
+    let keep = keep.await.map_err(anyhow::Error::from).and_then(|r| r).unwrap_or_else(|e| Some(format!("{e:#}")));
     let keep = keep.or_else(|| mr_open.then(|| tr("its MR is open").to_string()));
     let mut done = Vec::new();
-    if merged_at.is_some() {
+    if merged.is_some() {
         done.push(tr("MR merged").to_string());
     }
     if upstream_gone {
@@ -321,9 +361,16 @@ mod tests {
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
+    /// The commit `rev` names in the repository `dir`.
+    fn rev(dir: &Path, rev: &str) -> String {
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(["rev-parse", rev]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
     /// A clone of a bare origin: `main`; `merged` pushed then merged into main; `squashed` whose
-    /// MR was merged by squash, its origin branch deleted; `local` never pushed; `empty` with no
-    /// commit of its own (already in main); `wip` in a worktree with a change.
+    /// MR was merged by squash, its origin branch deleted; `late` and `blind` the same, with a
+    /// commit made before the merge but never pushed (`blind`'s MR head unknown); `local` never
+    /// pushed; `empty` with no commit of its own (already in main); `wip` in a worktree with a change.
     #[tokio::test]
     async fn verdicts_and_deletion() {
         let root = std::env::temp_dir().join(format!("prism-branches-{}", std::process::id()));
@@ -336,15 +383,20 @@ mod tests {
         sh(&repo, &["checkout", "-q", "-b", "main"]);
         commit("init");
         sh(&repo, &["push", "-q", "-u", "origin", "main"]);
-        for b in ["merged", "squashed"] {
+        for b in ["merged", "squashed", "late", "blind"] {
             sh(&repo, &["checkout", "-q", "-b", b, "main"]);
             commit(b);
             sh(&repo, &["push", "-q", "-u", "origin", b]);
         }
+        let (squashed_head, late_head) = (rev(&repo, "squashed"), rev(&repo, "late"));
+        for b in ["late", "blind"] {
+            sh(&repo, &["checkout", "-q", b]);
+            commit("while its MR waits, never pushed");
+        }
         sh(&repo, &["checkout", "-q", "main"]);
         sh(&repo, &["merge", "-q", "--no-ff", "-m", "merge", "merged"]);
         commit("squash of squashed");
-        sh(&repo, &["push", "-q", "origin", "main", ":squashed"]);
+        sh(&repo, &["push", "-q", "origin", "main", ":squashed", ":late", ":blind"]);
         sh(&repo, &["checkout", "-q", "-b", "local", "main"]);
         commit("mine");
         sh(&repo, &["branch", "empty", "main"]);
@@ -354,8 +406,11 @@ mod tests {
         std::fs::write(wt.join("note.txt"), "x").unwrap();
         refresh(&repo).await.unwrap();
 
+        // Merged after every commit here: no date decides what it delivered, its head does.
         let merged_at = Utc::now() + chrono::Duration::seconds(5);
-        let facts = Facts { base: "main".into(), conventions: Conventions { main_branch: "main".into(), ..Default::default() }, mrs: HashMap::from([("squashed".to_string(), (Some(merged_at), false))]), busy: HashMap::new() };
+        let merged_mr = |head: Option<String>| BranchMrs { open: false, merged_at: Some(merged_at), merged_head: head };
+        let mrs = HashMap::from([("squashed".to_string(), merged_mr(Some(squashed_head))), ("late".into(), merged_mr(Some(late_head))), ("blind".into(), merged_mr(None))]);
+        let facts = Facts { base: "main".into(), conventions: Conventions { main_branch: "main".into(), ..Default::default() }, mrs, busy: HashMap::new() };
         let all = list(&repo, &facts, Need::Shown).await.unwrap();
         let get = |n: &str| all.iter().find(|b| b.name == n).unwrap_or_else(|| panic!("{n}: {all:?}")).clone();
         let main = get("main");
@@ -365,7 +420,13 @@ mod tests {
         assert_eq!(merged.done, ["already in main"], "merged into main: nothing of its own beyond it");
         assert!(merged.safe());
         let squashed = get("squashed");
-        assert!(squashed.upstream_gone && squashed.safe(), "{squashed:?}");
+        assert!(squashed.upstream_gone && squashed.safe(), "its head is its MR's: {squashed:?}");
+        let late = get("late");
+        assert_eq!(late.keep.as_deref(), Some("1 commit its merged MR does not have"), "{late:?}");
+        assert!(late.done.iter().any(|d| d == "MR merged") && !late.safe());
+        let blind = get("blind");
+        assert_eq!(blind.keep.as_deref(), Some("2 unpushed commits, its merged MR’s head unknown here"), "both, its pushed one gone from origin: {blind:?}");
+        assert!(!blind.safe());
         let local = get("local");
         assert_eq!(local.keep.as_deref(), Some("1 unpushed commit"));
         assert!(!local.safe());
@@ -375,6 +436,7 @@ mod tests {
         assert!(wip.worktree.is_some() && wip.keep.as_deref().is_some_and(|k| k.contains("change")), "{wip:?}");
 
         assert!(delete(&repo, &local, false).await.unwrap_err().to_string().contains("unpushed"));
+        assert!(delete(&repo, &late, false).await.unwrap_err().to_string().contains("its merged MR does not have"));
         assert!(delete(&repo, &main, true).await.is_err(), "never the clone's, even forced");
         delete(&repo, &squashed, false).await.unwrap();
         delete(&repo, &local, true).await.unwrap();
@@ -386,7 +448,7 @@ mod tests {
         commit("never pushed");
         sh(&repo, &["checkout", "-q", "main"]);
         let mut fork = facts.clone();
-        fork.mrs.insert("patch-1".into(), (Some(merged_at), false));
+        fork.mrs.insert("patch-1".into(), merged_mr(Some(rev(&repo, "patch-1"))));
         let patch = list(&repo, &fork, Need::Shown).await.unwrap().into_iter().find(|b| b.name == "patch-1").unwrap();
         assert_eq!(patch.keep.as_deref(), Some("1 unpushed commit"), "{patch:?}");
         assert!(!patch.done.iter().any(|d| d == "MR merged") && !patch.safe());

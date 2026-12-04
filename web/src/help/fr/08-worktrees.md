@@ -58,7 +58,7 @@ Ses actions git sont sur la ligne qu’elles changent :
 Prism ne supprime un worktree que si rien ne serait perdu :
 
 - aucune modification non commitée et aucun fichier non suivi, en dehors du dossier `.claude/` que laisse Claude ;
-- aucun commit absent du dépôt distant, sauf les commits antérieurs au merge de la MR, déjà livrés par un squash.
+- aucun commit absent du dépôt distant, sauf ceux que contient le dernier commit de la MR mergée, déjà livrés par un squash. Un commit qu’il ne contient pas compte, même fait avant le merge ; si la forge n’a pas dit quel commit elle a mergé, ou s’il n’est pas dans le clone, chaque commit non poussé compte.
 
 Certains worktrees ne sont jamais supprimés, pas même avec **Supprimer quand même…** :
 

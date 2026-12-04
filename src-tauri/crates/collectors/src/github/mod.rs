@@ -852,6 +852,8 @@ struct GqlPr {
     is_draft: bool,
     url: String,
     head_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: Option<String>,
     base_ref_name: String,
     #[serde(default)]
     created_at: Option<DateTime<Utc>>,
@@ -1006,6 +1008,7 @@ impl From<GqlPr> for MergeRequest {
             created_at: p.created_at,
             updated_at: p.updated_at,
             merged_at: p.merged_at,
+            head_sha: p.head_ref_oid,
             // Its description's « Depends on » lines, read apart (`Followed::declared`).
             blocked_by: Vec::new(),
         }

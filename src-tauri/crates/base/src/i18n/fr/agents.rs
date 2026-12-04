@@ -121,6 +121,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("{n} uncommitted changes", "{n} modifications non commitées"),
     ("{n} unpushed commit", "{n} commit non poussé"),
     ("{n} unpushed commits", "{n} commits non poussés"),
+    ("{n} commit its merged MR does not have", "{n} commit absent de sa MR mergée"),
+    ("{n} commits its merged MR does not have", "{n} commits absents de sa MR mergée"),
+    ("{n} unpushed commit, its merged MR’s head unknown here", "{n} commit non poussé, tête de sa MR mergée inconnue ici"),
+    ("{n} unpushed commits, its merged MR’s head unknown here", "{n} commits non poussés, tête de sa MR mergée inconnue ici"),
     // chains
     ("this chain waits for no go", "cette chaîne n’attend aucun feu vert"),
     ("Chain finished: {agent}", "Chaîne terminée : {agent}"),
