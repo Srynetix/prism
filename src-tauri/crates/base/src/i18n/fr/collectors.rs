@@ -1,6 +1,7 @@
 //! French for the messages of `collectors`.
 
 pub const TABLE: &[(&str, &str)] = &[
+    ("Notion did not take the file ({status})", "Notion n’a pas pris le fichier ({status})"),
     ("Prism keeps the usage of the [[pods]] targets' pods only", "Prism ne garde l’utilisation que des pods des cibles [[pods]]"),
     ("{service} refused to read {project}'s metrics (monitoring.viewer role?)", "{service} a refusé de lire les métriques de {project} (rôle monitoring.viewer ?)"),
     ("!{iid} has no auto-merge to cancel", "!{iid} n’a pas d’auto-merge à annuler"),

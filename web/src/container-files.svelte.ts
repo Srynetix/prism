@@ -16,7 +16,7 @@ import type { ContainerSave } from './bindings/ContainerSave'
 export type { ContainerRef }
 
 /** A file dropped on the window is sent as bytes (base64): beyond this, the Send button's dialog. */
-export const DROP_MAX = 64 << 20
+const DROP_MAX = 64 << 20
 
 interface Shown {
   path: string

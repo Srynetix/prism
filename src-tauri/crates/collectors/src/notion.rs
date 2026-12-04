@@ -173,7 +173,7 @@ pub async fn publish(block: &str, name: &str, html: Vec<u8>) -> Result<()> {
     body.extend_from_slice(&html);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let sent = call(client.post(format!("{API}/file_uploads/{id}/send")).timeout(UPLOAD_TIMEOUT).header("Content-Type", format!("multipart/form-data; boundary={boundary}")).body(body), &token).await?;
-    ensure!(sent.get("status").and_then(Value::as_str) == Some("uploaded"), "Notion: the file was not taken ({})", sent.get("status").and_then(Value::as_str).unwrap_or("?"));
+    ensure!(sent.get("status").and_then(Value::as_str) == Some("uploaded"), tr!("Notion did not take the file ({status})", status = sent.get("status").and_then(Value::as_str).unwrap_or("?")));
     call(client.patch(format!("{API}/blocks/{block}")).json(&json!({ "embed": { "file_upload": { "id": id } } })), &token).await?;
     Ok(())
 }

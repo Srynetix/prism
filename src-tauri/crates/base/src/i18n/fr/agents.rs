@@ -1,6 +1,8 @@
 //! French for the messages of `agents`.
 
 pub const TABLE: &[(&str, &str)] = &[
+    ("{path} is a link: nothing imported there", "{path} est un lien : rien n’y est importé"),
+    ("keeping where the page came from", "en gardant d’où vient la page"),
     ("{block}: not a Notion block’s id", "{block} : pas l’identifiant d’un bloc Notion"),
     ("{m} is not a model name", "{m} n’est pas un nom de modèle"),
     ("{e} is not an effort level", "{e} n’est pas un niveau d’effort"),

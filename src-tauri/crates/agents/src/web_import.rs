@@ -219,7 +219,7 @@ fn keep(folder: &Path, name: &str, body: &[u8], origin: &Origin) -> Result<Strin
     let dir = root(folder);
     for d in [folder.join(".prism"), dir.clone()] {
         if d.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-            bail!("{} is a link: nothing imported there", d.display());
+            bail!(tr!("{path} is a link: nothing imported there", path = d.display()));
         }
     }
     let path = match imported_from(&dir, origin) {
@@ -231,7 +231,7 @@ fn keep(folder: &Path, name: &str, body: &[u8], origin: &Origin) -> Result<Strin
         _ => crate::attach::save(&dir, name, body)?,
     };
     crate::attach::exclude(folder);
-    std::fs::write(origin_path(&path), serde_json::to_vec_pretty(origin)?).context("keeping its origin")?;
+    std::fs::write(origin_path(&path), serde_json::to_vec_pretty(origin)?).with_context(|| tr("keeping where the page came from"))?;
     Ok(format!("{IMPORTED}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
