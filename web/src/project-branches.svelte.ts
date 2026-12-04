@@ -38,9 +38,6 @@ export const tidy = $state({
   error: null as string | null,
 })
 
-/** What a tidy deletes: done, nothing to lose, not locked. */
-export const safe = (b: LocalBranch) => !b.locked && !b.keep && b.done.length > 0
-
 export const branchesOf = (repo: string): Branches => projectBranches[repo] ?? { list: null, loading: false, error: null, at: 0 }
 
 /** Incremented on each read of a project: an older one answering late is ignored. */
@@ -108,7 +105,7 @@ export async function prepareTidy(repo: string) {
   try {
     const list = await invoke<LocalBranch[]>('project_tidy_prepare', { repo })
     if (tidy.repo !== repo) return
-    Object.assign(tidy, { preparing: false, list, picked: list.filter(safe).map((b) => b.name) })
+    Object.assign(tidy, { preparing: false, list, picked: list.filter((b) => b.safe).map((b) => b.name) })
     seq[repo] = (seq[repo] ?? 0) + 1
     projectBranches[repo] = { list, loading: false, error: null, at: Date.now() }
   } catch (e) {

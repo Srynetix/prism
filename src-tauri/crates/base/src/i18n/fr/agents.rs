@@ -221,4 +221,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("gone from origin", "disparue d’origin"),
     ("already in {base}", "déjà dans {base}"),
     ("{branch} is kept: {why}", "{branch} est gardée : {why}"),
+    ("{branch} is checked out in a worktree: remove it with its worktree", "{branch} est extraite dans un worktree : supprimez-la avec son worktree"),
 ];

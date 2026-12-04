@@ -21,7 +21,7 @@
   import { openMr } from '../mr-view.svelte'
   import { repoName } from '../repositories'
   import { agentsAvailable, openLauncher } from '../agents.svelte'
-  import { branchesOf, branchWorktree, closeTidy, deleteBranch, ensureBranches, loadBranches, prepareTidy, runTidy, safe, switchClone, tidy, togglePicked, type LocalBranch } from '../project-branches.svelte'
+  import { branchesOf, branchWorktree, closeTidy, deleteBranch, ensureBranches, loadBranches, prepareTidy, runTidy, switchClone, tidy, togglePicked, type LocalBranch } from '../project-branches.svelte'
   import type { MergeRequest } from '../types'
 
   /** `tidyable`: Tidy up offered (a phone that may act). */
@@ -44,7 +44,7 @@
   const b = $derived(branchesOf(repo))
   const list = $derived(b.list ?? [])
   const shown = $derived(all ? list : list.slice(0, FEW))
-  const safeCount = $derived(list.filter(safe).length)
+  const safeCount = $derived(list.filter((x) => x.safe).length)
   const mine = $derived(tidy.repo === repo)
 
   /** A branch's MR, as its verdict reads it: its open one, else the latest merged, else the latest. */
@@ -108,7 +108,7 @@
         {/if}
         <div class="acts"><button class="btn sm" onclick={closeTidy}>{t('Done')}</button></div>
       {:else if tidy.list}
-        {@const candidates = tidy.list.filter(safe)}
+        {@const candidates = tidy.list.filter((x) => x.safe)}
         {#if candidates.length}
           <p>{t('Done, with nothing to lose: deleted with their worktree. Nothing is deleted on the forge.')}</p>
           <ul class="pick">
@@ -138,7 +138,7 @@
     <ul class="rows">
       {#each shown as x (x.name)}
         {@const mr = mrOf(x.name)}
-        <li class:safe={safe(x)} class:locked={!!x.locked}>
+        <li class:safe={x.safe} class:locked={!!x.locked}>
           <div class="l1">
             <code class="nm" title={x.name}>{x.name}</code>
             {#if x.current}<span class="pill">{t('the clone')}</span>{:else if x.worktree}<span class="pill" title={x.worktree}><Icon name="folder" size={9} />{t('worktree')}</span>{/if}
@@ -152,7 +152,7 @@
           </div>
           <div class="l2">
             <span class="subj muted" title={`${x.head} · ${x.author}`}>{x.subject}</span>
-            <span class="verdict" class:ok={safe(x)} class:warn={!!x.keep}>{x.locked ?? x.keep ?? (x.done.length ? x.done.join(' · ') : t('nothing to lose'))}</span>
+            <span class="verdict" class:ok={x.safe} class:warn={!!x.keep}>{x.locked ?? x.keep ?? (x.done.length ? x.done.join(' · ') : t('nothing to lose'))}</span>
           </div>
           {#if desk && !x.locked}
             <div class="acts">

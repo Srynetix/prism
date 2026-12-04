@@ -33,8 +33,8 @@ pub struct GitState {
     pub unpulled: u32,
 }
 
-/// `git` without hooks, its output trimmed.
-async fn git(dir: &Path, args: &[&str]) -> Result<String> {
+/// `git` without hooks, its output trimmed: every git this module and `branches` run.
+pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut all = vec!["-c", "core.hooksPath=/dev/null"];
     all.extend_from_slice(args);
     Ok(crate::git::run(dir, &all).await?.trim().to_string())
@@ -52,7 +52,9 @@ fn base_of(dir: &Path, snap: &Snapshot) -> String {
     if base.starts_with("origin/") { base } else { format!("origin/{base}") }
 }
 
-fn counts(text: &str) -> (u32, u32) {
+/// The two counts git printed (`rev-list --left-right --count`, `%(ahead-behind:…)`; the first
+/// alone of `ahead 2`), 0 where unreadable.
+pub(crate) fn counts(text: &str) -> (u32, u32) {
     let mut n = text.split_whitespace().map(|x| x.parse().unwrap_or(0));
     (n.next().unwrap_or(0), n.next().unwrap_or(0))
 }
@@ -158,12 +160,12 @@ pub async fn branches(dir: &Path) -> Result<Vec<BranchChoice>> {
         tracing::debug!("vcs: fetch before listing the branches: {e:#}");
     }
     let here = git(dir, &["rev-parse", "--show-toplevel"]).await?;
-    let mut out: Vec<BranchChoice> = git(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%09%(worktreepath)", "refs/heads"])
+    let mut out: Vec<BranchChoice> = crate::branches::refs(dir, None, None)
         .await?
-        .lines()
-        .filter_map(|l| {
-            let (name, path) = l.split_once('\t').unwrap_or((l, ""));
-            (!name.is_empty()).then(|| BranchChoice { name: name.into(), remote: false, current: path == here, elsewhere: Some(path.to_string()).filter(|p| !p.is_empty() && *p != here) })
+        .into_iter()
+        .map(|r| {
+            let current = r.worktree == here;
+            BranchChoice { elsewhere: Some(r.worktree).filter(|p| !p.is_empty() && !current), name: r.name, remote: false, current }
         })
         .collect();
     let remote: Vec<String> = git(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes/origin"])

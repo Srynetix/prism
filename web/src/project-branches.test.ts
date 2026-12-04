@@ -4,20 +4,13 @@ vi.mock('./bridge', () => ({ invoke: vi.fn(() => Promise.resolve([])), isDesktop
 
 const { invoke } = await import('./bridge')
 const mocked = vi.mocked(invoke)
-const { prepareTidy, runTidy, safe, tidy, togglePicked, closeTidy, ensureBranches, ensureEvery, FRESH_MS } = await import('./project-branches.svelte')
+const { prepareTidy, runTidy, tidy, togglePicked, closeTidy, ensureBranches, ensureEvery, FRESH_MS } = await import('./project-branches.svelte')
 
-const branch = (name: string, over: Record<string, unknown> = {}) => ({ name, head: 'abc', last_commit: null, author: 'me', subject: 's', upstream: null, upstream_gone: false, to_push: 0, to_pull: 0, ahead: 1, behind: 0, worktree: null, current: false, locked: null, keep: null, done: [] as string[], ...over })
+const branch = (name: string, over: Record<string, unknown> = {}) => ({ name, head: 'abc', last_commit: null, author: 'me', subject: 's', upstream: null, upstream_gone: false, to_push: 0, to_pull: 0, ahead: 1, behind: 0, worktree: null, current: false, locked: null, keep: null, done: [] as string[], safe: false, ...over })
 
 describe('project branches', () => {
-  it('a safe branch is done, with nothing to lose, not locked', () => {
-    expect(safe(branch('a', { done: ['MR merged'] }))).toBe(true)
-    expect(safe(branch('b'))).toBe(false)
-    expect(safe(branch('c', { done: ['MR merged'], keep: '1 unpushed commit' }))).toBe(false)
-    expect(safe(branch('d', { done: ['gone from origin'], locked: 'the clone is on it' }))).toBe(false)
-  })
-
-  it('a tidy picks the safe ones, then deletes those still picked', async () => {
-    mocked.mockResolvedValueOnce([branch('merged', { done: ['MR merged'] }), branch('wip'), branch('gone', { done: ['gone from origin'] })])
+  it('a tidy picks those the computer says are safe, then deletes those still picked', async () => {
+    mocked.mockResolvedValueOnce([branch('merged', { done: ['MR merged'], safe: true }), branch('wip'), branch('gone', { done: ['gone from origin'], safe: true })])
     await prepareTidy('app')
     expect(mocked).toHaveBeenLastCalledWith('project_tidy_prepare', { repo: 'app' })
     expect(tidy.picked).toEqual(['merged', 'gone'])

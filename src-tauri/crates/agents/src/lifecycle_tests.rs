@@ -1239,3 +1239,24 @@ fn recreating_one_worktree_leaves_the_others_stale() {
     assert!(vcs::has_branch(&repo, "pushed") && !vcs::has_branch(&repo, "never"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Who works in a folder (`at_work`): an agent just launched, not in the snapshot yet, already
+/// does; one running in the snapshot too; one stopped only when asked (a closed agent's worktree
+/// is not removed under it). Never the agent asking.
+#[tokio::test]
+async fn an_agent_just_launched_is_at_work() {
+    let b = Bench::new();
+    let id = b.agents.spawn(b.launch("Fresh")).await.unwrap();
+    assert!(b.hub.subscribe().borrow().agents.iter().all(|a| a.id != id), "not in the snapshot yet");
+    let at_work = b.agents.at_work("", false).await.unwrap();
+    assert_eq!(at_work.in_dir(&b.project), Some("Fresh"));
+    assert_eq!(at_work.in_dir(&b.root.join("elsewhere")), None);
+    assert_eq!(b.agents.running_in("", &b.root).await.unwrap().as_deref(), Some("Fresh"), "a folder holding its folder");
+    assert_eq!(b.agents.at_work(&id, false).await.unwrap().in_dir(&b.project), None, "not for itself");
+    b.shown(&id).await.unwrap();
+    assert_eq!(b.agents.at_work("", false).await.unwrap().in_dir(&b.project), Some("Fresh"));
+    b.tmux.exit(&id, 0);
+    b.shown(&id).await.unwrap();
+    assert_eq!(b.agents.at_work("", false).await.unwrap().in_dir(&b.project), None, "stopped");
+    assert_eq!(b.agents.at_work("", true).await.unwrap().in_dir(&b.project), Some("Fresh"), "stopped, not closed");
+}

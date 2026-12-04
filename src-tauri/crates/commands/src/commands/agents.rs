@@ -4,7 +4,7 @@
 use prism_base::{i18n::tr, tr};
 use super::State;
 
-use crate::state::{AgentState, SessionOrigin};
+use crate::state::SessionOrigin;
 
 use crate::app::AppState;
 
@@ -61,6 +61,7 @@ pub async fn worktree_remove(state: State<'_, AppState>, path: String, force: Op
 
 /// `worktree_remove`'s work, a project's branch deleted with its worktree too (`branches`).
 pub(crate) async fn remove_worktree(state: &AppState, path: String, force: bool) -> Cmd {
+    let at_work = state.agents.at_work("", false).await?;
     let merged = {
         let snap = state.hub.subscribe();
         let snap = snap.borrow();
@@ -71,10 +72,10 @@ pub(crate) async fn remove_worktree(state: &AppState, path: String, force: bool)
         if w.locked {
             return Err(tr("this worktree is locked (git worktree unlock)").into());
         }
-        let inside = |dir: &str| dir == path || dir.starts_with(&format!("{path}/"));
-        if let Some(a) = snap.agents.iter().find(|a| a.state == AgentState::Running && (a.worktree.as_deref() == Some(&path) || a.adopted.contains(&path) || a.also.contains(&path) || inside(&a.cwd))) {
-            return Err(tr!("the agent “{title}” is running in it: stop it first", title = a.title).into());
+        if let Some(title) = at_work.in_dir(std::path::Path::new(&path)) {
+            return Err(tr!("the agent “{title}” is running in it: stop it first", title = title).into());
         }
+        let inside = |dir: &str| dir == path || dir.starts_with(&format!("{path}/"));
         if let Some(c) = snap.sessions.iter().find(|c| c.origin == SessionOrigin::Desktop && c.worktree.as_deref().is_some_and(inside)) {
             return Err(tr!("the Claude Desktop session “{title}” uses it: archive it first", title = c.title).into());
         }
