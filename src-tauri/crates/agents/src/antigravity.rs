@@ -156,7 +156,7 @@ pub fn transcript_of(conversation: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The kind of API error (`hook::ERROR_KINDS`) that ended its turn: only when its reason says an
+/// The kind of API error (`prism_core::state::ERROR_KINDS`) that ended its turn: only when its reason says an
 /// error did (`error`, `ERROR`), not a turn cancelled or ended with a message; from its message,
 /// status codes matched as whole words. `None`: it ended well.
 fn failure(reason: Option<&str>, error: Option<&str>) -> Option<&'static str> {
