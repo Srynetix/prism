@@ -698,14 +698,7 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         gate: None,
         planned: fold.planned,
         looping: fold.failing.clone().filter(|(_, n)| *n >= LOOPING && state == AgentState::Running).map(|(command, count)| crate::state::Looping { command, count }),
-        failure: fold.failure.as_ref().filter(|_| status == SessionStatus::Failed).map(|(kind, text, at)| crate::state::AgentFailure {
-            kind: kind.clone(),
-            text: text.clone(),
-            at: chrono::DateTime::from_timestamp_millis(*at).unwrap_or_else(chrono::Utc::now),
-            resume_at: None,
-            auto: false,
-            attempts: 0,
-        }),
+        failure: fold.failure.as_ref().filter(|_| status == SessionStatus::Failed).map(|(kind, text, at)| crate::state::AgentFailure::new(kind, text.clone(), chrono::DateTime::from_timestamp_millis(*at).unwrap_or_else(chrono::Utc::now))),
         legs: r.legs,
     };
     (agent, fold.model.clone())

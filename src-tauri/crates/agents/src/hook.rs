@@ -405,11 +405,10 @@ pub(crate) fn append(dir: &Path, session: &str, line: &Line) -> std::io::Result<
     f.write_all(&buf)
 }
 
-/// The kinds of API error Claude Code names (`StopFailure`'s matcher); another is `unknown`.
-pub const ERROR_KINDS: [&str; 13] = ["rate_limit", "overloaded", "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "billing_error", "invalid_request", "model_not_found", "server_error", "max_output_tokens", "cloud_credential_error", "unknown"];
-
+/// One of the kinds of API error Claude Code names (`StopFailure`'s matcher, `state::ERROR_KINDS`,
+/// which sorts them); another is `unknown`.
 fn error_kind(kind: &str) -> &'static str {
-    ERROR_KINDS.iter().find(|k| **k == kind).copied().unwrap_or("unknown")
+    crate::state::ERROR_KINDS.iter().find(|(k, _)| *k == kind).map_or("unknown", |(k, _)| k)
 }
 
 /// An API error's message, on one line, at most 300 characters.

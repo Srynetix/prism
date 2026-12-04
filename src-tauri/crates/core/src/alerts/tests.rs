@@ -382,17 +382,31 @@ fn a_ticket_whose_blockers_are_done_can_move_on() {
     assert_eq!(texts(&list), ["ABC-1 “ready” — its blockers are done: “to do”?"]);
     assert!(matches!(&list[0].fixes.as_ref().unwrap()[..], [Fix::Status { status, ticket, .. }] if status == "to do" && ticket == "ABC-1"));
     assert_eq!(list[0].rule, Some(AlertRule::Sync));
+    // The same rule for the window's Move (`Snapshot::unblocked`), a refinement board's ticket too
+    // (no alert for it); a closed one, never.
+    let moves = |s: &Snapshot| unblocked(s).into_iter().collect::<Vec<_>>();
+    assert_eq!(moves(&s), [("tABC-1".to_string(), "to do".to_string())]);
+    let mut refined = ticket("ABC-5", "ready");
+    refined.waiting_on = vec![dep("ABC-9", "complete")];
+    let closed = Ticket { closed: true, ..refined.clone() };
+    s.refinement.boards = vec![QuarterBoard { folder: "Product".into(), quarter: "Q4".into(), url: String::new(), tickets: vec![Ticket { task_id: "tABC-6".into(), ..closed }, refined], statuses: ["ready", "To Do"].map(status).to_vec() }];
+    assert_eq!(moves(&s), [("tABC-1".to_string(), "to do".to_string()), ("tABC-5".to_string(), "To Do".to_string())]);
+    assert_eq!(run(&s).len(), 1);
     // Statuses whatever their case, the list's spelling kept.
     s.conventions.waiting_statuses = vec!["Ready".into()];
     s.conventions.unblocked_status = "TO DO".into();
     let list = run(&s);
     assert!(matches!(&list[0].fixes.as_ref().unwrap()[..], [Fix::Status { status, .. }] if status == "to do"));
+    assert_eq!(moves(&s).len(), 2);
     // A list without that status: nothing to do, no alert.
     s.conventions.unblocked_status = "next".into();
-    assert!(run(&s).is_empty());
-    // No status to move it to: no rule.
+    assert!(run(&s).is_empty() && moves(&s).is_empty());
+    // No status to move it to (or none waiting): no rule.
     s.conventions.unblocked_status.clear();
-    assert!(run(&s).is_empty());
+    assert!(run(&s).is_empty() && moves(&s).is_empty());
+    s.conventions.unblocked_status = "to do".into();
+    s.conventions.waiting_statuses.clear();
+    assert!(moves(&s).is_empty());
 }
 
 #[test]
@@ -598,6 +612,38 @@ fn overlaps_from_the_alert_setting_and_not_ignored() {
     s.agents_settings.overlaps.alert = "lines".into();
     let prefs = Prefs::of(&serde_json::json!({ "overlaps.ignored": { "shop|/w/a|/w/b": "k" } }));
     assert!(compute(&s, &prefs, now()).is_empty());
+}
+
+/// An agent stopped by an API error: its words and Resume by its category, sorted once
+/// (`ErrorCategory`); a kind no table knows is an unknown error, resumable as everywhere.
+#[test]
+fn an_api_error_says_what_it_asks_and_resume_when_it_may_pass() {
+    let mut s = snap();
+    let failed = |id: &str, kind: &str| {
+        agent(id, |a| {
+            a.title = kind.into();
+            a.status = SessionStatus::Failed;
+            a.failure = Some(AgentFailure::new(kind, None, ago(2)));
+        })
+    };
+    s.agents = ["overloaded", "rate_limit", "authentication_failed", "billing_error", "max_output_tokens", "model_not_found", "teapot"].map(|k| failed(k, k)).to_vec();
+    let list: Vec<_> = run(&s).into_iter().filter(|a| a.rule == Some(AlertRule::AgentError)).collect();
+    let said: Vec<(&str, bool)> = list.iter().map(|a| (a.text.as_str(), a.fixes.as_ref().is_some_and(|f| f.iter().any(|f| matches!(f, Fix::Resume { .. }))))).collect();
+    assert_eq!(
+        said,
+        [
+            ("“overloaded” stopped on an API error: the service is overloaded or down", true),
+            ("“rate_limit” stopped on an API error: usage limit reached", false),
+            ("“authentication_failed” stopped on an API error: the CLI's login has expired", false),
+            ("“billing_error” stopped on an API error: an account or billing matter", false),
+            ("“max_output_tokens” stopped on an API error: request refused or answer too long", true),
+            ("“model_not_found” stopped on an API error: model unavailable", false),
+            ("“teapot” stopped on an API error: an unknown error", true),
+        ]
+    );
+    let f = AgentFailure::new("teapot", None, ago(2));
+    assert_eq!((f.category, f.resumable), (ErrorCategory::Unknown, true));
+    assert_eq!(serde_json::to_value(ErrorCategory::of("server_error")).unwrap(), "passing");
 }
 
 fn worktree(path: &str, f: impl FnOnce(&mut Worktree)) -> Worktree {

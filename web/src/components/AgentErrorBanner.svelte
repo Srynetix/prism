@@ -17,8 +17,8 @@
   let { a }: { a: Agent } = $props()
 
   const failure = $derived(failureOf(a))
-  const info = $derived(failure ? errorInfo(failure.kind) : null)
-  const reset = $derived(failure?.kind === 'rate_limit' ? limitResetOf(live.snapshot, a) : null)
+  const info = $derived(failure ? errorInfo(failure.category) : null)
+  const reset = $derived(failure?.category === 'limit' ? limitResetOf(live.snapshot, a) : null)
   let busy = $state(false)
   let now = $state(Date.now())
   $effect(() => {

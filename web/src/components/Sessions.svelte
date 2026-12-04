@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorInfo, resumable, resumeAgent } from '../agent-errors'
+  import { errorInfo, resumeAgent } from '../agent-errors'
   import ProposalChip from './ProposalChip.svelte'
   import { threadAttr } from '../thread.svelte'
   import { mrNumber } from '../forge'
@@ -53,9 +53,10 @@
 <!-- What it asks of you: its quick answers and why; stopped by an API error, Resume and its kind. -->
 {#snippet asks(a: Agent, full: boolean)}
   {#if a.status === 'failed'}
-    {@const kind = a.failure?.kind ?? 'unknown'}
-    {#if resumable(kind) && kind !== 'rate_limit'}<button class="btn sm" onclick={() => resumeAgent(a.id)} title={a.failure?.text ?? ''}>{t('Resume')}</button>{/if}
-    <span class="pill ko" class:asks={full} title={a.failure?.text ?? errorInfo(kind).message}>{errorInfo(kind).short}</span>
+    {@const info = errorInfo(a.failure?.category)}
+    <!-- Resume when a resume now may get past it (the core says so, as for the alert). -->
+    {#if a.failure?.resumable}<button class="btn sm" onclick={() => resumeAgent(a.id)} title={a.failure?.text ?? ''}>{t('Resume')}</button>{/if}
+    <span class="pill ko" class:asks={full} title={a.failure?.text ?? info.message}>{info.short}</span>
   {:else}
     <span class="qa"><QuickAnswers agent={a} compact /></span>
     {#if isWaiting(a)}<span class="pill {a.status === 'waiting_tool' ? 'ko' : 'warn'}" class:asks={full} title={a.needs_action ?? sessionLabel(a)}>{a.status === 'waiting_tool' ? t('tool') : t('asks')}</span>{/if}

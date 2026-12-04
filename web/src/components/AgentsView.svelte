@@ -570,7 +570,7 @@
             <span class="tm">{ago(e.when)}</span>
             {#if e.kind === 'agent' && waitsForYou(e.status)}
               {#if e.status === 'failed'}
-                <span class="why err">⚠ {errorInfo(e.a.failure?.kind ?? 'unknown').short}{#if e.a.failure?.resume_at} · {t('resumes at {at}', { at: atLabel(e.a.failure.resume_at) })}{/if}</span>
+                <span class="why err">⚠ {errorInfo(e.a.failure?.category).short}{#if e.a.failure?.resume_at} · {t('resumes at {at}', { at: atLabel(e.a.failure.resume_at) })}{/if}</span>
               {:else}
                 <span class="why">{e.status === 'waiting_tool' ? '⚠' : '?'} {e.a.needs_action ?? (e.status === 'needs_you' ? t('Your turn') : t('Permission requested'))}</span>
               {/if}

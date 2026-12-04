@@ -3,16 +3,18 @@ import { t } from './i18n.svelte'
 import { dateFormat } from './locale'
 import { planSections } from './usage'
 import { toastError } from './toast.svelte'
-import type { Agent, AgentFailure, Snapshot, UsageWindow } from './types'
+import type { Agent, AgentFailure, ErrorCategory, Snapshot, UsageWindow } from './types'
 
 /**
- * An agent stopped by an API error (status `failed`, Claude Code's `StopFailure`): what its kind
- * means and what to do (the Chat's banner, the phone's, the alert), and its resume: now, at the
- * usage limit's reset, or on its own for a passing error (`[agents] retry_on_error`, failures.rs).
+ * An agent stopped by an API error (status `failed`, Claude Code's `StopFailure`): what it asks
+ * and what to do (the Chat's banner, the phone's, the list), and its resume: now, at the usage
+ * limit's reset, or on its own for a passing error (`[agents] retry_on_error`, failures.rs).
+ * Its kind is sorted by the core (`AgentFailure.category`, `ErrorCategory` in Rust), which also
+ * says whether a resume now may get past it (`AgentFailure.resumable`): read here, not sorted again.
  */
-export type ErrorAction = 'resume' | 'resume-at' | 'login' | 'account' | 'compact' | 'model'
+type ErrorAction = 'resume' | 'resume-at' | 'login' | 'account' | 'compact' | 'model'
 
-export interface ErrorInfo {
+interface ErrorInfo {
   /** In a few words, for the card and the list. */
   short: string
   /** What it is and what to do, for the banner. */
@@ -20,33 +22,19 @@ export interface ErrorInfo {
   action: ErrorAction
 }
 
-export function errorInfo(kind: string): ErrorInfo {
-  switch (kind) {
-    case 'overloaded':
-    case 'server_error':
-      return { short: t('Service overloaded'), message: t('The service is overloaded or down: it usually passes within minutes.'), action: 'resume' }
-    case 'rate_limit':
-      return { short: t('Usage limit'), message: t('Usage limit reached: it goes on once the plan resets.'), action: 'resume-at' }
-    case 'authentication_failed':
-    case 'cloud_credential_error':
-    case 'verification_required':
-      return { short: t('Login expired'), message: t('The CLI’s login has expired: log in again in its terminal (/login), then resume.'), action: 'login' }
-    case 'billing_error':
-    case 'account_on_hold':
-    case 'oauth_org_not_allowed':
-      return { short: t('Account or billing'), message: t('An account or billing matter: nothing to resume until it is settled in the provider’s console.'), action: 'account' }
-    case 'invalid_request':
-    case 'max_output_tokens':
-      return { short: t('Request refused'), message: t('The request was refused, or the answer was too long: compact the conversation then resume, or put it another way.'), action: 'compact' }
-    case 'model_not_found':
-      return { short: t('Model unavailable'), message: t('This model is not available: pick another one, then resume.'), action: 'model' }
-    default:
-      return { short: t('API error'), message: t('An API error ended its turn.'), action: 'resume' }
-  }
+/** Each category's words and action: a category the core adds fails the type check here. */
+const INFO: Record<ErrorCategory, () => ErrorInfo> = {
+  passing: () => ({ short: t('Service overloaded'), message: t('The service is overloaded or down: it usually passes within minutes.'), action: 'resume' }),
+  limit: () => ({ short: t('Usage limit'), message: t('Usage limit reached: it goes on once the plan resets.'), action: 'resume-at' }),
+  login: () => ({ short: t('Login expired'), message: t('The CLI’s login has expired: log in again in its terminal (/login), then resume.'), action: 'login' }),
+  account: () => ({ short: t('Account or billing'), message: t('An account or billing matter: nothing to resume until it is settled in the provider’s console.'), action: 'account' }),
+  refused: () => ({ short: t('Request refused'), message: t('The request was refused, or the answer was too long: compact the conversation then resume, or put it another way.'), action: 'compact' }),
+  model: () => ({ short: t('Model unavailable'), message: t('This model is not available: pick another one, then resume.'), action: 'model' }),
+  unknown: () => ({ short: t('API error'), message: t('An API error ended its turn.'), action: 'resume' }),
 }
 
-/** The kinds a resume may get past (a usage limit, at its reset). */
-export const resumable = (kind: string) => ['resume', 'resume-at', 'compact'].includes(errorInfo(kind).action)
+/** What an error of this category asks; none, or one not known here: an unknown error. */
+export const errorInfo = (category: ErrorCategory | null | undefined): ErrorInfo => (INFO[category ?? 'unknown'] ?? INFO.unknown)()
 
 /** `14:05`: a time today, with its day otherwise. */
 export function atLabel(at: string | Date): string {

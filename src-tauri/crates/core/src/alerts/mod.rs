@@ -19,7 +19,7 @@ mod worktrees;
 #[cfg(test)]
 mod tests;
 
-pub use rules::access_alert;
+pub use rules::{access_alert, unblocked};
 
 /// How bad: broken (`ko`), to look at (`warn`), to know (`info`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

@@ -319,6 +319,9 @@ pub struct Snapshot {
     pub pickup: Pickup,
     /// Tickets in progress outside the sprint, for the Sprint block.
     pub outside_sprint: OutsideSprint,
+    /// The tickets waiting on blockers now all done, by `task_id`: the status each one can move
+    /// to, its list's spelling (`alerts::unblocked`, the Sync alert's rule). Computed with the alerts.
+    pub unblocked: BTreeMap<String, String>,
     /// Absent until the Calendar has been read (or if the agenda is disabled).
     pub agenda: Option<Agenda>,
     pub time: TimeTracking,

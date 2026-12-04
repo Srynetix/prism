@@ -165,11 +165,14 @@ impl Hub {
         snap.mr_deps = crate::mr_deps::compute(&snap);
         let alerts = crate::alerts::compute(&snap, &prefs, Utc::now());
         let deps = std::mem::take(&mut snap.mr_deps);
+        // The tickets that can move on: the Sync alert's rule, for the window's Move.
+        let unblocked = crate::alerts::unblocked(&snap);
         drop(snap);
         self.tx.send_if_modified(|s| {
-            let changed = alerts != s.alerts || deps != s.mr_deps;
+            let changed = alerts != s.alerts || deps != s.mr_deps || unblocked != s.unblocked;
             s.alerts = alerts;
             s.mr_deps = deps;
+            s.unblocked = unblocked;
             changed
         });
     }
