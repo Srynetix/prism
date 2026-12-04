@@ -234,8 +234,8 @@
       {/if}
       <span class="grow"></span>
       <!-- The Time form, its ticket filled in: on the computer, where it lives. -->
-      {#if t && !phone && sprintName}<button class="btn sm" class:armed={sprintArm.is()} class:busy={sprintBusy} onclick={toSprint} disabled={sprintBusy} title={sprintArm.is() ? tr('Click again: {id} is added to {sprint} and stays in its list', { id: t.id, sprint: sprintName }) : tr('Add {id} to {sprint} (it keeps its list)', { id: t.id, sprint: sprintName })} aria-label={tr('Add to {sprint}', { sprint: sprintName })}><Icon name="add" /><span class="lbl"><ArmedLabel label={tr('Add to {sprint}', { sprint: sprintName })} armedLabel={tr('Click again to confirm')} armed={sprintArm.is()} /></span></button>{/if}
-      {#if t && !phone && offers('time')}<button class="btn sm" onclick={() => openTimeDraft(t.id, '')} title={tr('Log time on {id} (T in its menu)', { id: t.id })} aria-label={tr('Log time')}><Icon name="timer" /><span class="lbl">{tr('Log time')}</span></button>{/if}
+      {#if t && !phone && sprintName}<button class="btn sm fold" class:armed={sprintArm.is()} class:busy={sprintBusy} onclick={toSprint} disabled={sprintBusy} title={sprintArm.is() ? tr('Click again: {id} is added to {sprint} and stays in its list', { id: t.id, sprint: sprintName }) : tr('Add {id} to {sprint} (it keeps its list)', { id: t.id, sprint: sprintName })} aria-label={sprintArm.is() ? tr('Click again to confirm') : tr('Add to {sprint}', { sprint: sprintName })}><Icon name="add" /><span class="lbl"><ArmedLabel label={tr('Add to {sprint}', { sprint: sprintName })} armedLabel={tr('Click again to confirm')} armed={sprintArm.is()} /></span></button>{/if}
+      {#if t && !phone && offers('time')}<button class="btn sm fold" onclick={() => openTimeDraft(t.id, '')} title={tr('Log time on {id} (T in its menu)', { id: t.id })} aria-label={tr('Log time')}><Icon name="timer" /><span class="lbl">{tr('Log time')}</span></button>{/if}
       <button class="btn sm icon ghost" onclick={refreshTicket} disabled={ticketView.loading} title={tr('Reload from {tracker}', { tracker: trackerName() })} aria-label={tr('Reload')}><Icon name="refresh" /></button>
       {#if t && !phone}<button class="btn sm icon ghost" onclick={() => copy(t.url, tr('Link to {name} copied', { name: t.id }))} title={tr('Copy link')} aria-label={tr('Copy link')}><Icon name="copy" /></button>{/if}
       {#if t && !phone}<a class="btn sm icon ghost" href={t.url} target="_blank" rel="noreferrer" title={tr('Open in {app}', { app: trackerName() })} aria-label={tr('Open in {app}', { app: trackerName() })}><Icon name="external" /></a>{/if}
@@ -460,10 +460,16 @@
 
 <style>
   .grow { flex: 1; }
-  /* The header of a narrow drawer: Add to sprint and Log time fold to their icon (the armed
-     button keeps its words), the id stays on one line, and what still does not fit wraps. */
+  /* The header of the drawer (520 px on the computer) cannot hold the words of Add to sprint
+     and Log time: they fold to a square icon, like Reload next to them. Armed, the sprint one
+     stays an icon (red, its gauge draining, its title and aria-label saying « click again »),
+     so it does not grow under the pointer. The id stays on one line; what still does not fit
+     wraps. */
   :global(.tk .dh) { container-type: inline-size; flex-wrap: wrap; row-gap: var(--sp-2); }
-  @container (max-width: 640px) { .btn:not(.armed) .lbl { display: none; } }
+  @container (max-width: 560px) {
+    .lbl { display: none; }
+    .fold.fold { width: var(--h-sm); padding: 0; justify-content: center; }
+  }
   :global(.tk.phone) { font-size: var(--fs-body); }
   :global(.tk.phone .dh) { flex-wrap: wrap; row-gap: 6px; }
   .id { white-space: nowrap; flex-shrink: 0; border: none; background: none; padding: 0; color: var(--info); font-size: var(--fs-mono); font-weight: 600; cursor: pointer; }
