@@ -71,14 +71,24 @@ interface Source {
 }
 
 /**
- * Where this page reads its modules: a window from the app (`prism-module:`, the modules of the
- * profile it shows), a phone or the browser preview from its server (`/modules/`).
+ * A phone's prefix for another computer's profile, served through this one (`/m/<machine>…`,
+ * `prism_remote::machine_hub`).
  */
-function source(base: string): Source | null {
+export const anotherComputer = (base: string): boolean => base === '/m' || base.startsWith('/m/')
+
+/**
+ * Where this page reads its modules: a window from the app (`prism-module:`, the modules of the
+ * profile it shows), a phone or the browser preview from its server (`/modules/`). None for
+ * another computer's Prism, on the desk or on a phone: its modules are not files of this one, and
+ * their code would run in this page, with what it may do here (a phone's session).
+ */
+export function source(base: string): Source | null {
   if (isDesktop()) {
     // Another computer's window: its modules are not files of this one.
     if (machine()) return null
     base = navigator.userAgent.includes('Windows') ? 'http://prism-module.localhost' : 'prism-module://localhost'
+  } else if (anotherComputer(base)) {
+    return null
   }
   const root = isDesktop() ? base : `${base}/modules`
   return {

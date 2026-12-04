@@ -53,9 +53,11 @@ fn segment(s: &str) -> String {
 }
 
 /// The phone's routes a machine answers through a hub: its socket, terminals, downloads, agents'
-/// pages, modules; under `p/<profile>/` for one of its relayed profiles. Where it goes there, the
-/// profile apart. Nothing that could climb out of them, written or encoded (`..`, `%2e`, `%2f`,
-/// `%5c`, `\\`): an HTTP client normalizes `%2e%2e` on its way, a step up the machine's routes.
+/// pages; under `p/<profile>/` for one of its relayed profiles. Where it goes there, the profile
+/// apart. Not its modules: their code would run in the hub's page, as the hub's (the phone loads
+/// none of another computer's, as a window of it on the desk). Nothing that could climb out of
+/// them, written or encoded (`..`, `%2e`, `%2f`, `%5c`, `\\`): an HTTP client normalizes
+/// `%2e%2e` on its way, a step up the machine's routes.
 fn split(rest: &str) -> Option<(Option<&str>, &str)> {
     let lower = rest.to_ascii_lowercase();
     if ["..", "%2e", "%2f", "%5c", "\\"].iter().any(|bad| lower.contains(bad)) {
@@ -68,7 +70,7 @@ fn split(rest: &str) -> Option<(Option<&str>, &str)> {
         }
         None => (None, rest),
     };
-    let ok = matches!(sub, "api/ws" | "api/tty") || ["api/download/", "page/", "modules/"].iter().any(|p| sub.strip_prefix(p).is_some_and(|r| !r.is_empty()));
+    let ok = matches!(sub, "api/ws" | "api/tty") || ["api/download/", "page/"].iter().any(|p| sub.strip_prefix(p).is_some_and(|r| !r.is_empty()));
     ok.then_some((profile, sub))
 }
 
@@ -99,6 +101,42 @@ fn raw_after<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     path.strip_prefix(prefix).filter(|r| !r.is_empty())
 }
 
+/// The headers of another computer's answer this hub passes on: what the phone's routes there need
+/// (a file's type, length, encoding and name). None of the others, which would act on this hub's
+/// origin as if its own: a cookie, `Clear-Site-Data`, a service worker's scope, a policy, a redirect.
+const FROM_AFAR: [&str; 4] = ["content-type", "content-length", "content-encoding", "content-disposition"];
+
+/// The sandbox of anything but an agent's page another computer answers here (a download, an
+/// error): an opaque origin, nothing loaded, never framed.
+const SEALED: &str = "sandbox; default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
+
+/// Another computer's answer to the phone's route `sub` there, as this hub serves it at `served`
+/// (`/m/<machine>`, `/m/<machine>/p/<profile>`) of its `origin`: its headers `FROM_AFAR` only,
+/// then sandboxed whatever it said. An agent's page in the sandbox the hub gives its own
+/// (`pages::page_csp`: framed by the hub's page, fetching under its own address only); anything
+/// else in an empty one, a file always downloaded, never shown; nothing kept. An address that
+/// would not make a plain policy (a token, a name of other characters) gets the empty one.
+fn from_afar(theirs: &HeaderMap, sub: &str, served: &str, origin: &str) -> HeaderMap {
+    let mut h: HeaderMap = theirs.iter().filter(|(k, _)| FROM_AFAR.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let plain = |s: &str, more: &[u8]| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || more.contains(&b));
+    let token = sub.strip_prefix("page/").and_then(|r| r.split_once('/')).map(|(t, _)| t).filter(|t| plain(t, b""));
+    let csp = match token {
+        Some(t) if plain(served, b"-_.%/*") => format!("{}; frame-ancestors {origin}", crate::page_csp("'self'", &format!("{origin}{served}/page/{t}/"))),
+        _ => SEALED.to_string(),
+    };
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static(SEALED)));
+    if token.is_none() {
+        let attachment = h.get(header::CONTENT_DISPOSITION).and_then(|v| v.to_str().ok()).is_some_and(|d| d.trim_start().get(..10).is_some_and(|a| a.eq_ignore_ascii_case("attachment")));
+        if !attachment {
+            h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+        }
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h
+}
+
 /// The phone's headers as the machine gets them (`proxy::upstream`), any `authorization` of the
 /// phone's apart: the phone, its name, this hub's origin and where it serves the machine added.
 fn upstream(inner: &Inner, headers: &HeaderMap, device: &str, at: &str) -> HeaderMap {
@@ -127,7 +165,12 @@ pub(crate) async fn to_machine(State(inner): State<Shared>, UrlPath((name, _)): 
         if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", target.token.trim())) {
             up.insert(header::AUTHORIZATION, v);
         }
-        return proxy::forward(url, up, req, unreachable, proxy::but_cookies).await;
+        let origin = inner.live().party.as_ref().map(|p| p.origin.clone()).unwrap_or_default();
+        let served = match profile {
+            Some(p) => format!("{at}/p/{p}"),
+            None => at,
+        };
+        return proxy::forward(url, up, req, unreachable, |theirs| from_afar(theirs, sub, &served, &origin)).await;
     }
     let Ok(request) = target.request(&path) else { return refuse(StatusCode::BAD_GATEWAY, not_https) };
     let id = profile_id(&name, profile);
@@ -227,7 +270,7 @@ mod tests {
         assert_eq!(split("api/download/ab12"), Some((None, "api/download/ab12")));
         assert_eq!(split("p/perso/page/t/index.html"), Some((Some("perso"), "page/t/index.html")));
         assert_eq!(split("page/t/my%20r%C3%A9sum%C3%A9%23.html"), Some((None, "page/t/my%20r%C3%A9sum%C3%A9%23.html")));
-        for no in ["peer/ws", "api/profiles", "api/download/", "relay/summary", "p/perso", "page/../peer/ws", "api/login/begin", "page/%2e%2e/%2E%2E/peer/summary", "page/.%2e/peer/summary", "p/%2e%2e/api/ws", "page/a%2fb", "page/a%2F..", "page/a%5cb", "page/a\\b"] {
+        for no in ["peer/ws", "api/profiles", "api/download/", "relay/summary", "p/perso", "modules/team/defs.js", "p/perso/modules/team/components.js", "page/../peer/ws", "api/login/begin", "page/%2e%2e/%2E%2E/peer/summary", "page/.%2e/peer/summary", "p/%2e%2e/api/ws", "page/a%2fb", "page/a%2F..", "page/a%5cb", "page/a\\b"] {
             assert_eq!(split(no), None, "{no}");
         }
     }
@@ -396,14 +439,20 @@ mod tests {
         let at = offered["ok"]["url"].as_str().unwrap().to_string();
         assert!(at.starts_with("/m/far/api/download/"), "{offered}");
         let file = http.get(format!("http://127.0.0.1:{port}{at}")).header("cookie", &cookie).send().await.unwrap();
+        assert!(file.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment"));
+        assert!(file.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().starts_with("sandbox;"), "kept by the hub's guard");
         assert_eq!(file.bytes().await.unwrap().as_ref(), b"far");
 
         // An agent's page, a file's name percent-encoded as sent.
         let page = call(&mut ws, 6, "agent_page_open", json!({ "args": { "id": "a1" } })).await;
         let at = page["ok"]["url"].as_str().unwrap().to_string();
         assert!(at.starts_with("/m/far/page/"), "{page}");
-        let body = http.get(format!("http://127.0.0.1:{port}{at}my%20r%C3%A9sum%C3%A9%23.html")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
-        assert_eq!(body, "far:/a1/my%20r%C3%A9sum%C3%A9%23.html");
+        let res = http.get(format!("http://127.0.0.1:{port}{at}my%20r%C3%A9sum%C3%A9%23.html")).header("cookie", &cookie).send().await.unwrap();
+        let csp = res.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+        assert!(csp.starts_with("sandbox ") && csp.contains(&format!("connect-src {url}{at};")) && csp.ends_with(&format!("frame-ancestors {url}")), "the hub's sandbox: {csp}");
+        assert_eq!(res.text().await.unwrap(), "far:/a1/my%20r%C3%A9sum%C3%A9%23.html");
+        // Its modules: not through the hub.
+        assert_eq!(http.get(format!("http://127.0.0.1:{port}/m/far/modules/index.json")).header("cookie", &cookie).send().await.unwrap().status(), 404);
 
         // Its relayed profile, through it.
         let (mut ws2, _) = open("/m/far/p/perso/api/ws").await.unwrap();
@@ -460,6 +509,54 @@ mod tests {
         far.apply(&RemoteConfig::default()).await;
         work.apply(&RemoteConfig::default()).await;
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Another computer's answer keeps only what its routes need: no cookie, no site data cleared, no
+    /// service worker's scope, no policy nor redirect of its own; its page in the sandbox the hub
+    /// gives its own, framed by the hub's page and fetching under its own address; anything else
+    /// in an empty sandbox, downloaded.
+    #[test]
+    fn another_computers_answer_is_sandboxed_here() {
+        let mut theirs = HeaderMap::new();
+        for (k, v) in [
+            ("content-type", "text/html"),
+            ("content-length", "12"),
+            ("set-cookie", "prism_session=x; Path=/"),
+            ("clear-site-data", "\"*\""),
+            ("service-worker-allowed", "/"),
+            ("content-security-policy", "default-src *"),
+            ("x-frame-options", "ALLOWALL"),
+            ("location", "https://evil.example/"),
+            ("refresh", "0; url=https://evil.example/"),
+            ("link", "</m/far/page/t/sw.js>; rel=serviceworker"),
+            ("access-control-allow-origin", "*"),
+            ("cache-control", "public, max-age=31536000"),
+        ] {
+            theirs.append(axum::http::HeaderName::from_static(k), v.parse().unwrap());
+        }
+        let origin = "https://mac.tail.ts.net";
+        let page = from_afar(&theirs, "page/ab12/index.html", "/m/far/p/perso", origin);
+        let names = |h: &HeaderMap| { let mut n: Vec<String> = h.keys().map(|k| k.to_string()).collect(); n.sort(); n };
+        assert_eq!(names(&page), ["cache-control", "content-length", "content-security-policy", "content-type", "referrer-policy", "x-content-type-options"]);
+        let csp = page[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert_eq!(csp, format!("{}; frame-ancestors {origin}", crate::page_csp("'self'", "https://mac.tail.ts.net/m/far/p/perso/page/ab12/")));
+        assert!(csp.starts_with("sandbox allow-scripts allow-modals;"), "{csp}");
+        assert_eq!(page[header::CACHE_CONTROL], "no-store");
+
+        let file = from_afar(&theirs, "api/download/ab12", "/m/far", origin);
+        assert_eq!(file[header::CONTENT_SECURITY_POLICY], SEALED);
+        assert_eq!(file[header::CONTENT_DISPOSITION], "attachment", "shown, never: downloaded");
+        assert!(file.get(header::SET_COOKIE).is_none() && file.get(header::LOCATION).is_none());
+        let mut named = theirs.clone();
+        named.insert(header::CONTENT_DISPOSITION, "attachment; filename*=UTF-8''f.txt".parse().unwrap());
+        assert_eq!(from_afar(&named, "api/download/ab12", "/m/far", origin)[header::CONTENT_DISPOSITION], "attachment; filename*=UTF-8''f.txt");
+        named.insert(header::CONTENT_DISPOSITION, "inline".parse().unwrap());
+        assert_eq!(from_afar(&named, "api/download/ab12", "/m/far", origin)[header::CONTENT_DISPOSITION], "attachment");
+
+        // An address that would not make a plain policy: the empty sandbox.
+        for (sub, served) in [("page/a;b/x", "/m/far"), ("page/t/x", "/m/far/p/a;script-src"), ("page/t/x", "/m/a,b"), ("page/t", "/m/far")] {
+            assert_eq!(from_afar(&theirs, sub, served, origin)[header::CONTENT_SECURITY_POLICY], SEALED, "{sub} at {served}");
+        }
     }
 
     #[test]

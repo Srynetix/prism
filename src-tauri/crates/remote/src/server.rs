@@ -156,14 +156,14 @@ pub fn local_router(inner: Shared) -> Router {
 }
 
 /// The phone's routes, for a phone of another computer's hub (`machine_hub`), which checked its
-/// token and set it as `PeerToken`: its socket, terminals, downloads, agents' pages, modules.
+/// token and set it as `PeerToken`: its socket, terminals, downloads, agents' pages (not its
+/// modules, whose code would run in the hub's page).
 pub(crate) fn phone_router(inner: Shared) -> Router {
     Router::new()
         .route("/api/ws", get(socket))
         .route("/api/tty", get(tty))
         .route("/api/download/{token}", get(crate::download::serve))
         .route("/page/{*rest}", get(crate::pages::serve))
-        .route("/modules/{*rest}", get(crate::modules::serve))
         .with_state(inner)
 }
 
@@ -232,16 +232,21 @@ async fn guard(State(inner): State<Shared>, req: Request, next: Next) -> Respons
         return refuse(StatusCode::FORBIDDEN, "another origin");
     }
     let api = path.starts_with("/api/");
-    // An agent's page sets its own headers (`pages`): sandboxed, framed by this page.
+    // An agent's page sets its own headers (`pages`): sandboxed, framed by this page. Another
+    // computer's, through this hub, too (`machine_hub`).
     if path.starts_with("/page/") {
         return next.run(req).await;
     }
+    // Another computer's answer comes sandboxed by `machine_hub`: never this page's own policy.
+    let far = req.uri().path().starts_with("/m/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     let set = |h: &mut HeaderMap, k: header::HeaderName, v: &'static str| {
         h.insert(k, HeaderValue::from_static(v));
     };
-    set(h, header::CONTENT_SECURITY_POLICY, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    if !(far && h.contains_key(header::CONTENT_SECURITY_POLICY)) {
+        set(h, header::CONTENT_SECURITY_POLICY, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    }
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(h, header::REFERRER_POLICY, "no-referrer");
     set(h, header::X_FRAME_OPTIONS, "DENY");
