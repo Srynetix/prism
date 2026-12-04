@@ -245,7 +245,7 @@ export default {
   'All blocks': 'Tous les blocs',
   'Every block Prism can show, what it is for and where its data comes from. Add one to a page with Edit layout, then + Block.': 'Chaque bloc que Prism peut afficher, à quoi il sert et d’où viennent ses données. Ajoutez-en un à une page avec Modifier la disposition, puis + Bloc.',
   'All shortcuts': 'Tous les raccourcis',
-  'Every keyboard shortcut — the same list as the ? overlay.': 'Chaque raccourci clavier — la même liste que la fenêtre ?.',
+  'Every keyboard shortcut — the same list as the ? overlay.': 'Chaque raccourci clavier — la même liste que la fenêtre de la touche « ? ».',
   'All settings': 'Tous les réglages',
   'Every setting of config.toml, with what it does — the same text as the Settings view. A click opens its section there.': 'Chaque réglage de config.toml, avec ce qu’il fait — le même texte que la vue Réglages. Un clic y ouvre sa section.',
   'Keyboard shortcuts': 'Raccourcis clavier',

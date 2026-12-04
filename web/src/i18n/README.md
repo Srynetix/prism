@@ -91,6 +91,7 @@ saved names), the prompts sent to agents (they follow `[agents] prompt_language`
 | plan (a CLI's subscription) | forfait |
 | Day trail, Digest | Fil du jour, Résumé |
 | exit code | code de sortie |
+| scan (Disk usage), scan (vulnerabilities) | scanner, analyse (« Réanalyser », `vulns\|Rescan`) |
 | Esc, Enter | Échap, Entrée |
 | EPIC | EPIC (m.) — « un EPIC » |
 | Trash | Corbeille |

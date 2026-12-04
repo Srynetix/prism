@@ -608,7 +608,7 @@ export default {
   'Click a file to open it, or ⌘P to find it by its name.': 'Cliquez sur un fichier pour l’ouvrir, ou ⌘P pour le trouver par son nom.',
   'Compare': 'Comparer',
   'Copy where these lines are': 'Copier l’emplacement de ces lignes',
-  'Files to include · src/**, !*.test.ts': 'Fichiers à inclure · src/**, !*.test.ts',
+  'Files to include · src/**, !*.test.ts': 'Fichiers à inclure · src/**, !*.test.ts',
   'Go to line {line}': 'Aller à la ligne {line}',
   'Its version against yours: Accept keeps your change, Reject takes its line.': 'Sa version face à la vôtre : Garder conserve votre modification, Rejeter prend sa ligne.',
   'Keep mine': 'Garder la mienne',
