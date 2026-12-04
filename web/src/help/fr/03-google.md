@@ -41,7 +41,7 @@ Dans **API et services › Écran de consentement OAuth** (la console peut l’a
 6. **Cible › État de publication** : **Publier l’application**, puis **Confirmer** : l’app passe **En production**.
 
 > [!IMPORTANT]
-> Ne laissez pas l’app **En test**. Google fait alors expirer votre connexion au bout de 7 jours, et Prism vous déconnecterait chaque semaine. En production sans validation, l’app continue de fonctionner pour vous : Google affiche un avertissement à la connexion (voir l’étape 5 ci-dessous), et la limite à 100 utilisateurs, ce qui est plus que suffisant. Ne soumettez pas l’app à validation : c’est fait pour les apps publiées au public.
+> Ne laissez pas l’app **En test**. Google fait alors expirer votre connexion au bout de 7 jours, et Prism vous déconnecterait chaque semaine. En production sans validation, l’app continue de fonctionner pour vous : Google affiche un avertissement à la connexion (voir l’étape 5 ci-dessous), et la limite à 100 utilisateurs, ce qui est plus que suffisant. Ne soumettez pas l’app à validation : elle est destinée aux apps publiées pour le grand public.
 
 ## 4. Créer le client OAuth
 Dans **API et services › Identifiants** (ou **Clients** dans Google Auth Platform), **Créer des identifiants › ID client OAuth** :

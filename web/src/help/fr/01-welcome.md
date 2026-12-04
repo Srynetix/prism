@@ -26,7 +26,7 @@ Au-dessus de tout, une question : *qu’est-ce qui a besoin de moi maintenant 
 Chaque source est lue à son propre rythme, puis tous les blocs se mettent à jour d’un coup :
 
 - **GitLab** ou **GitHub** (un par profil) : les merge requests (pull requests sur GitHub) et leurs pipelines, via `glab` ou `gh`, toutes les 15 s par défaut, avec la santé de la CI.
-- **ClickUp** : le sprint, le refinement, les tickets à prendre et le suivi du temps, toutes les 45 s par défaut. Ou bien des tableaux Kanban **Obsidian**, lus depuis votre coffre.
+- **ClickUp** : le sprint, l’affinage, les tickets à prendre et le suivi du temps, toutes les 45 s par défaut. Ou bien des tableaux Kanban **Obsidian**, lus depuis votre coffre.
 - **Kubernetes** : les pods de n’importe quel cluster et namespace, runners GitLab compris (suivis en direct), les environnements et ArgoCD, en lecture seule.
 - **Claude** : les agents que Prism lance et vos sessions Claude Desktop. Prism lit leur état, jamais le texte de la conversation.
 - **Calendrier macOS** (macOS uniquement) : les réunions du jour, lues localement sur votre Mac.
@@ -40,7 +40,7 @@ Les données ne circulent qu’entre votre ordinateur et ces services. Prism ré
 ## Se repérer
 - Le rail à gauche change de page (`⌘1` à `⌘9`). La vue **Agents** suit les pages ; **Thème** et **Réglages** sont en bas.
 - Chaque bloc a un `?` dans son titre : à quoi sert le bloc, ce qu’il montre, d’où viennent ses données, et un lien vers le guide correspondant.
-- La barre d’état en bas montre votre pipeline en cours, la prochaine réunion, l’usage de Claude et plus encore.
+- La barre d’état en bas montre votre pipeline en cours, la prochaine réunion, l’utilisation de Claude et plus encore.
 - `⌘?` ou `F1` ouvre cette Aide à tout moment.
 
 [Afficher les raccourcis clavier](prism:keys)

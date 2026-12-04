@@ -23,18 +23,18 @@ Quand vous tapez une commande à deux touches comme `gg` ou `za`, la première t
 > Les raccourcis sont inactifs pendant que vous tapez dans un champ. Ils ne cliquent jamais que ce que la souris cliquerait : rien ne se passe dans votre dos.
 
 ## Agir sur une ligne
-- `Enter` ou `o` ouvre la ligne : un aperçu, un panneau latéral ou son lien principal.
+- `Entrée` ou `o` ouvre la ligne : un aperçu, un panneau latéral ou son lien principal.
 - `O` l’ouvre dans le navigateur (ClickUp, GitLab ou GitHub).
 - `a` lance l’action de la ligne : **M’assigner**, **Corriger**, **Relire**…
-- `.` ouvre son menu ⋯ ; déplacez-vous avec `j` / `k`, `Enter` pour choisir, `Esc` pour sortir.
+- `.` ouvre son menu ⋯ ; déplacez-vous avec `j` / `k`, `Entrée` pour choisir, `Échap` pour sortir.
 - `x` marque un élément des **Alertes** comme vu, ou à nouveau comme nouveau.
 
 ## Panneau latéral, blocs et pages
 Quand une MR, un ticket, des logs ou un événement est ouvert à droite :
 1. Appuyez sur `Ctrl-w l` ou `Tab` pour mettre le focus dans le panneau.
 2. Faites défiler avec `j` / `k`, `Ctrl-d` / `Ctrl-u`, `gg` / `G`.
-3. Parcourez ses boutons et liens avec `J` / `K`, et appuyez sur `Enter` pour en utiliser un. Dans un diff, `]` / `[` passent au fichier suivant / précédent, `n` / `N` au message suivant / précédent (un fil, ou une note à l’agent ; le bouton **Message suivant** de la barre du diff fait de même), et `v` marque le fichier courant comme vu.
-4. `Ctrl-w h`, `Tab` ou `Esc` reviennent aux blocs ; un second `Esc` ferme le panneau.
+3. Parcourez ses boutons et liens avec `J` / `K`, et appuyez sur `Entrée` pour en utiliser un. Dans un diff, `]` / `[` passent au fichier suivant / précédent, `n` / `N` au message suivant / précédent (une discussion, ou une note à l’agent ; le bouton **Message suivant** de la barre du diff fait de même), et `v` marque le fichier courant comme vu.
+4. `Ctrl-w h`, `Tab` ou `Échap` reviennent aux blocs ; un second `Échap` ferme le panneau.
 
 Sur le bloc actif : `za` le replie ou le déplie, `zs` passe du format court au format normal, `zz` l’agrandit, et `r` relit ClickUp tout de suite (le ↻ du bloc).
 
@@ -43,10 +43,10 @@ Pages : `1` … `9` ou `⌘1` … `⌘9` ouvrent une page du rail (`⌘` seul s
 ## Les touches valables partout
 | Touche | Effet |
 |---|---|
-| `/` | aller au filtre ; `Esc` le vide |
+| `/` | aller au filtre ; `Échap` le vide |
 | `m` | seulement les miens : mes MR et mes tickets |
 | `i` | le panneau **Pour moi** : ce qui vous attend |
-| `Esc` | fermer, vider le filtre, quitter le curseur |
+| `Échap` | fermer, vider le filtre, quitter le curseur |
 | `⌘,` | Réglages |
 | `⌘⇧F` | Mode zen : le rail et l’en-tête de page se replient, les blocs prennent la fenêtre (aussi Présentation › Mode zen) ; l’en-tête revient quand vous filtrez (`/`) ou ouvrez Pour moi (`i`) |
 | `?` | les raccourcis clavier |
@@ -59,30 +59,30 @@ Pages : `1` … `9` ou `⌘1` … `⌘9` ouvrent une page du rail (`⌘` seul s
 ## La palette de commandes
 `⌘K` ouvre un seul champ pour aller à tout ce que Prism affiche et faire tout ce qu’il sait faire. Tapez-en une partie : une page ou un bloc (`ci`), un agent (son titre, son ticket, sa branche ou ses étiquettes), une MR (`!1957`, son titre, sa branche ou son auteur), un ticket (`4688`), un pipeline, un environnement, un pod, une page ou une clé des Réglages (`tooltip_delay`), un guide ou l’un de ses titres. `↑` / `↓` choisissent, `↵` y va. Sans rien taper : ce que vous avez ouvert en dernier, ce qui vous attend (un agent qui demande, une MR à relire), les pages.
 
-Les commandes de la console y sont aussi, avec leurs arguments : `note buy milk`, `remind demain 9h call Alice`, `agent fix the login test`, `theme nord` ; `⇥` complète le nom d’une commande, et `↵` sur une commande qui demande des arguments la tape pour vous. Ce qu’affiche une commande apparaît dans une notification, ou dans la console quand c’est une liste (`pack list`). Les commandes propres à Prism les accompagnent : Nouvel agent, Mode zen, Modifier la mise en page, Réglages, Aide, Console, Plein écran, Quitter Prism.
+Les commandes de la console y sont aussi, avec leurs arguments : `note buy milk`, `remind demain 9h call Alice`, `agent fix the login test`, `theme nord` ; `⇥` complète le nom d’une commande, et `↵` sur une commande qui demande des arguments la tape pour vous. Ce qu’affiche une commande apparaît dans une notification, ou dans la console quand c’est une liste (`pack list`). Les commandes propres à Prism les accompagnent : Nouvel agent, Mode zen, Modifier la disposition, Réglages, Aide, Console, Plein écran, Quitter Prism.
 
-N’importe quel ticket s’ouvre de là, même un que Prism n’affiche pas (fermé, d’un autre board) : dès 3 caractères, ce que vous tapez est aussi cherché dans le tracker, et ses tickets rejoignent le groupe Tickets dès que vous marquez une pause (« Recherche dans le tracker… » en attendant). Un identifiant tapé (`ABC-123`) s’ouvre tel quel. ClickUp n’a pas de recherche : Prism lit une fois les tickets des espaces suivis, fermés compris, et les garde 10 min ; Jira cherche dans le projet du board. L’interrupteur : **Chercher dans le tracker** (`[palette] tracker_search`).
+N’importe quel ticket s’ouvre de là, même un que Prism n’affiche pas (fermé, d’un autre tableau) : dès 3 caractères, ce que vous tapez est aussi cherché dans le tracker, et ses tickets rejoignent le groupe Tickets dès que vous marquez une pause (« Recherche dans le tracker… » en attendant). Un identifiant tapé (`ABC-123`) s’ouvre tel quel. ClickUp n’a pas de recherche : Prism lit une fois les tickets des espaces suivis, fermés compris, et les garde 10 min ; Jira cherche dans le projet du tableau. L’interrupteur : **Chercher dans le tracker** (`[palette] tracker_search`).
 
-`⌘↵` ouvre les actions de la ligne choisie : le menu d’une MR ou d’un ticket (approuver, rebaser, merger, relancer, statuts, actions d’agent…), les réponses rapides d’un agent, Autoriser, Interrompre. Une action irréversible demande un second `↵`. `Esc` revient en arrière, puis ferme.
+`⌘↵` ouvre les actions de la ligne choisie : le menu d’une MR ou d’un ticket (approuver, rebaser, merger, relancer, statuts, actions d’agent…), les réponses rapides d’un agent, Autoriser, Interrompre. Une action irréversible demande un second `↵`. `Échap` revient en arrière, puis ferme.
 
 Dans le terminal d’un agent, `⌘K` reste celui du terminal : il l’efface. **Touches gardées par le terminal** (`[agents] terminal_keys`, Réglages › Agents › CLI d’agent) liste les raccourcis qu’un terminal garde : `Cmd+K` par défaut ; ajoutez `Cmd+N`, `Cmd+1`… pour les garder aussi, retirez `Cmd+K` pour y ouvrir la palette. La palette s’ouvre aussi depuis **Présentation › Palette de commandes…**, et sur le téléphone depuis le bouton de recherche. Son raccourci et son interrupteur : Réglages › Interface › Palette (`[palette]`).
 
 [Ouvrir Réglages › Interface › Palette](prism:settings/palette)
 
 ## Panneaux fermés, shells restés ouverts
-Un panneau latéral (une MR, un ticket, les logs d’un pipeline ou d’un pod, un shell, un événement, ArgoCD, un fil) se ferme avec `Esc`, × ou un clic à côté. `⌘⇧T` rouvre le dernier fermé, tel qu’il était : le même pod, le même conteneur et le même log (actuel ou précédent), le même job ; ce qu’il affiche est relu. Sans rien taper, la palette liste les panneaux fermés récemment sous **Fermés récemment** (les dix derniers, le temps de la session), et la commande **Rouvrir le dernier panneau fermé**.
+Un panneau latéral (une MR, un ticket, les logs d’un pipeline ou d’un pod, un shell, un événement, ArgoCD, une discussion) se ferme avec `Échap`, × ou un clic à côté. `⌘⇧T` rouvre le dernier fermé, tel qu’il était : le même pod, le même conteneur et le même log (actuel ou précédent), le même job ; ce qu’il affiche est relu. Sans rien taper, la palette liste les panneaux fermés récemment sous **Fermés récemment** (les dix derniers, le temps de la session), et la commande **Rouvrir le dernier panneau fermé**.
 
-Les shells d’un worktree ou d’un pod survivent à leur tiroir : tmux les garde. Tant qu’il en reste un, la barre d’état affiche **N shells** : un clic les liste (où, depuis quand, ce qui y tourne, « kubectl a quitté » quand le pod a disparu), une ligne rouvre son tiroir, × ferme ses shells (cliquer deux fois). La palette les liste aussi, sous **Shells ouverts**.
+Les shells d’un worktree ou d’un pod survivent à leur tiroir : tmux les garde. Tant qu’il en reste un, la barre d’état affiche **N shells** : un clic les liste (où, depuis quand, ce qui y tourne, « kubectl a quitté » quand le pod a disparu), une ligne rouvre son tiroir, × ferme ses shells (deux clics). La palette les liste aussi, sous **Shells ouverts**.
 
 Un shell dans votre dossier personnel, de n’importe où : ``⌃` `` (``Ctrl+` `` ailleurs), **Shell dans le dossier personnel** dans la palette, ou **Fichier › Shell dans le dossier personnel**. Les mêmes shells à chaque fois ; tmux les garde comme ceux d’un worktree, et **N shells** les liste sous `~`.
 
-Pour garder un panneau ouvert pendant que vous cliquez ailleurs, activez **Épingler les panneaux latéraux** (`[appearance] pin_drawers`, Réglages › Interface › Apparence) : une épingle dans l’en-tête de chaque panneau ; épinglé, seul × (ou `Esc`) le ferme. L’épingle est retenue par type de panneau.
+Pour garder un panneau ouvert pendant que vous cliquez ailleurs, activez **Épingler les panneaux latéraux** (`[appearance] pin_drawers`, Réglages › Interface › Apparence) : une épingle dans l’en-tête de chaque panneau ; épinglé, seul × (ou `Échap`) le ferme. L’épingle est retenue par type de panneau.
 
 ## La console
 ![La console après help](images/console.webp)
 
 
-La console descend du haut de la fenêtre. Sa touche est `` ` `` par défaut (`[console] key`) ; appuyez à nouveau dessus ou sur `Esc` pour la fermer.
+La console descend du haut de la fenêtre. Sa touche est `` ` `` par défaut (`[console] key`) ; appuyez à nouveau dessus ou sur `Échap` pour la fermer.
 
 Tapez `help` pour lister les commandes. La console sert aux actions et aux usages avancés ; se déplacer est le rôle du clavier (pages, zoom, filtre, seulement les miens, Réglages, Aide : voir plus haut). Les commandes :
 - `open !1957` ou `open ABC-4688` : ouvrir une merge request ou un ticket.
@@ -103,6 +103,6 @@ Tapez `help` pour lister les commandes. La console sert aux actions et aux usage
 ## Alias et notes rapides
 Les **alias** sont vos propres commandes courtes, développées avant exécution. Dans **Réglages › Agents › Console › Alias**, associez `r` à `agent review`, et `r !1957` lance `agent review !1957`. Ils apparaissent dans `help` et dans la complétion.
 
-Les **notes rapides** s’ouvrent par-dessus n’importe quelle vue avec `⌘⇧N` (`[notes] key`). `Enter` enregistre la note et garde le champ ouvert pour la suivante ; `Esc` le ferme. Les deux raccourcis acceptent un caractère, un nom de touche comme `Backquote`, ou une combinaison ; enregistrez-en un nouveau dans les Réglages.
+Les **notes rapides** s’ouvrent par-dessus n’importe quelle vue avec `⌘⇧N` (`[notes] key`). `Entrée` enregistre la note et garde le champ ouvert pour la suivante ; `Échap` le ferme. Les deux raccourcis acceptent un caractère, un nom de touche comme `Backquote`, ou une combinaison ; enregistrez-en un nouveau dans les Réglages.
 
 [Ouvrir Réglages › Agents › Console](prism:settings/console)

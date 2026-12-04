@@ -7,7 +7,7 @@ related: time, todo, settings, keyboard
 Gardez ce que vous ne devez pas oublier à côté de votre travail : notes libres, petites tâches, rappels notifiés par le système, les réunions du jour lues dans votre Calendrier, et vos mails non lus.
 
 ## Le bloc Notes
-Le bloc **Notes** contient de courtes notes qui restent sur cette machine. Tapez dans le champ et appuyez sur `Enter` pour en ajouter une ; `Shift+Enter` commence une nouvelle ligne. Au-dessus du champ, trois boutons choisissent le type de note :
+Le bloc **Notes** contient de courtes notes qui restent sur cette machine. Tapez dans le champ et appuyez sur `Entrée` pour en ajouter une ; `Maj+Entrée` commence une nouvelle ligne. Au-dessus du champ, trois boutons choisissent le type de note :
 
 | Type | Affichée |
 | --- | --- |
@@ -17,9 +17,9 @@ Le bloc **Notes** contient de courtes notes qui restent sur cette machine. Tapez
 
 Le dernier type utilisé est retenu. Dans une note, les identifiants de ticket et les références de MR deviennent des liens : un clic filtre tout le tableau de bord dessus, la petite flèche les ouvre.
 
-Pour modifier une note, double-cliquez sur son texte (ou donnez-lui le focus et appuyez sur `Enter`), modifiez, puis `Enter` pour enregistrer ou `Esc` pour annuler. Pour la supprimer, cliquez sur son ✕, puis sur **Supprimer ?** dans les secondes qui suivent. Son ➤ (affiché quand un agent tourne) liste les agents en cours, celui sélectionné dans la vue Agents en premier, chacun avec son ticket ou sa branche et s’il vous attend ou travaille : choisissez-en un, et la note lui est envoyée comme prompt, sans ses étiquettes. Tout de suite, même pendant qu’il travaille ou après une interruption : sa CLI la garde et la lit une fois son tour terminé. Seul un menu à son écran (une autorisation, sa question) la retient, envoyée d’elle-même une fois que vous y avez répondu (les notes envoyées entre-temps suivent, dans l’ordre ; la file survit à un redémarrage de Prism). Une note déjà en file pour cet agent, ou envoyée dans les 10 dernières secondes (un double clic), n’est pas envoyée deux fois. Une note TODO envoyée passe en DOING. Sur le téléphone, le même ➤ tape la note à l’agent choisi, comme le fait sa zone de réponse : avec **saisie** activée (Réglages › Accès à distance › Exposition), sa passkey une fois par agent pendant un moment. Au-delà de cinq notes, un champ de recherche apparaît.
+Pour modifier une note, double-cliquez sur son texte (ou donnez-lui le focus et appuyez sur `Entrée`), modifiez, puis `Entrée` pour enregistrer ou `Échap` pour annuler. Pour la supprimer, cliquez sur son ✕, puis sur **Supprimer ?** dans les secondes qui suivent. Son ➤ (affiché quand un agent tourne) liste les agents en cours, celui sélectionné dans la vue Agents en premier, chacun avec son ticket ou sa branche et s’il vous attend ou travaille : choisissez-en un, et la note lui est envoyée comme prompt, sans ses étiquettes. Tout de suite, même pendant qu’il travaille ou après une interruption : sa CLI la garde et la lit une fois son tour terminé. Seul un menu à son écran (une autorisation, sa question) la retient, envoyée d’elle-même une fois que vous y avez répondu (les notes envoyées entre-temps suivent, dans l’ordre ; la file survit à un redémarrage de Prism). Une note déjà en file pour cet agent, ou envoyée dans les 10 dernières secondes (un double clic), n’est pas envoyée deux fois. Une note TODO envoyée passe en DOING. Sur le téléphone, le même ➤ tape la note à l’agent choisi, comme le fait sa zone de réponse : avec **saisie** activée (Réglages › Accès à distance › Exposition), sa passkey une fois par agent pendant un moment. Au-delà de cinq notes, un champ de recherche apparaît.
 
-Les notes et la mise en page sont enregistrées en JSON dans le dossier de données de l’application, `~/Library/Application Support/app.prism.desktop/`.
+Les notes et la disposition sont enregistrées en JSON dans le dossier de données de l’application, `~/Library/Application Support/app.prism.desktop/`.
 
 ## Les notes comme tâches
 Une note épinglée ou une note du jour peut devenir une petite tâche. Survolez son bord gauche pour voir la pastille de statut :
@@ -56,7 +56,7 @@ Les rappels se trouvent en haut du bloc, le plus proche d’abord, avec le temps
 > Un rappel manqué pendant que Prism ne tournait pas est quand même notifié à sa prochaine vérification, comme « Rappel (manqué) ».
 
 ## Notes rapides depuis n’importe où
-Appuyez sur `⌘⇧N` pour ouvrir les notes par-dessus n’importe quelle vue, Agents et Réglages compris, avec le curseur dans le champ. `Enter` enregistre et garde le champ ouvert pour la note suivante ; `Esc` ferme. Changez le raccourci dans Réglages › Travail › Notes (`[notes] key`). S’il contient `⌘` ou `⌃`, le raccourci fonctionne aussi pendant que vous tapez dans un champ.
+Appuyez sur `⌘⇧N` pour ouvrir les notes par-dessus n’importe quelle vue, Agents et Réglages compris, avec le curseur dans le champ. `Entrée` enregistre et garde le champ ouvert pour la note suivante ; `Échap` ferme. Changez le raccourci dans Réglages › Travail › Notes (`[notes] key`). S’il contient `⌘` ou `⌃`, le raccourci fonctionne aussi pendant que vous tapez dans un champ.
 
 [Ouvrir Réglages › Travail › Notes](prism:settings/notes)
 
@@ -74,7 +74,7 @@ Le bloc **Aujourd’hui** montre les réunions du jour, lues localement dans le 
 
 Le bloc suit le sélecteur de date de l’en-tête : choisissez un autre jour pour voir son agenda.
 
-Prism envoie aussi une notification avant chaque réunion où vous êtes attendu, même quand sa fenêtre est fermée. Le délai est de 5 minutes par défaut : `[alerts] meeting_lead_minutes` (Réglages › Interface › Seuils).
+Prism envoie aussi une notification avant chaque réunion où vous êtes attendu, même quand sa fenêtre est fermée. L’avance est de 5 minutes par défaut : `[alerts] meeting_lead_minutes` (Réglages › Interface › Seuils).
 
 > [!NOTE]
 > Avec le Calendrier de macOS, au premier lancement, macOS demande si Prism peut lire vos calendriers. Si vous avez refusé, autorisez Prism dans Réglages Système → Confidentialité et sécurité → Calendriers, puis relancez Prism.

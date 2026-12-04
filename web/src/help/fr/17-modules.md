@@ -84,7 +84,7 @@ static BLOCKS: &[&dyn prism_module::Block] = &[&hello::HELLO];
 prism_module::module!(BLOCKS);
 ```
 
-Son collecteur est une boucle lancée dans `start`, comme dans Prism : `loop { lire; ctx.publish(&état); ctx.pause(délai).await }`. Chaque `pause` rend la main à Prism, qui reprend la boucle quand cette partie est de nouveau due. Prism lance git, GitLab et les programmes à part : ce qu'un bloc joint (`join_all`, `buffer_unordered`) avance côte à côte, huit appels au plus à la fois, comme dans Prism ; un module construit avec un `prism-module` plus ancien les fait l'un après l'autre. Une panique, ou un appel qui calcule plus de deux minutes (ce que Prism fait pour lui, git, GitLab, un programme, à part ; dix minutes en tout), arrête le back end : ses blocs le disent, et Prism le relance 30 s plus tard. Ses lignes `tracing` (`tracing::warn!`, avec `tracing` dans ses dépendances) vont au journal de Prism, comme celles d'un bloc de Prism.
+Son collecteur est une boucle lancée dans `start`, comme dans Prism : `loop { lire; ctx.publish(&état); ctx.pause(délai).await }`. Chaque `pause` rend la main à Prism, qui reprend la boucle quand cette partie est de nouveau due. Prism lance git, GitLab et les programmes à part : ce qu'un bloc joint (`join_all`, `buffer_unordered`) avance côte à côte, huit appels au plus à la fois, comme dans Prism ; un module construit avec un `prism-module` plus ancien les fait l'un après l'autre. Une panique, ou un appel qui calcule plus de deux minutes (ce que Prism fait pour lui, git, GitLab, un programme, à part ; dix minutes en tout), arrête le back end : ses blocs le disent, et Prism le relance 30 s plus tard. Ses lignes `tracing` (`tracing::warn!`, avec `tracing` dans ses dépendances) vont au log de Prism, comme celles d'un bloc de Prism.
 
 Build : `rustup target add wasm32-wasip2` une fois, puis `cargo build --release --target wasm32-wasip2`. `vite build` copie le composant dans `dist/<id>/` avec `module.toml`.
 
@@ -95,11 +95,11 @@ Le pack d'une équipe installe ses modules : chaque `[[modules]]` en nomme un et
 ```toml
 [[modules]]
 id = "hello"
-source = "glab:groupe/prism-pack:modules/hello@main"   # un dossier d'un dépôt
+source = "glab:group/prism-pack:modules/hello@main"   # un dossier d'un dépôt
 # "gh:owner/repo:dist/hello.zip@v2" (une archive), ou un dossier ou un .zip à côté du pack
 ```
 
-Importer ou mettre à jour le pack place chaque module dans `modules/<id>/`, en entier ; retirer le pack, ou un module du pack, retire le dossier. L'alerte de mise à jour des packs signale aussi qu'un de ses modules a changé à sa source. Un module du pack que vous supprimez dans les Réglages reste à l'écart de ses mises à jour (`[modules] removed`) jusqu'à ce que vous le **Remettiez**.
+Importer ou mettre à jour le pack place chaque module dans `modules/<id>/`, en entier ; retirer le pack, ou un module du pack, retire le dossier. L'alerte de mise à jour des packs signale aussi qu'un de ses modules a changé à sa source. Un module du pack que vous supprimez dans les Réglages reste à l'écart de ses mises à jour (`[modules] removed`) jusqu'à ce que vous cliquiez sur **Remettre**.
 
 ## Lui faire confiance
 
@@ -109,7 +109,7 @@ Une nouvelle version qu'apporte un pack, d'un module auquel vous avez fait confi
 
 ## L'installer et l'essayer
 
-Sans pack : **Installer un module** dans Réglages › Général › Packs › Modules (ou `prism modules install <source>`) depuis son dossier ou son `.zip` (`dist/<id>`), ou le dossier d'un dépôt à une ref (`gh:owner/repo:dist/hello@v1`). Rechargez la fenêtre, faites-lui confiance, redémarrez Prism pour son back end, puis ajoutez ses blocs à une page (**+ Bloc**). Sa source est gardée : **Réinstaller** la relit, et un changement là-bas apparaît dans la barre d'état comme pour un pack. Les lignes et les erreurs de son back end sont dans le journal de Prism (`module <id>: …`). Dans le profil de démo, ses blocs montrent l'état de `Block::demo`.
+Sans pack : **Installer un module** dans Réglages › Général › Packs › Modules (ou `prism modules install <source>`) depuis son dossier ou son `.zip` (`dist/<id>`), ou le dossier d'un dépôt à une ref (`gh:owner/repo:dist/hello@v1`). Rechargez la fenêtre, faites-lui confiance, redémarrez Prism pour son back end, puis ajoutez ses blocs à une page (**+ Bloc**). Sa source est gardée : **Réinstaller** la relit, et un changement là-bas apparaît dans la barre d'état comme pour un pack. Les lignes et les erreurs de son back end sont dans le log de Prism (`module <id>: …`). Dans le profil de démo, ses blocs montrent l'état de `Block::demo`.
 
 ## Quand il plante
 
