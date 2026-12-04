@@ -101,7 +101,9 @@ and its code, and proposes a ticket or an agent to launch, applied in one click.
 - **Another computer's Prism**: a server running `prism-server` (no window, no WebKit) or a second
   desktop opens in a window of this one, its agents, terminals and settings with it; paired with a
   code, its critical actions confirmed with Touch ID (polkit on Linux), its waiting agents in your
-  status bar and notifications.
+  status bar and notifications. Your phone reaches those computers too, relayed by this one:
+  their profiles in its switcher, each answering with its own rights for a phone and what it
+  lets this computer do.
 
 ## Getting started
 
@@ -145,6 +147,7 @@ type. Prism finds these tools in the PATH of your login shell, even when opened 
 | Data (GCP) | [`gcloud`](https://cloud.google.com/sdk), logged in: `gcloud auth login` | `brew install --cask google-cloud-sdk` |
 | Docker | the `docker` CLI and a running engine | Docker Desktop, OrbStack… |
 | ClickUp, Jira | an API token, pasted in Settings (kept in the system keychain) | |
+| Notion HTML blocks (Web view's Import…, Update on Notion) | an internal integration's token, pasted in Settings › Agents › Notion (keychain), the pages shared with it | |
 | Microsoft 365 mail | an app registered in Entra ID by your organization | |
 | Gmail, Google Calendar | an OAuth client of your own Google Cloud project (Help › Signing in to Google) | |
 | macOS Calendar | nothing: macOS asks for access once | |
