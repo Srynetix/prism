@@ -23,7 +23,7 @@ import { mrKey } from './mr-ref'
 import { canMerge, mergeState, openMrs, rebaseHint } from './rules'
 import type { MergeRequest } from './types'
 import { forgeName, meOn, mrNumber } from './forge'
-import { t } from './i18n.svelte'
+import { t, tc } from './i18n.svelte'
 
 /**
  * Prism console, dropped down by its shortcut (`[console] key`): a command palette
@@ -306,7 +306,7 @@ const COMMANDS: Record<string, Command> = {
       if (first === 'list') {
         await loadRequests(true)
         if (!requests.list.length) return print(t('no requests yet'), 'muted')
-        for (const r of requests.list) print(`  #${r.number}  ${r.state === 'open' ? t('open  ') : shipped(r) ? t('done  ') : t('closed')}  ${r.title}  (${r.name})`, r.state === 'open' ? '' : 'muted')
+        for (const r of requests.list) print(`  #${r.number}  ${r.state === 'open' ? t('open  ') : shipped(r) ? t('done  ') : tc('console', 'closed')}  ${r.title}  (${r.name})`, r.state === 'open' ? '' : 'muted')
         return
       }
       const kind = (['feature', 'bug', 'idea'] as const).find((k) => k === first)

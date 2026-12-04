@@ -376,7 +376,7 @@
         <b><span class="kind {i.origin}"></span>{i.name}</b>
         <span class="tools">
           {#if i.w.prunable}
-            <button class="btn sm ghost" onclick={prune} disabled={busy}><Icon name="prune" />{t('Prune')}</button>
+            <button class="btn sm ghost" onclick={prune} disabled={busy}><Icon name="prune" />{tc('worktrees', 'Prune')}</button>
           {:else}
             <button class="btn sm icon ghost" onclick={() => run(() => openWorktree(i.w.path, 'editor'))} disabled={!snap.open_with?.editor} title={snap.open_with?.editor ? t('Open in {app}', { app: snap.open_with.editor }) : t('No editor in [open_with]')} aria-label={t('Editor')}><Icon name="code" /></button>
             <ShellButton path={i.w.path} />

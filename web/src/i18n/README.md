@@ -38,7 +38,8 @@ saved names), the prompts sent to agents (they follow `[agents] prompt_language`
 
 ## French
 
-- **Vous**, never tu. Actions in the infinitive (`Ouvrir`, `Relancer le pipeline`), states as
+- **Vous**, never tu, except in what is addressed to an agent (prompts, quick answers, prompt
+  placeholders) or to the companion pet, which says tu. Actions in the infinitive (`Ouvrir`, `Relancer le pipeline`), states as
   adjectives or past participles (`Ouverte`, `Mergée`).
 - Typography: `«  »` for quotes (with no-break spaces inside), a no-break space (U+00A0) before
   `:` `;` `?` `!` `»` and after `«`; `…` for the ellipsis; capital only at the start of a label.
@@ -76,3 +77,25 @@ saved names), the prompts sent to agents (they follow `[agents] prompt_language`
 | loading… | chargement… |
 | retry | relancer |
 | logs | logs |
+| refinement, refine | affinage, affiner |
+| CLI | CLI (f.) — « la CLI » |
+| repository, repo | dépôt |
+| label | étiquette |
+| thread (of an MR) | discussion |
+| blocker | bloqueur |
+| artifact | artefact |
+| quick action | action rapide |
+| passkey, skill | passkey, skill |
+| pull, push | tirer, pousser |
+| usage (CPU, memory, plan) | utilisation |
+| plan (a CLI's subscription) | forfait |
+| Day trail, Digest | Fil du jour, Résumé |
+| exit code | code de sortie |
+| Esc, Enter | Échap, Entrée |
+| EPIC | EPIC (m.) — « un EPIC » |
+| Trash | Corbeille |
+| prefilled | prérempli |
+
+« Répondre » has no passive: never « une question répondue », write « une fois la réponse donnée ».
+A key used in two places with two meanings is split with `tc` (`tc('console', 'closed')`): the
+dictionaries are merged into one, so the same key translated twice keeps only one translation.
