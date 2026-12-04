@@ -14,6 +14,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no repository where agents create worktrees ([[repos]] path, and primary = true or worktrees = true)", "aucun dépôt où les agents créent des worktrees ([[repos]] path, et primary = true ou worktrees = true)"),
     ("this agent has not started yet: Start it", "cet agent n’a pas encore démarré : lancez-le"),
     ("this agent is not waiting for a permission", "cet agent n’attend pas d’autorisation"),
+    ("this agent is not stopped by an API error", "cet agent n’est pas arrêté par une erreur d’API"),
     ("the agent “{title}” works in it", "l’agent « {title} » y travaille"),
     ("the Claude Desktop session “{title}” uses it", "la session Claude Desktop « {title} » l’utilise"),
     ("stop the agent first", "arrêtez d’abord l’agent"),

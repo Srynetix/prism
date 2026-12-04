@@ -401,6 +401,27 @@ fn pasted(tmux: &Server) -> usize {
     tmux.calls_of("paste-buffer").len()
 }
 
+/// Resume and Compact then resume, from a phone or a peer as much as from the window: only for an
+/// agent stopped by an API error. One at work gets neither its resume prompt nor `/compact`.
+#[tokio::test]
+async fn only_an_agent_in_error_is_resumed_or_compacted() {
+    let b = Bench::new();
+    let id = b.agents.spawn(b.launch("Busy")).await.unwrap();
+    b.shown(&id).await.unwrap();
+    let typed = || pasted(&b.tmux) + b.tmux.calls_of("send-keys").len();
+    let before = typed();
+    assert!(b.agents.resume_failed(&id, None).await.unwrap_err().to_string().contains("not stopped by an API error"));
+    assert!(b.agents.resume_failed(&id, Some(chrono::Utc::now() + chrono::Duration::hours(1))).await.is_err(), "nor planned");
+    assert!(b.agents.compact_then_resume(&id).await.is_err());
+    assert!(b.agents.resume_failed("nobody", None).await.is_err());
+    assert_eq!(typed(), before, "nothing typed");
+    // Stopped by an API error: resumed.
+    let failure = hook::Line { t: chrono::Utc::now().timestamp_millis(), event: "StopFailure".into(), reason: Some("overloaded".into()), what: Some("API Error: 529 Overloaded".into()), ..Default::default() };
+    hook::append(&b.agents.inner.events, &id, &failure).unwrap();
+    assert_eq!(b.shown(&id).await.unwrap().status, SessionStatus::Failed);
+    b.agents.resume_failed(&id, None).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_chain_runs_once_its_agent_has_worked() {
     let b = Bench::new();
