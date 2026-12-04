@@ -21,6 +21,7 @@ use std::{
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use chrono::{DateTime, Utc};
+use prism_agents::PodRef;
 use prism_base::{i18n::tr, platform, tr};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -51,15 +52,15 @@ const ERR_MAX: usize = 64 << 10;
 pub enum ContainerRef {
     /// A container of the Docker block, by its id.
     Docker { id: String },
-    /// A pod's container (its first, when none is named).
-    Pod { context: String, namespace: String, pod: String, container: Option<String> },
+    /// A pod's container (its first, when none is named), as its shells name it too.
+    Pod(PodRef),
 }
 
 /// A container reached: by `docker` (its context, empty for the current one) or `kubectl`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Container {
     Docker { context: String, id: String },
-    Pod { context: String, namespace: String, pod: String, container: Option<String> },
+    Pod(PodRef),
 }
 
 /// One entry of a folder.
@@ -146,13 +147,6 @@ fn digest(bytes: &[u8]) -> String {
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A Kubernetes object's name (DNS-1123): nothing of an option or a path reaches `kubectl`.
-fn k8s_name(what: &str, s: &str) -> Result<()> {
-    let ok = !s.is_empty() && s.len() <= 253 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') && s.as_bytes()[0].is_ascii_alphanumeric();
-    ensure!(ok, "not a {what} name: {s}");
-    Ok(())
-}
-
 /// A path in the container: absolute, on one line.
 fn absolute(path: &str) -> Result<&str> {
     ensure!(path.starts_with('/') && !path.contains(['\0', '\n']), tr!("{path}: not an absolute path in the container", path = path));
@@ -167,41 +161,28 @@ fn base_name(path: &str) -> &str {
 impl Container {
     /// A container of the Docker block: its id as Docker writes them (no option slipped in).
     pub fn docker(context: &str, id: &str) -> Result<Self> {
-        ensure!(!id.is_empty() && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)), "not a container id: {id}");
+        ensure!(!id.is_empty() && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)), tr!("{id}: not a container id", id = id));
         Ok(Self::Docker { context: context.to_string(), id: id.to_string() })
     }
 
-    /// A pod's container: Kubernetes names only, the context as `--context=` whatever its name.
-    pub fn pod(context: &str, namespace: &str, pod: &str, container: Option<&str>) -> Result<Self> {
-        ensure!(!context.is_empty(), "no kube context");
-        k8s_name("namespace", namespace)?;
-        k8s_name("pod", pod)?;
-        if let Some(c) = container {
-            k8s_name("container", c)?;
-        }
-        Ok(Self::Pod { context: context.to_string(), namespace: namespace.to_string(), pod: pod.to_string(), container: container.map(String::from) })
+    /// A pod's container: its names checked as for its shells (`PodRef::check`).
+    pub fn pod(pod: PodRef) -> Result<Self> {
+        pod.check()?;
+        Ok(Self::Pod(pod))
     }
 
     fn program(&self) -> &'static str {
         match self {
             Self::Docker { .. } => "docker",
-            Self::Pod { .. } => "kubectl",
+            Self::Pod(_) => "kubectl",
         }
-    }
-
-    fn docker_cli(context: &str) -> tokio::process::Command {
-        let mut cmd = platform::command("docker");
-        if !context.is_empty() {
-            cmd.arg(format!("--context={context}"));
-        }
-        cmd
     }
 
     /// `argv` run in the container; `input`: its standard input open.
     fn exec(&self, input: bool, argv: &[&str]) -> tokio::process::Command {
         let mut cmd = match self {
             Self::Docker { context, id } => {
-                let mut cmd = Self::docker_cli(context);
+                let mut cmd = crate::docker::command(context);
                 cmd.arg("exec");
                 if input {
                     cmd.arg("-i");
@@ -209,17 +190,9 @@ impl Container {
                 cmd.arg(id);
                 cmd
             }
-            Self::Pod { context, namespace, pod, container } => {
+            Self::Pod(pod) => {
                 let mut cmd = platform::command("kubectl");
-                cmd.args([format!("--context={context}"), format!("--namespace={namespace}"), "exec".into()]);
-                if input {
-                    cmd.arg("-i");
-                }
-                cmd.arg(pod);
-                if let Some(c) = container {
-                    cmd.arg(format!("--container={c}"));
-                }
-                cmd.arg("--");
+                cmd.args(pod.kubectl_exec(input.then_some("-i")));
                 cmd
             }
         };
@@ -240,7 +213,7 @@ impl Container {
         if lower.contains("executable file not found") || lower.contains("no such file or directory: unknown") || lower.contains("exec: \"sh\"") {
             return anyhow!(match self {
                 Self::Docker { .. } => tr("This container has no shell (a minimal image): its files cannot be listed. A file whose path you know still downloads."),
-                Self::Pod { .. } => tr("This container has no shell (a minimal image): its files cannot be listed nor read."),
+                Self::Pod(_) => tr("This container has no shell (a minimal image): its files cannot be listed nor read."),
             });
         }
         let line = err.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("failed");
@@ -271,7 +244,7 @@ impl Container {
             return Err(self.failure(&out.stderr, status.code(), path));
         }
         let real = String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string();
-        ensure!(real.starts_with('/'), "the container's answer cannot be read");
+        ensure!(real.starts_with('/'), tr("the container's answer cannot be read"));
         Ok(real)
     }
 
@@ -281,12 +254,12 @@ impl Container {
         let path = absolute(path)?;
         let (bytes, truncated) = match self {
             Self::Docker { context, id } => {
-                let mut cmd = Self::docker_cli(context);
+                let mut cmd = crate::docker::command(context);
                 // `-L`: a link gives what it points to.
                 cmd.args(["cp", "-L", &format!("{id}:{path}"), "-"]);
                 tar_head(&self.head(cmd, path, TEXT_MAX + 1 + TAR_ROOM).await?)?
             }
-            Self::Pod { .. } => {
+            Self::Pod(_) => {
                 let mut bytes = self.head(self.exec(false, &["cat", "--", path]), path, TEXT_MAX + 1).await?;
                 let truncated = bytes.len() > TEXT_MAX;
                 bytes.truncate(TEXT_MAX);
@@ -385,7 +358,7 @@ impl Container {
         let part = beside(dest, "prism-part");
         let _ = std::fs::remove_file(&part);
         let done = match self.save_into(path, dir, &part, max, create).await {
-            Ok(()) => std::fs::rename(&part, dest).with_context(|| format!("writing {}", dest.display())),
+            Ok(()) => std::fs::rename(&part, dest).with_context(|| tr!("writing {path}", path = dest.display())),
             Err(e) => Err(e),
         };
         if done.is_err() {
@@ -400,7 +373,7 @@ impl Container {
         match (self, dir) {
             // Docker: a tar of it, even from a stopped container or one without a shell.
             (Self::Docker { context, id }, _) => {
-                let mut cmd = Self::docker_cli(context);
+                let mut cmd = crate::docker::command(context);
                 // `-L`: a link (`/etc/os-release` on Alpine) gives what it points to.
                 cmd.args(["cp", "-L", &format!("{id}:{path}"), "-"]).kill_on_drop(true);
                 if dir {
@@ -420,8 +393,8 @@ impl Container {
                     out
                 }
             }
-            (Self::Pod { .. }, false) => self.pipe(self.exec(false, &["cat", "--", path]), path, max, create(dest)?, |f| f.sync_all()).await,
-            (Self::Pod { .. }, true) => {
+            (Self::Pod(_), false) => self.pipe(self.exec(false, &["cat", "--", path]), path, max, create(dest)?, |f| f.sync_all()).await,
+            (Self::Pod(_), true) => {
                 let parent = match path.trim_end_matches('/').rsplit_once('/') {
                     Some(("", _)) | None => "/",
                     Some((p, _)) => p,
@@ -473,7 +446,7 @@ impl Container {
         for src in sources {
             let meta = std::fs::metadata(src).with_context(|| tr!("{path}: not found", path = src.display().to_string()))?;
             ensure!(meta.is_file(), tr!("{path}: only files can be sent, not a folder", path = src.display().to_string()));
-            ensure!(src.is_absolute(), "not an absolute path: {}", src.display());
+            ensure!(src.is_absolute(), tr!("{path}: not an absolute path", path = src.display()));
             let name = src.file_name().and_then(|n| n.to_str()).with_context(|| tr!("{path}: a name the container cannot take", path = src.display().to_string()))?;
             self.send(dir, src, name, meta.len()).await?;
         }
@@ -491,7 +464,7 @@ impl Container {
         folder.create(&tmp)?;
         let src = tmp.join(name);
         let sent = async {
-            prism_agents::files::create_private(&src)?.write_all(bytes)?;
+            prism_base::files::create_private(&src)?.write_all(bytes)?;
             self.send(dir, &src, name, bytes.len() as u64).await
         }
         .await;
@@ -508,13 +481,13 @@ impl Container {
         let to = format!("{dir}/{name}");
         let mut cmd = match self {
             Self::Docker { context, id } => {
-                let mut cmd = Self::docker_cli(context);
+                let mut cmd = crate::docker::command(context);
                 cmd.arg("cp").arg(src).arg(format!("{id}:{to}")).stdin(Stdio::null());
                 cmd
             }
-            Self::Pod { .. } => self.exec(true, &["sh", "-c", WRITE, "sh", &to]),
+            Self::Pod(_) => self.exec(true, &["sh", "-c", WRITE, "sh", &to]),
         };
-        if matches!(self, Self::Pod { .. }) {
+        if matches!(self, Self::Pod(_)) {
             cmd.stdin(Stdio::from(std::fs::File::open(src)?));
         }
         // Nothing to read of its output: sent nowhere, its errors only kept.
@@ -595,7 +568,7 @@ async fn copy_capped<R: AsyncRead + Unpin>(from: &mut R, to: &tokio::sync::mpsc:
         if total > max {
             bail!(tr!("over {size} MB: too big to download", size = (max >> 20).to_string()));
         }
-        to.send(buf[..n].to_vec()).await.map_err(|_| anyhow!("the file could not be written"))?;
+        to.send(buf[..n].to_vec()).await.map_err(|_| anyhow!(tr("the file could not be written")))?;
     }
 }
 
@@ -632,7 +605,7 @@ fn tar_head(tar: &[u8]) -> Result<(Vec<u8>, bool)> {
         }
         if kind.is_file() && !header.as_bytes().iter().all(|&b| b == 0) {
             let shown = size.min(TEXT_MAX);
-            ensure!(data + shown <= tar.len(), "the container's answer cannot be read");
+            ensure!(data + shown <= tar.len(), tr("the container's answer cannot be read"));
             return Ok((tar[data..data + shown].to_vec(), size > TEXT_MAX));
         }
         // What comes before the file (a long name, PAX's attributes): skipped.
@@ -663,7 +636,7 @@ fn as_text(bytes: Vec<u8>, truncated: bool) -> ContainerFileText {
 /// `LIST`'s answer read.
 fn parse_listing(text: &str) -> Result<ContainerListing> {
     let mut lines = text.lines();
-    let path = lines.next().filter(|p| p.starts_with('/')).context("the container's answer cannot be read")?.to_string();
+    let path = lines.next().filter(|p| p.starts_with('/')).context(tr("the container's answer cannot be read"))?.to_string();
     let mut stats: HashMap<&str, (Option<u64>, Option<DateTime<Utc>>)> = HashMap::new();
     for line in lines.by_ref() {
         if line == "//" {
@@ -756,12 +729,17 @@ mod tests {
         assert!(parse_listing("sh: not found\n").is_err());
     }
 
+    fn pod(context: &str, namespace: &str, pod: &str, container: Option<&str>) -> Result<Container> {
+        Container::pod(PodRef { context: context.into(), namespace: namespace.into(), pod: pod.into(), container: container.map(String::from) })
+    }
+
     #[test]
     fn names_reaching_the_clis_are_checked() {
-        assert!(Container::pod("gke_x", "apps", "api-7f9c-abcde", Some("api")).is_ok());
-        assert!(Container::pod("gke_x", "apps", "--all", None).is_err());
-        assert!(Container::pod("gke_x", "Apps", "api", None).is_err());
-        assert!(Container::pod("", "apps", "api", None).is_err());
+        assert!(pod("gke_x", "apps", "api-7f9c-abcde", Some("api")).is_ok());
+        assert!(pod("gke_x", "apps", "--all", None).is_err());
+        assert!(pod("gke_x", "Apps", "api", None).is_err());
+        assert!(pod("gke_x", "apps", "api", Some("-c")).is_err());
+        assert!(pod("", "apps", "api", None).is_err());
         assert!(Container::docker("", "3f9c1e0a7b").is_ok());
         assert!(Container::docker("", "-v").is_err());
         assert!(Container::docker("", "a:b").is_err());
@@ -775,7 +753,7 @@ mod tests {
 
     #[test]
     fn the_commands_run() {
-        let pod = Container::pod("ctx a", "apps", "api-1", Some("web")).unwrap();
+        let pod = pod("ctx a", "apps", "api-1", Some("web")).unwrap();
         let cmd = pod.exec(true, &["cat", "--", "/x"]);
         let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["--context=ctx a", "--namespace=apps", "exec", "-i", "api-1", "--container=web", "--", "cat", "--", "/x"]);
@@ -805,7 +783,7 @@ mod tests {
         assert!(said("OCI runtime exec failed: exec failed: unable to start container process: exec: \"sh\": executable file not found in $PATH: unknown", Some(126)).contains("no shell"));
         assert_eq!(said("permission denied\n", Some(1)), "docker: permission denied");
         // A pod not running: kubectl's words, not Docker's promise of a download.
-        let pod = Container::pod("ctx", "apps", "api-1", None).unwrap();
+        let pod = pod("ctx", "apps", "api-1", None).unwrap();
         assert_eq!(pod.failure(b"error: cannot exec into a container in a completed pod; current phase is Succeeded: pod api-1 is not running", Some(1), "/x").to_string(), "kubectl: error: cannot exec into a container in a completed pod; current phase is Succeeded: pod api-1 is not running");
     }
 

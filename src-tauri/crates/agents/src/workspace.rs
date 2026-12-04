@@ -101,7 +101,7 @@ impl Agents {
         let folder = self.dir(id)?;
         let dest = self.download_slot()?;
         let to = dest.clone();
-        let name = tokio::task::spawn_blocking(move || files::export(&folder, &paths, &name, files::MAX_DOWNLOAD, false, &to, files::create_private)).await??;
+        let name = tokio::task::spawn_blocking(move || files::export(&folder, &paths, &name, files::MAX_DOWNLOAD, false, &to, prism_base::files::create_private)).await??;
         Ok(files::Prepared { name, path: dest.display().to_string() })
     }
 

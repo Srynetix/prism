@@ -204,6 +204,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ("the exploration failed: {why}", "l’exploration a échoué : {why}"),
     ("Command Code cannot explore a repository on its own: pick another CLI for the assistant ([agents.assistant] provider)", "Command Code ne sait pas explorer un dépôt seul : choisissez une autre CLI pour l’assistant ([agents.assistant] provider)"),
     ("Antigravity CLI cannot explore a repository read-only for sure: pick another CLI for the assistant ([agents.assistant] provider)", "Antigravity CLI ne garantit pas d’explorer un dépôt en lecture seule : choisissez une autre CLI pour l’assistant ([agents.assistant] provider)"),
+    // A pod's names (pod_shells.rs), for its shells and its files.
+    ("no kube context", "aucun contexte kube"),
+    ("{name}: not a Kubernetes name", "{name} : pas un nom Kubernetes"),
     // Projects › Branches
     ("a protected branch", "une branche protégée"),
     ("the clone is on it", "le clone est dessus"),

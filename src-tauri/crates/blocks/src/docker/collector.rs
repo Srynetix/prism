@@ -99,15 +99,22 @@ struct Disk {
     container_sizes: HashMap<String, u64>,
 }
 
+/// `docker`, on the daemon of `context` (`--context=`, whatever its name; empty: the current one):
+/// every call of the block and of a container's files.
+pub(crate) fn command(context: &str) -> tokio::process::Command {
+    let mut cmd = crate::platform::command("docker");
+    let context = context.trim();
+    if !context.is_empty() {
+        cmd.arg(format!("--context={context}"));
+    }
+    cmd
+}
+
 impl Docker {
     /// `docker [--context …] <args>`: its standard output, or its error.
     async fn cli(&self, args: &[&str]) -> Result<String> {
-        let mut cmd = crate::platform::command("docker");
-        let context = self.cfg.context.trim();
-        if !context.is_empty() {
-            cmd.args(["--context", context]);
-        }
-        let out = tokio::time::timeout(Duration::from_secs(60), cmd.args(args).kill_on_drop(true).output()).await.context(tr("docker did not answer within a minute"))?.context(tr("docker not found: is it installed, in the login shell's PATH?"))?;
+        let mut cmd = command(&self.cfg.context);
+        let out =tokio::time::timeout(Duration::from_secs(60), cmd.args(args).kill_on_drop(true).output()).await.context(tr("docker did not answer within a minute"))?.context(tr("docker not found: is it installed, in the login shell's PATH?"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             bail!("docker {}: {}", args.first().copied().unwrap_or_default(), err.trim().lines().last().unwrap_or("failed"));
@@ -191,12 +198,7 @@ pub async fn container_action(id: &str, action: &str) -> Result<()> {
 pub async fn logs(id: &str) -> Result<String> {
     let d = docker()?;
     d.container(id)?;
-    let mut cmd = crate::platform::command("docker");
-    let context = d.cfg.context.trim();
-    if !context.is_empty() {
-        cmd.args(["--context", context]);
-    }
-    let out = cmd.args(["logs", "--tail", &LOG_LINES.to_string(), id]).output().await.context(tr("docker not found"))?;
+    let out = command(&d.cfg.context).args(["logs", "--tail", &LOG_LINES.to_string(), id]).output().await.context(tr("docker not found"))?;
     anyhow::ensure!(out.status.success(), "docker logs: {}", String::from_utf8_lossy(&out.stderr).trim());
     // `docker logs` writes the container's stderr on its own: both, the output first.
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
