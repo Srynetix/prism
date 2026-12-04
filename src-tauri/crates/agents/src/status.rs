@@ -75,6 +75,34 @@ pub struct Fold {
     partial: Vec<u8>,
 }
 
+/// What an agent asking a permission waits for (`needs_action`): Allow, the tool, what it touches.
+pub(crate) fn allow_text(tool: Option<&str>, what: Option<&str>) -> String {
+    let tool = tool.unwrap_or("a tool");
+    match what {
+        Some(what) => format!("Allow {tool}: {what}"),
+        None => format!("Allow {tool}"),
+    }
+}
+
+/// What Prism reads of a CLI besides its hooks, at each refresh: its screen, where it says what its
+/// hooks do not (Antigravity CLI: a permission asked, Esc), read while it needs it (`watched`) and
+/// applied to its agents, with what it keeps of each one between two refreshes. One per CLI that
+/// needs it (`cli_watchers`), owned by the agents' state.
+pub(crate) trait CliWatch: Send {
+    /// The agent's screen is to be read this refresh.
+    fn watched(&self, a: &crate::state::Agent) -> bool;
+    /// The screens read (`screens`, by agent) applied to its agents: their status, what they wait
+    /// for, the lines written to their logs (`events`) for the rest to follow.
+    fn apply(&mut self, events: &Path, list: &mut [crate::state::Agent], screens: &std::collections::HashMap<String, String>);
+    /// Prism just answered the agent `id`'s permission (Allow, a key typed from its terminal view).
+    fn answered(&mut self, _id: &str) {}
+}
+
+/// The watches of the CLIs that need one.
+pub(crate) fn cli_watchers() -> Vec<Box<dyn CliWatch>> {
+    vec![Box::new(crate::antigravity::Watch::default())]
+}
+
 /// The longest stretch counted as working: a turn whose end the log missed (Prism closed, a hook
 /// lost) does not count the hours after it.
 const LONGEST_STRETCH_MS: i64 = 3 * 3_600_000;
@@ -204,12 +232,7 @@ impl Fold {
                 self.waiting = l.ask.as_ref().and_then(|a| crate::question::parse(l.id.as_deref().unwrap_or_default(), a)).map(Waiting::Question);
             }
             "PermissionRequest" => {
-                let tool = l.tool.as_deref().unwrap_or("a tool");
-                let ask = match &l.what {
-                    Some(what) => format!("Allow {tool}: {what}"),
-                    None => format!("Allow {tool}"),
-                };
-                self.set(SessionStatus::WaitingTool, Some(ask));
+                self.set(SessionStatus::WaitingTool, Some(allow_text(l.tool.as_deref(), l.what.as_deref())));
                 if l.tool.as_deref() == Some("ExitPlanMode") && let Some(text) = &l.plan {
                     self.waiting = Some(Waiting::Plan { call: l.id.clone().unwrap_or_default(), text: text.clone() });
                 }

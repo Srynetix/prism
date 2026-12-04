@@ -9,7 +9,7 @@
 //! - **Events** (`translate`): `SessionStart`, `PreInvocation` / `PostInvocation` (each model
 //!   call), `PreToolUse` / `PostToolUse`, `Stop`; in camelCase (`conversationId`, `toolCall`),
 //!   put here in Claude Code's words for `prism hook`. No event says a permission is asked nor
-//!   that Esc interrupted the turn: both are read off its screen (`screen`, `apply_screens`) and
+//!   that Esc interrupted the turn: both are read off its screen (`screen`, `Watch`) and
 //!   written to its log as a hook would.
 //! - **Answers**: an empty output leaves agy to decide (`{}` refuses the tool).
 //! - **Status line**: its `statusLine` command is handed, at each refresh, its context window
@@ -18,7 +18,11 @@
 //!   and writes the context to the agent's log and the quota to the usage cache (`status_line`).
 //!   It replaces, in Prism's agents only, a status line of your own.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use serde_json::{json, Value};
 
@@ -341,81 +345,88 @@ pub fn screen(text: &str) -> Screen {
 
 /// Its screen is read while it works, waits on a permission read there, or works in the background
 /// (it may go on, and ask, with no event).
-pub fn watched(a: &crate::state::Agent) -> bool {
+fn watched(a: &crate::state::Agent) -> bool {
     use crate::state::{AgentState, SessionStatus};
     a.provider == crate::provider::Provider::Antigravity && a.state == AgentState::Running && matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool | SessionStatus::Background)
 }
 
 /// How long its prompt is seen back, its hooks saying nothing, before its turn is taken for over:
 /// its `Stop` comes within moments of a turn's end, none after Esc.
-const IDLE_FOR: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Since when each agent's prompt is seen back while its log says it works.
-static IDLE_SINCE: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
+const IDLE_FOR: Duration = Duration::from_secs(3);
 
 /// How long its menu, seen again after Prism answered it, is taken for the one answered: agy may
 /// not have redrawn its screen yet.
-const ANSWER_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+const ANSWER_SHOWN_FOR: Duration = Duration::from_secs(2);
 
-/// When Prism last answered each agent's permission (`answered`).
-static ANSWERED: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
-
-/// Prism just answered the agent `id`'s permission (Allow, a key typed from its terminal view):
-/// its menu, still on the screen for a moment, is no new request.
-pub fn answered(id: &str) {
-    ANSWERED.lock().unwrap().get_or_insert_default().insert(id.to_string(), std::time::Instant::now());
+/// What Prism keeps of each of its Antigravity CLI agents between two refreshes (`CliWatch`,
+/// owned by the agents' state).
+#[derive(Default)]
+pub(crate) struct Watch {
+    /// Since when its prompt is seen back while its log says it works.
+    idle_since: HashMap<String, Instant>,
+    /// When Prism last answered its permission (`answered`).
+    answered: HashMap<String, Instant>,
 }
 
-/// What the screens of Antigravity CLI's agents (`screens`, those read) say that their hooks do
-/// not, written to their logs as Claude Code's hooks would (where it stays, and the rest follows:
-/// Allow, its alerts): a permission asked (`PermissionRequest`), then answered in its terminal
-/// (`PermissionReplied`: its menu gone, working again or its prompt back); its turn ended by Esc, its
-/// prompt back for a while (`Interrupt`, as Codex's) — not in the background, where its prompt is
-/// back too. Its menu seen again just after Prism answered it is the one answered (`answered`).
-pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &std::collections::HashMap<String, String>) {
-    use crate::state::SessionStatus;
-    let mut since = IDLE_SINCE.lock().unwrap();
-    let since = since.get_or_insert_default();
-    since.retain(|id, _| list.iter().any(|a| a.id == *id && watched(a)));
-    let log = |id: &str, line: crate::hook::Line| {
-        if let Err(e) = crate::hook::append(events, id, &line) {
-            tracing::warn!("agents: {id}: {} not logged: {e}", line.event);
-        }
-    };
-    let mut answered = ANSWERED.lock().unwrap();
-    let answered = answered.get_or_insert_default();
-    answered.retain(|_, at| at.elapsed() < ANSWER_SHOWN_FOR);
-    for a in list.iter_mut().filter(|a| watched(a)) {
-        let Some(text) = screens.get(&a.id) else { continue };
-        if answered.contains_key(&a.id) && matches!(screen(text), Screen::Permission { .. }) {
-            continue;
-        }
-        if let Some(line) = apply_screen(text, &mut a.status, &mut a.needs_action, since.get(&a.id).copied()) {
-            log(&a.id, line);
-        }
-        match screen(text) {
-            Screen::Idle if a.status == SessionStatus::Running => {
-                since.entry(a.id.clone()).or_insert_with(std::time::Instant::now);
-            }
-            _ => {
-                since.remove(&a.id);
+impl crate::status::CliWatch for Watch {
+    fn watched(&self, a: &crate::state::Agent) -> bool {
+        watched(a)
+    }
+
+    /// What the screens of its agents say that their hooks do not, written to their logs as Claude
+    /// Code's hooks would (where it stays, and the rest follows: Allow, its alerts): a permission
+    /// asked (`PermissionRequest`), then answered in its terminal (`PermissionReplied`: its menu
+    /// gone, working again or its prompt back); its turn ended by Esc, its prompt back for a while
+    /// (`Interrupt`, as Codex's) — not in the background, where its prompt is back too.
+    fn apply(&mut self, events: &Path, list: &mut [crate::state::Agent], screens: &HashMap<String, String>) {
+        self.idle_since.retain(|id, _| list.iter().any(|a| a.id == *id && watched(a)));
+        self.answered.retain(|_, at| at.elapsed() < ANSWER_SHOWN_FOR);
+        for a in list.iter_mut().filter(|a| watched(a)) {
+            let Some(text) = screens.get(&a.id) else { continue };
+            if let Some(line) = self.apply_one(&a.id, text, &mut a.status, &mut a.needs_action)
+                && let Err(e) = crate::hook::append(events, &a.id, &line)
+            {
+                tracing::warn!("agents: {}: {} not logged: {e}", a.id, line.event);
             }
         }
+    }
+
+    /// Its menu, still on the screen for a moment, is no new request.
+    fn answered(&mut self, id: &str) {
+        self.answered.insert(id.to_string(), Instant::now());
+    }
+}
+
+impl Watch {
+    /// One agent's screen `text` applied to its `status` and `needs_action` (`apply_screen`), what
+    /// Prism keeps of it brought up to date. Its menu seen again just after Prism answered it is
+    /// the one answered. The line to write to its log, if any.
+    fn apply_one(&mut self, id: &str, text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>) -> Option<crate::hook::Line> {
+        let seen = screen(text);
+        let permission = matches!(seen, Screen::Permission { .. });
+        if permission && self.answered.get(id).is_some_and(|at| at.elapsed() < ANSWER_SHOWN_FOR) {
+            return None;
+        }
+        let line = apply_screen(text, status, needs_action, self.idle_since.get(id).copied());
+        if seen == Screen::Idle && *status == crate::state::SessionStatus::Running {
+            self.idle_since.entry(id.to_string()).or_insert_with(Instant::now);
+        } else {
+            self.idle_since.remove(id);
+        }
+        line
     }
 }
 
 /// One agent's screen `text` applied to its `status` and `needs_action`; `idle_since`: since when
 /// its prompt is seen back. The line to write to its log, if any.
-fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>, idle_since: Option<std::time::Instant>) -> Option<crate::hook::Line> {
+fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>, idle_since: Option<Instant>) -> Option<crate::hook::Line> {
     use crate::state::SessionStatus;
     let t = chrono::Utc::now().timestamp_millis();
     match screen(text) {
+        // Shown at once as its log line will say it (`PermissionRequest`, `status.rs`).
         Screen::Permission { what } if *status != SessionStatus::WaitingTool => {
             let tool = if text.contains("Run this command?") { "Bash" } else { "a tool" };
-            *needs_action = Some(match &what {
-                Some(w) => format!("Allow {tool}: {w}"),
-                None => format!("Allow {tool}"),
-            });
+            *needs_action = Some(crate::status::allow_text(Some(tool), what.as_deref()));
             *status = SessionStatus::WaitingTool;
             Some(crate::hook::Line { t, event: "PermissionRequest".into(), tool: Some(tool.into()), what, ..Default::default() })
         }
@@ -546,6 +557,26 @@ mod tests {
         let long_ago = std::time::Instant::now() - IDLE_FOR;
         assert_eq!(apply_screen(IDLE, &mut status, &mut needs, Some(long_ago)).unwrap().event, "Interrupt");
         assert_eq!(status, SessionStatus::NeedsYou);
+    }
+
+    /// What Prism keeps of each agent: its menu seen again just after Prism answered it is the one
+    /// answered; its prompt back is counted from when it was first seen.
+    #[test]
+    fn keeps_what_it_saw_of_each_agent() {
+        use crate::{state::SessionStatus, status::CliWatch};
+        let mut watch = Watch::default();
+        let (mut status, mut needs) = (SessionStatus::Running, None);
+        watch.answered("a1");
+        assert!(watch.apply_one("a1", PERMISSION, &mut status, &mut needs).is_none(), "the menu just answered");
+        assert_eq!((status, needs.as_deref()), (SessionStatus::Running, None));
+        assert_eq!(watch.apply_one("a2", PERMISSION, &mut status, &mut needs).unwrap().event, "PermissionRequest", "another agent's");
+        assert_eq!(needs.as_deref(), Some("Allow Bash: mkdir -p sub && mv hello.txt sub/"));
+        let (mut status, mut needs) = (SessionStatus::Running, None);
+        assert!(watch.apply_one("a3", IDLE, &mut status, &mut needs).is_none());
+        assert!(watch.idle_since.contains_key("a3"), "its prompt back, noted");
+        watch.idle_since.insert("a3".into(), Instant::now() - IDLE_FOR);
+        assert_eq!(watch.apply_one("a3", IDLE, &mut status, &mut needs).unwrap().event, "Interrupt");
+        assert!(!watch.idle_since.contains_key("a3"), "no longer working: forgotten");
     }
 
     fn status(used_percentage: f64) -> Value {

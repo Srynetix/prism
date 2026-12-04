@@ -578,7 +578,9 @@ impl Agents {
     /// The agent's permission, just answered from Prism: said in its hook log (`PermissionReplied`),
     /// so that it is no longer shown waiting while the tool runs.
     pub(crate) fn permission_answered(&self, id: &str) {
-        crate::antigravity::answered(id);
+        for w in self.inner.watchers.lock().unwrap().iter_mut() {
+            w.answered(id);
+        }
         let line = hook::Line { t: Utc::now().timestamp_millis(), event: "PermissionReplied".into(), ..Default::default() };
         if let Err(e) = hook::append(&self.inner.events, id, &line) {
             tracing::warn!("agents: {id}: {e}");

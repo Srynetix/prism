@@ -283,6 +283,9 @@ struct Inner {
     routines_live: std::sync::atomic::AtomicBool,
     /// What the agents flagged in passing (`asides`).
     asides: Mutex<asides::Book>,
+    /// The CLIs whose screen Prism reads for what their hooks do not say, and what they keep of
+    /// each agent (`status::CliWatch`).
+    watchers: Mutex<Vec<Box<dyn status::CliWatch>>>,
 }
 
 /// The windows of OpenCode's models (its catalog), and when it was last read.
@@ -356,6 +359,7 @@ impl Agents {
                 routines_wake: Notify::new(),
                 routines_live: std::sync::atomic::AtomicBool::new(false),
                 asides: Mutex::new(asides::Book::load(&dir)),
+                watchers: Mutex::new(status::cli_watchers()),
             }),
         };
         agents.publish_left();
@@ -487,14 +491,19 @@ impl Agents {
                 && a.state == AgentState::Running
                 && (a.last_activity.is_none() || quick::at_prompt(a.state, a.status) || gated.contains_key(&a.id) || relaunched.get(&a.id).is_some_and(|at| a.last_activity.is_none_or(|l| l <= *at)))
         };
-        // Every one's screen in a single tmux call.
-        // Antigravity CLI's, while it works: its hooks say neither a permission asked nor Esc.
-        let ids: Vec<String> = list.iter().filter(|a| (a.provider == Provider::Claude && quick::at_prompt(a.state, a.status)) || asks(a) || antigravity::watched(a)).map(|a| a.id.clone()).collect();
+        // Every one's screen in a single tmux call; those of the CLIs whose screen says what their
+        // hooks do not (`status::CliWatch`), while they need it.
+        let ids: Vec<String> = {
+            let watchers = self.inner.watchers.lock().unwrap();
+            list.iter().filter(|a| (a.provider == Provider::Claude && quick::at_prompt(a.state, a.status)) || asks(a) || watchers.iter().any(|w| w.watched(a))).map(|a| a.id.clone()).collect()
+        };
         let screens = self.inner.tmux.screens(&ids).await;
         for a in list.iter_mut().filter(|a| ids.contains(&a.id)) {
             a.suggestion = screens.get(&a.id).and_then(|s| suggestion::read(s));
         }
-        antigravity::apply_screens(&self.inner.events, &mut list, &screens);
+        for w in self.inner.watchers.lock().unwrap().iter_mut() {
+            w.apply(&self.inner.events, &mut list, &screens);
+        }
         self.apply_gates(&mut list, &screens);
         // Those marked read wait for me no more, until they move again.
         for a in &mut list {
