@@ -33,8 +33,8 @@ pub struct GitState {
     pub unpulled: u32,
 }
 
-/// `git` without hooks, its output trimmed.
-async fn git(dir: &Path, args: &[&str]) -> Result<String> {
+/// `git` without hooks, its output trimmed: every git this module and `branches` run.
+pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut all = vec!["-c", "core.hooksPath=/dev/null"];
     all.extend_from_slice(args);
     Ok(crate::git::run(dir, &all).await?.trim().to_string())
@@ -52,7 +52,9 @@ fn base_of(dir: &Path, snap: &Snapshot) -> String {
     if base.starts_with("origin/") { base } else { format!("origin/{base}") }
 }
 
-fn counts(text: &str) -> (u32, u32) {
+/// The two counts git printed (`rev-list --left-right --count`, `%(ahead-behind:…)`; the first
+/// alone of `ahead 2`), 0 where unreadable.
+pub(crate) fn counts(text: &str) -> (u32, u32) {
     let mut n = text.split_whitespace().map(|x| x.parse().unwrap_or(0));
     (n.next().unwrap_or(0), n.next().unwrap_or(0))
 }
@@ -158,12 +160,12 @@ pub async fn branches(dir: &Path) -> Result<Vec<BranchChoice>> {
         tracing::debug!("vcs: fetch before listing the branches: {e:#}");
     }
     let here = git(dir, &["rev-parse", "--show-toplevel"]).await?;
-    let mut out: Vec<BranchChoice> = git(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%09%(worktreepath)", "refs/heads"])
+    let mut out: Vec<BranchChoice> = crate::branches::refs(dir, None, None)
         .await?
-        .lines()
-        .filter_map(|l| {
-            let (name, path) = l.split_once('\t').unwrap_or((l, ""));
-            (!name.is_empty()).then(|| BranchChoice { name: name.into(), remote: false, current: path == here, elsewhere: Some(path.to_string()).filter(|p| !p.is_empty() && *p != here) })
+        .into_iter()
+        .map(|r| {
+            let current = r.worktree == here;
+            BranchChoice { elsewhere: Some(r.worktree).filter(|p| !p.is_empty() && !current), name: r.name, remote: false, current }
         })
         .collect();
     let remote: Vec<String> = git(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes/origin"])
@@ -221,15 +223,38 @@ pub fn branch_ok(branch: &str) -> Result<()> {
 }
 
 /// Whether `branch` exists in the repository at `repo`, read from its files (no git process: asked
-/// at each read of a list of agents): a loose ref or a packed one.
+/// at each read of a list of agents, every agent whose worktree is gone): a loose ref or a packed one.
 pub fn has_branch(repo: &Path, branch: &str) -> bool {
     if branch_ok(branch).is_err() || branch.split('/').any(|part| part.is_empty() || part == "..") {
         return false;
     }
     let Some(git) = common_dir(repo) else { return false };
     // Local, or only on origin: a worktree is made on either (`worktree::create`).
-    let packed = std::fs::read_to_string(git.join("packed-refs")).unwrap_or_default();
-    [format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}")].iter().any(|name| git.join(name).is_file() || packed.lines().any(|l| l.split_once(' ').is_some_and(|(_, r)| r == name)))
+    let names = [format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}")];
+    names.iter().any(|name| git.join(name).is_file()) || {
+        let packed = packed_refs(&git.join("packed-refs"));
+        names.iter().any(|name| packed.contains(name))
+    }
+}
+
+/// The refs a `packed-refs` file names: read again only when its modification time or its size
+/// changed (git rewrites it whole), kept by its path meanwhile.
+fn packed_refs(path: &Path) -> std::sync::Arc<std::collections::HashSet<String>> {
+    type Read = (Option<std::time::SystemTime>, u64, std::sync::Arc<std::collections::HashSet<String>>);
+    static READ: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Read>>> = std::sync::LazyLock::new(Default::default);
+    let Ok(meta) = std::fs::metadata(path) else { return Default::default() };
+    let (modified, len) = (meta.modified().ok(), meta.len());
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((m, l, refs)) = read.get(path)
+        && (*m, *l) == (modified, len)
+    {
+        return refs.clone();
+    }
+    // `<hash> <ref>` lines; `# …` its header, `^<hash>` a tag's commit.
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let refs: std::sync::Arc<std::collections::HashSet<String>> = std::sync::Arc::new(text.lines().filter(|l| !l.starts_with(['#', '^'])).filter_map(|l| l.split_once(' ').map(|(_, r)| r.trim().to_string())).collect());
+    read.insert(path.to_path_buf(), (modified, len, refs.clone()));
+    refs
 }
 
 /// The repository a worktree (or a clone) at `dir` belongs to: the folder of its main `.git`.
@@ -288,6 +313,23 @@ mod tests {
         sh(&work, &["push", "-q", "origin", "main"]).await;
         sh(&work, &["checkout", "-q", "-b", "feature"]).await;
         (root, work)
+    }
+
+    /// A packed branch is read from `packed-refs`, read again once the file changed; a loose one
+    /// from its own file.
+    #[test]
+    fn packed_branches_are_read_again_when_their_file_changes() {
+        let root = std::env::temp_dir().join(format!("prism-vcs-packed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
+        let (packed, hash) = (root.join(".git/packed-refs"), "0123456789abcdef0123456789abcdef01234567");
+        std::fs::write(&packed, format!("# pack-refs with: peeled fully-peeled sorted\n{hash} refs/heads/feat/x\n^{hash}\n{hash} refs/remotes/origin/only-there\n")).unwrap();
+        assert!(has_branch(&root, "feat/x") && has_branch(&root, "only-there") && !has_branch(&root, "other"));
+        std::fs::write(&packed, format!("{hash} refs/heads/other\n")).unwrap();
+        assert!(!has_branch(&root, "feat/x") && has_branch(&root, "other"), "read again");
+        std::fs::write(root.join(".git/refs/heads/loose"), format!("{hash}\n")).unwrap();
+        assert!(has_branch(&root, "loose") && !has_branch(&root, "../loose"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

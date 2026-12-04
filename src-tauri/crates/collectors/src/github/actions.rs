@@ -191,9 +191,15 @@ pub async fn approve(project: &str, hub: &Hub, repo: Option<&str>, number: u64, 
     if !on {
         bail!("{}", tr("GitHub cannot take back an approval: dismiss your review on GitHub"));
     }
+    let shown = known(hub, repo, number)?.head_sha;
     let (pr, _) = open(project, hub, repo, number).await?;
+    // The head Prism showed: pushed since, the approval would count for commits nobody looked at
+    // (GitHub keeps it unless the repository dismisses stale ones). Given as the review's commit.
+    if shown.as_deref().is_some_and(|s| crate::forge::is_commit(s) && !pr.head_ref_oid.starts_with(s)) {
+        bail!("{}", tr!("#{number} has new commits since Prism showed it: look at them, then approve again", number = number));
+    }
     tracing::info!("github: approve #{number}");
-    mutate("mutation($id: ID!) { addPullRequestReview(input: {pullRequestId: $id, event: APPROVE}) { clientMutationId } }", &[("id", pr.id.as_str().into())]).await?;
+    mutate("mutation($id: ID!, $oid: GitObjectID) { addPullRequestReview(input: {pullRequestId: $id, event: APPROVE, commitOID: $oid}) { clientMutationId } }", &[("id", pr.id.as_str().into()), ("oid", pr.head_ref_oid.as_str().into())]).await?;
     follow(hub, repo, number, state(project, number).await?.0);
     Ok(())
 }
@@ -430,7 +436,7 @@ mod tests {
         let number: u64 = number.parse().unwrap();
         let mut identity = super::super::Identity::default();
         identity.refresh().await;
-        let mut followed = super::super::Followed { repo: None, project: project.into(), merged: None, open: Vec::new() };
+        let mut followed = super::super::Followed { project: project.into(), ..Default::default() };
         let mrs = followed.read(Utc::now(), &identity).await.unwrap().mrs;
         let me = identity.login.unwrap();
         let hub = Hub::new();

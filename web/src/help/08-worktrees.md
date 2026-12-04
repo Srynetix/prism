@@ -58,7 +58,7 @@ Its git actions sit on the line they change:
 Prism removes a worktree only when nothing would be lost:
 
 - no uncommitted change and no untracked file, apart from the `.claude/` folder Claude leaves behind;
-- no commit missing from the remote, except commits from before the MR's merge, already delivered by a squash.
+- no commit missing from the remote, except those the merged MR's last commit holds, already delivered by a squash, and those it holds as the same change under another hash (the forge rebased the branch before merging it). A commit it does not hold counts, even one made before the merge; when the forge did not say which commit it merged, or that commit is not in the clone, every unpushed commit counts.
 
 Some worktrees are never removed, not even with **Remove anyway…**:
 

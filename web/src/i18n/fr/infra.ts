@@ -815,6 +815,7 @@ export default {
   'What differs from the container’s version: keep or put back each change, then Save.': 'Ce qui diffère de la version du conteneur : gardez ou annulez chaque changement, puis Enregistrer.',
   'Done comparing': 'Terminer la comparaison',
   '{name} is over {size} MB: send it with Send…': '{name} dépasse {size} Mo : envoyez-le avec Envoyer…',
+  '{name} is over {size} MB: from another computer’s window, send it from that computer': '{name} dépasse {size} Mo : depuis la fenêtre d’un autre ordinateur, envoyez-le depuis cet ordinateur',
   '{name} sent into {dir}': '{name} envoyé dans {dir}',
   '{n} files sent into {dir}': '{n} fichiers envoyés dans {dir}',
 } satisfies Dictionary

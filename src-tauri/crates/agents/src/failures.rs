@@ -9,12 +9,11 @@ use std::{
 };
 
 use chrono::{DateTime, Duration, Utc};
+use prism_base::i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::state::{Agent, AgentState, SessionStatus};
+use crate::state::{Agent, AgentState, ErrorCategory, SessionStatus};
 
-/// The errors that pass on their own: resumed automatically when asked.
-pub const PASSING: [&str; 2] = ["overloaded", "server_error"];
 /// The automatic resumes' delays: from the error (or, an error seen late, from when Prism saw it).
 pub const DELAYS_MIN: [i64; 3] = [1, 5, 15];
 /// A compaction asked before the resume (Compact then resume) is given this long.
@@ -124,7 +123,8 @@ impl Book {
             let since = self.seen.entry(a.id.clone()).or_insert((f.at, now)).1.max(f.at);
             let mut attempts = self.kept.attempts.get(&a.id).copied().unwrap_or(0);
             let handled = self.kept.handled.get(&a.id) == Some(&f.at);
-            if retry && PASSING.contains(&f.kind.as_str()) && !handled && !self.kept.plans.contains_key(&a.id) && (attempts as usize) < DELAYS_MIN.len() {
+            // Only an error that passes on its own (`ErrorCategory::Passing`).
+            if retry && f.category == ErrorCategory::Passing && !handled && !self.kept.plans.contains_key(&a.id) && (attempts as usize) < DELAYS_MIN.len() {
                 self.kept.plans.insert(a.id.clone(), Plan { at: since + Duration::minutes(DELAYS_MIN[attempts as usize]), auto: true });
             }
             match self.kept.plans.get(&a.id) {
@@ -161,13 +161,22 @@ impl crate::Agents {
         self.agent(id).filter(failed).and_then(|a| a.failure.map(|f| f.at))
     }
 
-    /// Resume, at once (`at` none or past) or at `at` (a usage limit's reset): Resume, Resume at HH:MM.
+    /// The time of the error agent `id` is stopped by; refused for one in no error: its resume
+    /// prompt (or `/compact`, its context lost) would go into a turn under way, from a phone or a
+    /// peer as much as from a button left on screen.
+    fn in_error(&self, id: &str) -> anyhow::Result<DateTime<Utc>> {
+        self.error_at(id).ok_or_else(|| anyhow::anyhow!(tr("this agent is not stopped by an API error")))
+    }
+
+    /// Resume, at once (`at` none or past) or at `at` (a usage limit's reset): Resume, Resume at
+    /// HH:MM. Only an agent in error: the automatic resumes and the one after a compaction go
+    /// their own way (`Book::tick`).
     pub async fn resume_failed(&self, id: &str, at: Option<DateTime<Utc>>) -> anyhow::Result<()> {
+        let error = self.in_error(id)?;
         match at.filter(|t| *t > Utc::now()) {
             Some(t) => self.inner.resumes.lock().unwrap().plan(id, t),
             None => {
-                let error = self.error_at(id);
-                self.inner.resumes.lock().unwrap().resumed(id, error);
+                self.inner.resumes.lock().unwrap().resumed(id, Some(error));
                 self.send_resume(id).await?;
             }
         }
@@ -175,9 +184,10 @@ impl crate::Agents {
         Ok(())
     }
 
-    /// Compact then resume: `/compact` now, its resume prompt once it is back at its prompt.
+    /// Compact then resume: `/compact` now, its resume prompt once it is back at its prompt. Only
+    /// an agent in error.
     pub async fn compact_then_resume(&self, id: &str) -> anyhow::Result<()> {
-        let error = self.error_at(id);
+        let error = Some(self.in_error(id)?);
         {
             let mut book = self.inner.resumes.lock().unwrap();
             book.resumed(id, error);
@@ -238,7 +248,7 @@ mod tests {
             moved_at: None,
             context: None,
             looping: None,
-            failure: Some(AgentFailure { kind: kind.into(), text: None, at, resume_at: None, auto: false, attempts: 0 }),
+            failure: Some(AgentFailure::new(kind, None, at)),
             planned: false,
             usage: None,
             model: None,

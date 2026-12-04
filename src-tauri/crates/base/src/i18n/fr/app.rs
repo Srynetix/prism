@@ -1,6 +1,8 @@
 //! French for the messages of `app`.
 
 pub const TABLE: &[(&str, &str)] = &[
+    ("the window is not in front: its picture would show another one", "la fenêtre n’est pas au premier plan : son image en montrerait une autre"),
+    ("{name} is over {size} MB: from another computer’s window, send it from that computer", "{name} dépasse {size} Mo : depuis la fenêtre d’un autre ordinateur, envoyez-le depuis cet ordinateur"),
     ("the demo checks nothing", "la démo ne vérifie rien"),
     ("{name}: the collector panicked; Reload collectors (console, palette) to read it again", "{name} : le collecteur a planté ; Recharger les collecteurs (console, palette) pour le relire"),
     ("from a phone, an agent starts in default, plan or acceptEdits mode, not {mode}", "depuis un téléphone, un agent démarre en mode default, plan ou acceptEdits, pas {mode}"),

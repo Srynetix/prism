@@ -41,4 +41,8 @@ keep: string | null,
 /**
  * Why it is done (MR merged, gone from origin, already in the base); empty: not done.
  */
-done: Array<string>, };
+done: Array<string>, 
+/**
+ * What a tidy deletes: done, with nothing to lose, not locked.
+ */
+safe: boolean, };

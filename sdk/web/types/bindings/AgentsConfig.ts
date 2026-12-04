@@ -22,7 +22,8 @@ export type AgentsConfig = {
 enabled: boolean, 
 /**
  * The coding agent CLI new agents run, and whose plan usage the status bar shows:
- * `claude` (Claude Code), `command-code` (Command Code), `opencode` (OpenCode, no plan usage) or `codex` (Codex).
+ * `claude` (Claude Code), `command-code` (Command Code), `opencode` (OpenCode, no plan usage), `codex` (Codex)
+ * or `antigravity` (Antigravity CLI, `agy`).
  * An agent keeps its own when it resumes.
  */
 provider: AgentProvider, 
@@ -110,6 +111,10 @@ opencode: CliConfig,
  */
 codex: CliConfig, 
 /**
+ * Antigravity CLI's (`[agents.antigravity]`).
+ */
+antigravity: CliConfig, 
+/**
  * One-click answers to an agent at its prompt (`[agents.quick_answers]`).
  */
 quick_answers: QuickAnswersConfig, 
@@ -179,6 +184,17 @@ comment_answers: boolean,
  * its view, an alert, the phone).
  */
 suggest_switch: boolean, 
+/**
+ * An agent stopped by a passing API error (`overloaded`, `server_error`) is resumed on its
+ * own, 3 times at most (after 1, 5, then 15 minutes), the countdown shown and cancellable. A
+ * usage limit never is: Resume at HH:MM plans it. Off by default.
+ */
+retry_on_error: boolean, 
+/**
+ * What an agent stopped by an API error is sent to go on (Resume, and the automatic resume).
+ * Empty: Prism's, in `prompt_language`.
+ */
+resume_prompt: string, 
 /**
  * How the CLI an agent continues with is told what was done: `prism` (a relay Prism writes
  * from the transcript and git), `agent` (a summary the former agent writes), `task` (the task only).

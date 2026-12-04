@@ -234,6 +234,8 @@ pub(super) struct GqlMr {
     updated_at: DateTime<Utc>,
     merged_at: Option<DateTime<Utc>>,
     state: String,
+    #[serde(default)]
+    diff_head_sha: Option<String>,
     author: GqlUser,
     #[serde(default)]
     assignees: Option<Nodes<GqlUser>>,
@@ -338,6 +340,7 @@ impl From<GqlMr> for MergeRequest {
             created_at: m.created_at,
             updated_at: m.updated_at,
             merged_at: m.merged_at,
+            head_sha: m.diff_head_sha,
             blocked_by: m
                 .blocking_merge_requests
                 .and_then(|b| b.visible_merge_requests)

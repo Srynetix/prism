@@ -136,12 +136,13 @@ pub fn main(work: &Path) -> ExitCode {
     if std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut raw).is_err() {
         return ExitCode::SUCCESS;
     }
-    // Antigravity CLI's status line (`antigravity::settings_json`): its context and quota kept, its text shown.
+    // Antigravity CLI's status line where its script does not run (`antigravity::settings_json`):
+    // left for Prism as the script leaves it, its text shown.
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
         && crate::antigravity::is_status(&v)
     {
         if std::env::var("PRISM_CLI").ok().as_deref() == Some(crate::antigravity::CLI) {
-            let text = crate::antigravity::status_line(work, std::env::var("PRISM_AGENT").ok().as_deref(), &v);
+            let text = crate::antigravity::hand_over(&work.join("events"), std::env::var("PRISM_AGENT").ok().as_deref(), &raw, &v);
             let _ = writeln!(std::io::stdout(), "{text}");
         }
         return ExitCode::SUCCESS;
@@ -404,11 +405,10 @@ pub(crate) fn append(dir: &Path, session: &str, line: &Line) -> std::io::Result<
     f.write_all(&buf)
 }
 
-/// The kinds of API error Claude Code names (`StopFailure`'s matcher); another is `unknown`.
-pub const ERROR_KINDS: [&str; 13] = ["rate_limit", "overloaded", "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "billing_error", "invalid_request", "model_not_found", "server_error", "max_output_tokens", "cloud_credential_error", "unknown"];
-
+/// One of the kinds of API error Claude Code names (`StopFailure`'s matcher, `state::ERROR_KINDS`,
+/// which sorts them); another is `unknown`.
 fn error_kind(kind: &str) -> &'static str {
-    ERROR_KINDS.iter().find(|k| **k == kind).copied().unwrap_or("unknown")
+    crate::state::ERROR_KINDS.iter().find(|(k, _)| *k == kind).map_or("unknown", |(k, _)| k)
 }
 
 /// An API error's message, on one line, at most 300 characters.

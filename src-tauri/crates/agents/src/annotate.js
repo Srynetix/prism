@@ -11,6 +11,13 @@
   let hover = null
   let chosen = null
   let pins = []
+  /** Each remark's element as last found, and its pin (moved where it goes, not drawn again). */
+  let found = []
+  const marks = []
+  /** The page's nodes changed (added, removed): the remarks' elements are looked for again. */
+  let relocate = true
+  /** The last `found` said to the window: said again only once it changes. */
+  let said = ''
   let drawing = 0
   const say = (m) => window.parent.postMessage(Object.assign({ prism: 'annotate' }, m), '*')
   const style = document.createElement('style')
@@ -60,40 +67,72 @@
     }
     return bySel && bySel.localName === p.tag ? bySel : null
   }
-  function draw() {
+  /**
+   * The pins over their elements: the elements looked for again only once the page's nodes changed
+   * (a text or a style changing leaves them where they are), all measured, then the pins moved
+   * (one layout, not one per pin), and only what changed written. `tell`: `found` said even unchanged.
+   */
+  function draw(tell) {
+    if (drawing) cancelAnimationFrame(drawing)
     drawing = 0
-    document.querySelectorAll(`.${P}-pin`).forEach((n) => n.remove())
-    const found = []
-    for (const p of pins) {
-      const el = locate(p)
-      found.push({ n: p.n, missing: !el })
-      if (!el) continue
-      const r = el.getBoundingClientRect()
-      const pin = document.createElement('div')
-      pin.className = `${P}-pin` + (p.hl ? ` ${P}-hl` : '')
-      pin.textContent = String(p.n)
-      pin.style.left = r.left + window.scrollX + 'px'
-      pin.style.top = r.top + window.scrollY + 'px'
-      document.body.appendChild(pin)
+    if (relocate || found.length !== pins.length || found.some((el) => el && !el.isConnected)) {
+      found = pins.map(locate)
+      relocate = false
     }
-    say({ type: 'found', pins: found })
+    const sx = window.scrollX
+    const sy = window.scrollY
+    const rects = found.map((el) => el && el.getBoundingClientRect())
+    while (marks.length > pins.length) marks.pop().remove()
+    pins.forEach((p, i) => {
+      let pin = marks[i]
+      if (!pin) pin = marks[i] = document.createElement('div')
+      const cls = `${P}-pin` + (p.hl ? ` ${P}-hl` : '')
+      if (pin.className !== cls) pin.className = cls
+      if (pin.textContent !== String(p.n)) pin.textContent = String(p.n)
+      const r = rects[i]
+      const at = r ? [r.left + sx + 'px', r.top + sy + 'px', ''] : [pin.style.left, pin.style.top, 'none']
+      if (pin.style.left !== at[0]) pin.style.left = at[0]
+      if (pin.style.top !== at[1]) pin.style.top = at[1]
+      if (pin.style.display !== at[2]) pin.style.display = at[2]
+      // Its page may have rewritten its body.
+      if (!pin.isConnected) document.body.appendChild(pin)
+    })
+    const list = pins.map((p, i) => ({ n: p.n, missing: !found[i] }))
+    const now = JSON.stringify(list)
+    if (tell || now !== said) say({ type: 'found', pins: list })
+    said = now
   }
+  /** Once per frame, whatever changed in it. */
   const redraw = () => {
-    if (pins.length && !drawing) drawing = requestAnimationFrame(draw)
+    if (pins.length && !drawing) drawing = requestAnimationFrame(() => draw(false))
   }
   window.addEventListener('resize', redraw)
   if (window.ResizeObserver) new ResizeObserver(redraw).observe(document.documentElement)
   // The page's own changes (a list filled by its script, a tab opened), not the pins'.
-  // Prism's own changes: its pins, its style, and its classes on the page's elements (read once the
-  // pointer has moved on: compared without them, the class did not change).
+  // Prism's own changes: its pins (and what is in them), its style, and its classes on the page's
+  // elements (read once the pointer has moved on: compared without them, the class did not change).
   const bare = (c) => String(c || '').split(/\s+/).filter((x) => x && !x.startsWith(P)).join(' ')
   const ours = (m) =>
-    m.type === 'childList'
-      ? [...m.addedNodes, ...m.removedNodes].every(mine)
-      : mine(m.target) || m.target === style || (m.attributeName === 'class' && bare(m.oldValue) === bare(m.target.getAttribute('class')))
-  new MutationObserver((list) => {
-    if (list.some((m) => !ours(m))) redraw()
-  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeOldValue: true, characterData: true })
+    mine(m.target) ||
+    m.target === style ||
+    (m.type === 'childList' ? [...m.addedNodes, ...m.removedNodes].every(mine) : m.attributeName === 'class' && bare(m.oldValue) === bare(m.target.getAttribute('class')))
+  const changes = new MutationObserver((list) => {
+    let page = false
+    for (const m of list) {
+      if (ours(m)) continue
+      page = true
+      if (m.type === 'childList') relocate = true
+    }
+    if (page) redraw()
+  })
+  let watching = false
+  /** The page watched only while it has pins to keep on their elements: none, it costs nothing. */
+  function watch() {
+    if (!!pins.length === watching) return
+    watching = !!pins.length
+    if (watching) changes.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeOldValue: true, characterData: true })
+    else changes.disconnect()
+  }
 
   const unhover = () => {
     if (hover) hover.classList.remove(`${P}-hover`)
@@ -156,7 +195,10 @@
     }
     if (m.type === 'pins' && Array.isArray(m.pins)) {
       pins = m.pins.filter((p) => p && typeof p.sel === 'string' && typeof p.tag === 'string').map((p) => ({ n: +p.n, sel: p.sel, tag: p.tag, text: String(p.text || ''), hl: !!p.hl }))
-      draw()
+      // Not watched meanwhile, the page may have changed: its elements looked for again.
+      relocate = true
+      watch()
+      draw(true)
     }
   })
   say({ type: 'ready' })

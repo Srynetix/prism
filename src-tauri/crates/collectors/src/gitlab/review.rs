@@ -169,18 +169,28 @@ pub async fn commits(project: &str, hub: &Hub, repo: Option<&str>, iid: u64) -> 
 }
 
 /// Approves the MR, or revokes my approval; the snapshot follows right away (approvals, remaining).
+/// An approval goes to the head Prism showed (its `head_sha`, `sha` here): pushed since, GitLab
+/// refuses it rather than count it for commits nobody looked at.
 pub async fn approve(project: &str, hub: &Hub, repo: Option<&str>, iid: u64, on: bool) -> Result<()> {
-    let ok = hub.subscribe().borrow().merge_requests.iter().any(|m| is(m, repo, iid) && m.state == MrState::Opened);
-    if !ok {
+    let shown = hub.subscribe().borrow().merge_requests.iter().find(|m| is(m, repo, iid) && m.state == MrState::Opened).map(|m| m.head_sha.clone());
+    let Some(head) = shown else {
         bail!("{}", tr!("!{iid} is not an open merge request Prism displays", iid = iid));
-    }
+    };
     let p = encode(project);
     tracing::info!("gitlab: !{iid} {}", if on { "approve" } else { "unapprove" });
-    let _: serde_json::Value = glab(&[
-        "api".into(), "--method".into(), "POST".into(),
-        format!("projects/{p}/merge_requests/{iid}/{}", if on { "approve" } else { "unapprove" }),
-    ])
-    .await?;
+    let mut args = vec!["api".into(), "--method".into(), "POST".into(), format!("projects/{p}/merge_requests/{iid}/{}", if on { "approve" } else { "unapprove" })];
+    let head = head.filter(|h| on && crate::forge::is_commit(h));
+    if let Some(h) = &head {
+        args.extend(["-f".into(), format!("sha={h}")]);
+    }
+    let answer: Result<serde_json::Value> = glab(&args).await;
+    if let Err(e) = answer {
+        // 409: « SHA does not match HEAD of source branch ».
+        if head.is_some() && e.to_string().contains("does not match HEAD") {
+            bail!("{}", tr!("!{iid} has new commits since Prism showed it: look at them, then approve again", iid = iid));
+        }
+        return Err(e);
+    }
     follow_approvals(project, hub, repo, iid).await
 }
 

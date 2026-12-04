@@ -27,6 +27,18 @@ pub struct LaunchPreview {
     pub prism_mcp: bool,
 }
 
+/// The agents at work: each one's title and the folders it works in (`Agents::at_work`).
+#[derive(Debug, Clone, Default)]
+pub struct AtWork(pub Vec<(String, Vec<PathBuf>)>);
+
+impl AtWork {
+    /// The title of one working in `dir`: one of its folders is `dir` or inside it.
+    pub fn in_dir(&self, dir: &Path) -> Option<&str> {
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        self.0.iter().find(|(_, folders)| folders.iter().any(|f| f.starts_with(&dir))).map(|(title, _)| title.as_str())
+    }
+}
+
 impl Agents {
     /// The command line `spawn` runs for `p`, as the launcher shows it: built the same way, the
     /// session's id and Prism's wiring shown as `…` (Codex's hooks left out), the other
@@ -357,18 +369,37 @@ impl Agents {
         Ok(Some(current.unwrap_or_default()))
     }
 
-    /// An agent other than `except` working in `top` (its folder, worktree, adopted or other
-    /// repositories' folders inside it): one running in the snapshot, or launched and not in it
-    /// yet (its pane alive). Its title. Callers that switch a branch hold `switching`.
+    /// An agent other than `except` working in `top` (`at_work`): its title. Callers that switch a
+    /// branch hold `switching`.
     pub(crate) async fn running_in(&self, except: &str, top: &Path) -> Result<Option<String>> {
-        let inside = |p: &str| Path::new(p).starts_with(top);
-        let shown = self.inner.hub.subscribe().borrow().agents.iter().find(|a| a.id != except && a.state == AgentState::Running && (inside(&a.cwd) || a.worktree.as_deref().is_some_and(inside) || a.adopted.iter().chain(&a.also).any(|p| inside(p)))).map(|a| a.title.clone());
-        if shown.is_some() {
-            return Ok(shown);
-        }
+        Ok(self.at_work(except, false).await?.in_dir(top).map(String::from))
+    }
+
+    /// The agents other than `except` at work, and the folders each works in (its folder, worktree,
+    /// adopted ones, its other repositories'): those running in the snapshot, and those launched
+    /// and not in it yet (their pane alive); with `stopped`, those of the snapshot stopped too (not
+    /// closed: resumed, they go on in their folders). Who works in a folder, for whatever would
+    /// change or remove it under them.
+    pub async fn at_work(&self, except: &str, stopped: bool) -> Result<AtWork> {
+        let real = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+        let mut out: Vec<(String, String, Vec<PathBuf>)> = {
+            let snap = self.inner.hub.subscribe();
+            let snap = snap.borrow();
+            snap.agents
+                .iter()
+                .filter(|a| a.id != except && (stopped || a.state == AgentState::Running))
+                .map(|a| (a.id.clone(), a.title.clone(), std::iter::once(&a.cwd).chain(&a.worktree).chain(&a.adopted).chain(&a.also).map(|p| real(PathBuf::from(p))).collect()))
+                .collect()
+        };
         let panes = self.inner.tmux.panes().await?;
         let reg = self.inner.registry.lock().unwrap();
-        Ok(reg.records.iter().find(|r| r.id != except && !r.prepared && panes.get(&r.id) == Some(&Pane::Alive) && (r.cwd.starts_with(top) || r.worktree.as_ref().is_some_and(|w| w.starts_with(top)) || r.extra.iter().any(|e| e.starts_with(top)))).map(|r| r.title.clone()))
+        for r in reg.records.iter().filter(|r| r.id != except && !r.prepared && panes.get(&r.id) == Some(&Pane::Alive)) {
+            if !out.iter().any(|(id, ..)| *id == r.id) {
+                let folders = std::iter::once(&r.cwd).chain(&r.worktree).chain(&r.extra).map(|p| real(p.clone())).collect();
+                out.push((r.id.clone(), r.title.clone(), folders));
+            }
+        }
+        Ok(AtWork(out.into_iter().map(|(_, title, folders)| (title, folders)).collect()))
     }
 
     /// The worktrees of the other repositories an agent works in (`also`): the same name as its own
@@ -578,7 +609,9 @@ impl Agents {
     /// The agent's permission, just answered from Prism: said in its hook log (`PermissionReplied`),
     /// so that it is no longer shown waiting while the tool runs.
     pub(crate) fn permission_answered(&self, id: &str) {
-        crate::antigravity::answered(id);
+        for w in self.inner.watchers.lock().unwrap().iter_mut() {
+            w.answered(id);
+        }
         let line = hook::Line { t: Utc::now().timestamp_millis(), event: "PermissionReplied".into(), ..Default::default() };
         if let Err(e) = hook::append(&self.inner.events, id, &line) {
             tracing::warn!("agents: {id}: {e}");
@@ -614,8 +647,8 @@ impl Agents {
                 let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.jsonl")));
             }
         }
-        // What its status line last wrote (Antigravity CLI, `antigravity::status_line`).
-        let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.agy-context")));
+        // What its status line left (Antigravity CLI, `antigravity::STATUS_SCRIPT`).
+        crate::antigravity::forget(&self.inner.events, id);
         // An intent left pending (Claude did not start) must not be used by another agent.
         let name = record.worktree.as_ref().and_then(|w| w.file_name()).map(|n| n.to_string_lossy().into_owned());
         if let Some(name) = name {
@@ -641,20 +674,20 @@ impl Agents {
     /// something to lose (a merged MR's commits count as delivered).
     pub(crate) async fn remove_closed_worktree(&self, id: &str, path: PathBuf) -> Result<()> {
         let p = path.display().to_string();
-        let merged_at = {
+        if let Some(title) = self.at_work(id, true).await?.in_dir(&path) {
+            bail!(tr!("the agent “{title}” works in it", title = title));
+        }
+        let merged = {
             let snap = self.inner.hub.subscribe();
             let snap = snap.borrow();
             let inside = |dir: &str| dir == p || dir.starts_with(&format!("{p}/"));
-            if let Some(a) = snap.agents.iter().find(|a| a.id != id && (a.worktree.as_deref() == Some(&p) || a.adopted.contains(&p) || a.also.contains(&p) || inside(&a.cwd))) {
-                bail!(tr!("the agent “{title}” works in it", title = a.title));
-            }
             if let Some(c) = snap.sessions.iter().find(|c| c.origin == SessionOrigin::Desktop && c.worktree.as_deref().is_some_and(inside)) {
                 bail!(tr!("the Claude Desktop session “{title}” uses it", title = c.title));
             }
-            snap.worktrees.iter().find(|w| w.path == p).and_then(|w| snap.merged_at(w))
+            snap.worktrees.iter().find(|w| w.path == p).and_then(|w| crate::branches::merged_of(&snap, w))
         };
         self.close_folder_shells(&p).await;
-        match tokio::task::spawn_blocking(move || worktree::remove(&path, merged_at, false)).await?? {
+        match tokio::task::spawn_blocking(move || worktree::remove(&path, merged, false)).await?? {
             Ok(()) => {
                 self.inner.hub.update(|s| {
                     s.worktrees.retain(|w| w.path != p);

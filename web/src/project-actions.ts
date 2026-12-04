@@ -15,7 +15,7 @@ import type { Ticket } from './types'
  */
 
 /** Whether no agent works in this repository (archived ones aside): its first one is about to start. */
-export const noAgentIn = (repo: string) => !(live.snapshot?.agents ?? []).some((a) => !isArchived(a) && agentRepo(a, live.snapshot) === repo)
+const noAgentIn = (repo: string) => !(live.snapshot?.agents ?? []).some((a) => !isArchived(a) && agentRepo(a, live.snapshot) === repo)
 
 /**
  * The short launcher on this repository: a new worktree where agents make them, the checkout

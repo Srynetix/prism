@@ -1,6 +1,9 @@
 //! French for the messages of `agents`.
 
 pub const TABLE: &[(&str, &str)] = &[
+    ("{path} is a link: nothing imported there", "{path} est un lien : rien n’y est importé"),
+    ("keeping where the page came from", "en gardant d’où vient la page"),
+    ("{block}: not a Notion block’s id", "{block} : pas l’identifiant d’un bloc Notion"),
     ("{m} is not a model name", "{m} n’est pas un nom de modèle"),
     ("{e} is not an effort level", "{e} n’est pas un niveau d’effort"),
     ("{path} is not a directory", "{path} n’est pas un dossier"),
@@ -11,6 +14,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no repository where agents create worktrees ([[repos]] path, and primary = true or worktrees = true)", "aucun dépôt où les agents créent des worktrees ([[repos]] path, et primary = true ou worktrees = true)"),
     ("this agent has not started yet: Start it", "cet agent n’a pas encore démarré : lancez-le"),
     ("this agent is not waiting for a permission", "cet agent n’attend pas d’autorisation"),
+    ("this agent is not stopped by an API error", "cet agent n’est pas arrêté par une erreur d’API"),
     ("the agent “{title}” works in it", "l’agent « {title} » y travaille"),
     ("the Claude Desktop session “{title}” uses it", "la session Claude Desktop « {title} » l’utilise"),
     ("stop the agent first", "arrêtez d’abord l’agent"),
@@ -117,6 +121,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("{n} uncommitted changes", "{n} modifications non commitées"),
     ("{n} unpushed commit", "{n} commit non poussé"),
     ("{n} unpushed commits", "{n} commits non poussés"),
+    ("{n} commit its merged MR does not have", "{n} commit absent de sa MR mergée"),
+    ("{n} commits its merged MR does not have", "{n} commits absents de sa MR mergée"),
+    ("{n} unpushed commit, its merged MR’s head unknown here", "{n} commit non poussé, tête de sa MR mergée inconnue ici"),
+    ("{n} unpushed commits, its merged MR’s head unknown here", "{n} commits non poussés, tête de sa MR mergée inconnue ici"),
     // chains
     ("this chain waits for no go", "cette chaîne n’attend aucun feu vert"),
     ("Chain finished: {agent}", "Chaîne terminée : {agent}"),
@@ -201,6 +209,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ("the exploration failed: {why}", "l’exploration a échoué : {why}"),
     ("Command Code cannot explore a repository on its own: pick another CLI for the assistant ([agents.assistant] provider)", "Command Code ne sait pas explorer un dépôt seul : choisissez une autre CLI pour l’assistant ([agents.assistant] provider)"),
     ("Antigravity CLI cannot explore a repository read-only for sure: pick another CLI for the assistant ([agents.assistant] provider)", "Antigravity CLI ne garantit pas d’explorer un dépôt en lecture seule : choisissez une autre CLI pour l’assistant ([agents.assistant] provider)"),
+    // A pod's names (pod_shells.rs), for its shells and its files.
+    ("no kube context", "aucun contexte kube"),
+    ("{name}: not a Kubernetes name", "{name} : pas un nom Kubernetes"),
     // Projects › Branches
     ("a protected branch", "une branche protégée"),
     ("the clone is on it", "le clone est dessus"),
@@ -210,4 +221,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("gone from origin", "disparue d’origin"),
     ("already in {base}", "déjà dans {base}"),
     ("{branch} is kept: {why}", "{branch} est gardée : {why}"),
+    ("{branch} is checked out in a worktree: remove it with its worktree", "{branch} est extraite dans un worktree : supprimez-la avec son worktree"),
 ];

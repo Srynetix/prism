@@ -82,6 +82,11 @@ size: MrSize | null,
  */
 created_at: string | null, updated_at: string, merged_at: string | null, 
 /**
+ * Its head commit, as the forge last said (GitLab's `diffHeadSha`, GitHub's `headRefOid`), open
+ * or merged: a merged MR's says what it delivered (Projects › Branches, a worktree's removal).
+ */
+head_sha?: string | null, 
+/**
  * The MRs it waits for, as declared on the forge: GitLab's MR dependencies, GitHub's
  * « Depends on #12 » / « Blocked by #12 » lines of its description. `crate::mr_deps` adds
  * the stacked branches and the tickets' blockers.

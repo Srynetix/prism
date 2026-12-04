@@ -158,8 +158,28 @@ pub(super) async fn peer_tty(State(inner): State<Shared>, local: Option<Extensio
     ws.max_message_size(1 << 20).on_upgrade(move |socket| watch(inner, socket, Session::Hub, q.agent, Some(size), Some((size.0, size.1, name)), Some(token)))
 }
 
-/// What types to an agent or runs a command of its own: `[remote.peers] typing`.
-pub(super) const PEER_TYPING: &[&str] = &["agent_write", "agent_resize", "agent_type", "agent_send", "agent_prompt", "agent_switch", "agent_file_save", "agent_run", "agent_shell", "agent_close_shell", "worktree_shell", "worktree_close_shell", "pod_shell", "pod_close_shell", "chain_go"];
+/// What types to an agent or runs a command of its own, or writes a file's text: `[remote.peers]
+/// typing` (with a key in one of its shells and an answer in your own words, `shell_key`, `worded`).
+pub(super) const PEER_TYPING: &[&str] = &[
+    "agent_write",
+    "agent_resize",
+    "agent_type",
+    "agent_send",
+    "agent_prompt",
+    "agent_switch",
+    "agent_file_save",
+    "agent_run",
+    "agent_shell",
+    "agent_close_shell",
+    "worktree_shell",
+    "worktree_close_shell",
+    "pod_shell",
+    "pod_close_shell",
+    "chain_go",
+    // A container's file written over, or sent into it.
+    "container_file_save",
+    "container_files_put",
+];
 /// What writes the settings, packs and tokens: `[remote.peers] settings`.
 pub(super) const PEER_SETTINGS: &[&str] = &[
     "save_config",
@@ -205,8 +225,12 @@ pub(super) const PEER_SETTINGS: &[&str] = &[
 /// (tried, saved, trusted: a command run unchecked) is a setting's.
 pub(super) fn peer_allowed(rights: &prism_core::config::PeerRights, command: &str, args: &Value, class: Option<Class>) -> anyhow::Result<()> {
     let Some(class) = class else { anyhow::bail!("{}", tr!("{command}: not a command of this Prism", command = command)) };
-    let (on, what) = if PEER_TYPING.contains(&command) {
+    let (on, what) = if PEER_TYPING.contains(&command) || super::shell_key(command, args) || super::worded(command, args) {
         (rights.typing, "typing")
+    } else if command == "project_branch_delete" && args.get("force").and_then(Value::as_bool) == Some(true) {
+        // Forced, a branch goes with its worktree's changes and its unpushed commits: as removing a
+        // worktree (`worktree_remove`, critical) does.
+        (rights.critical, "critical")
     } else if PEER_SETTINGS.contains(&command) || (command == "block_call" && class == Class::Never && args.get("block").and_then(Value::as_str) == Some("custom_blocks")) {
         (rights.settings, "settings")
     } else {

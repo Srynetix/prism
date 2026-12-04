@@ -6,6 +6,7 @@ import { localInvoke as tauriInvoke, profileWindow, type Transport } from './bri
 import { applyChanges, type Change } from './snapshot-changes'
 import { canNotify, notify } from './notify'
 import type { MachineReason } from './bindings/MachineReason'
+import { t } from './i18n.svelte'
 
 /**
  * A machine's window (`[[machines]]`, `machines.rs`): the window's page, its core another
@@ -42,6 +43,10 @@ const LOCAL = new Set([
   'audio_sources', 'audio_feed', 'now_playing', 'now_playing_command', 'feedback_capture', 'reduce_transparency',
   // The window's zoom: its webview's, at the main window's.
   'ui_zoom', 'ui_zoom_main',
+  // An element of a page commented on, captured from this window on this screen.
+  'web_capture',
+  // This computer's microphone, transcribed here into the page's prompt.
+  'dictation_start', 'dictation_stop', 'dictation_cancel', 'dictation_status', 'dictation_download', 'dictation_cancel_download', 'dictation_remove',
   // Written where this computer's save dialog said.
   'save_csv',
   // This computer's Prism, updated by its app.
@@ -53,7 +58,11 @@ const IGNORED = new Set(['set_tray'])
 /** An agent's terminal: its own socket, through this app (`machine_attach`…). */
 const TERMINAL = new Set(['agent_attach', 'agent_write', 'agent_resize', 'agent_detach'])
 /** Pushed by this computer's app (its menu bar, its player), not by the machine. */
-const LOCAL_EVENTS = new Set(['menu', 'now-playing'])
+const LOCAL_EVENTS = new Set(['menu', 'now-playing', 'dictation-fn', 'dictation-level', 'dictation-download'])
+
+/** The most of a file dropped on a container's drawer sent to the machine: its bytes go in one
+ * message of its socket (4 MB, base64 a third larger), as `machine_container_upload`'s. */
+const MACHINE_PUT_MAX = 2 << 20
 
 /** The editor opening a folder of the machine here: VS Code over SSH, when `[[machines]] ssh` says how. */
 const remoteEditor = (path: string) => (machineState.ssh ? `vscode://vscode-remote/ssh-remote+${encodeURIComponent(machineState.ssh)}${encodeURI(path)}` : null)
@@ -144,6 +153,15 @@ export function openMachine(): Transport {
       // Prepared there, saved here, where this computer's dialog said.
       case 'agent_files_export':
         return tauriInvoke<T>('machine_export', { id: a.id, paths: a.paths, name: a.name, dest: a.dest })
+      case 'container_files_export':
+        return tauriInvoke<T>('machine_container_export', { target: a.target, path: a.path, dir: a.dir, dest: a.dest })
+      // Files of this computer, picked in its dialog: read here, sent there one by one.
+      case 'container_files_upload':
+        return tauriInvoke<T>('machine_container_upload', { target: a.target, dir: a.dir, sources: a.sources })
+      case 'container_files_put':
+        if (typeof a.data === 'string' && (a.data.length * 3) / 4 > MACHINE_PUT_MAX)
+          return Promise.reject(t('{name} is over {size} MB: from another computer’s window, send it from that computer', { name: String(a.name), size: MACHINE_PUT_MAX >> 20 }))
+        break
       case 'open_repo':
         return (await open(a.path as string, a.with)) as T
       case 'agent_open':

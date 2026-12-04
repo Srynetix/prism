@@ -368,7 +368,7 @@ async fn fetch(http: &reqwest::Client, home: Option<&Path>, exact: bool) -> Resu
 }
 
 /// Disk cache of the last response (percentages and reset dates, nothing else). Antigravity CLI's
-/// is written by `prism hook` from its status line (`antigravity::save`), only read here.
+/// is written from its agents' status line (`antigravity::save`), only read here.
 pub mod cache {
     use chrono::{DateTime, Utc};
     use serde::{Deserialize, Serialize};
@@ -731,8 +731,8 @@ mod tests {
 }
 
 /// Antigravity CLI's plan usage: no endpoint to call, nor a file of its own; its status line
-/// (`statusLine`, given to Prism's agents) is told its quota at each refresh, and `prism hook` saves
-/// it in the cache (`save`): as of its agents' last refresh. Its windows say what is left
+/// (`statusLine`, given to Prism's agents) is told its quota at each refresh, which Prism, reading
+/// what the line left, saves in the cache (`save`): as of its agents' last refresh. Its windows say what is left
 /// (`remaining_fraction`): Gemini's models' 5 h and week, and the same for third-party models
 /// (`3p-…`), kept aside when used.
 pub mod antigravity {
@@ -752,10 +752,23 @@ pub mod antigravity {
     pub fn save(quota: &Value) {
         let Some(path) = super::cache::path(Provider::Antigravity, None) else { return };
         let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|e| e < FRESH));
-        if fresh && super::cache::body(Provider::Antigravity, None).as_ref() == Some(quota) {
+        if fresh && super::cache::body(Provider::Antigravity, None).is_some_and(|saved| same(&saved, quota)) {
             return;
         }
         super::cache::save(Provider::Antigravity, None, quota);
+    }
+
+    /// The same quota, whatever its countdowns say: `reset_in_seconds`, a window's, changes at each
+    /// refresh while nothing else does (its `reset_time` says the same, and stays).
+    fn same(a: &Value, b: &Value) -> bool {
+        let lasting = |q: &Value| -> Value {
+            let mut q = q.clone();
+            for window in q.as_object_mut().into_iter().flat_map(|w| w.values_mut()).filter_map(Value::as_object_mut) {
+                window.remove("reset_in_seconds");
+            }
+            q
+        };
+        lasting(a) == lasting(b)
     }
 
     pub fn parse(body: &Value) -> ClaudeUsage {
@@ -794,6 +807,15 @@ pub mod antigravity {
             assert_eq!(usage.seven_day, Some(UsageWindow { utilization: 0.0, resets_at: None }), "reset since: empty");
             assert_eq!(usage.others.len(), 1, "an unused third-party window is left out");
             assert_eq!(usage.others[0].0, "third_party_seven_day");
+        }
+
+        /// Its countdown changes at each refresh: not a change of its quota.
+        #[test]
+        fn a_countdown_is_no_change() {
+            let quota = |left: f64, secs: u64| serde_json::json!({ "gemini-5h": { "remaining_fraction": left, "reset_time": "2999-01-01T00:00:00Z", "reset_in_seconds": secs }, "plan": "pro" });
+            assert!(same(&quota(0.75, 1200), &quota(0.75, 1199)));
+            assert!(!same(&quota(0.75, 1200), &quota(0.7, 1200)), "what is left changed");
+            assert!(!same(&quota(0.75, 1200), &serde_json::json!({ "gemini-5h": { "remaining_fraction": 0.75, "reset_time": "2999-01-02T00:00:00Z" }, "plan": "pro" })), "its reset moved");
         }
     }
 }

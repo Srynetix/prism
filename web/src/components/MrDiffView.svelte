@@ -33,7 +33,7 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import { diffStats, parseDiff, sameHunk, type DiffLine, type Discussion, type FileDiff, type LineRef, type MrDiff } from '../mr-review.svelte'
   import { keys } from '../platform'
-  import { firstBelow, holdScroll } from '../scroll-anchor'
+  import { firstBelow, holdScroll, keptBy } from '../scroll-anchor'
   import { fileTree, filesOf, hunkRange, numOf, quoteOf as quoteLines, refOf, sideOf, threadIndex, threadsAt as threadsIn, treeRows as rowsOf, type Side, type TreeRow } from '../mr-diff'
 
   /**
@@ -341,23 +341,66 @@
     ro.observe(area)
     return () => ro.disconnect()
   })
-  /** The files' sections, in page order: read again only once one comes or goes (`lazy`). */
+  /**
+   * The area the diff scrolls in (`scroller`), looked for once: not at each scroll (a walk up the
+   * page reading each ancestor's style). Undefined until then; null, the page's own scroll.
+   */
+  let area: HTMLElement | null | undefined
+  const areaOf = (node: HTMLElement | undefined): HTMLElement | null => (area !== undefined || !node ? (area ?? null) : (area = scroller(node)))
+  /** The files' sections, in page order, and each one's rank: read again only once one comes or goes (`lazy`), or the files change. */
   let sections: HTMLElement[] | null = null
+  let ranks: Map<HTMLElement, number> | null = null
+  function sectionsNow(): HTMLElement[] | null {
+    if (!sections && root) {
+      sections = [...root.querySelectorAll<HTMLElement>('section.file')]
+      ranks = new Map(sections.map((s, i) => [s, i]))
+    }
+    return sections
+  }
+  const forgetSections = () => {
+    sections = null
+    ranks = null
+  }
+  // Their order may change without one coming or going (another diff, keyed rows moved).
+  $effect(() => {
+    void parsed
+    forgetSections()
+  })
+  /**
+   * Section `a` before `b` in the page: by their ranks, not a walk of the page each time (the
+   * observer may report every file at once, a width change in a large MR).
+   */
+  function above(a: HTMLElement, b: HTMLElement): boolean {
+    sectionsNow()
+    const i = ranks?.get(a)
+    const j = ranks?.get(b)
+    if (i !== undefined && j !== undefined) return i < j
+    return a.isConnected && b.isConnected && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && !a.contains(b)
+  }
   /** The top of the visible area, under the bar. */
   function edge(): number {
-    const area = root && scroller(root)
-    return (area ? area.getBoundingClientRect().top : 0) + barH
+    const a = areaOf(root)
+    return (a ? a.getBoundingClientRect().top : 0) + barH
   }
+  /** The top `topFile` read: `topLine`, which follows it in a note, reads the same rather than again. */
+  let top = 0
   /** The file at the top of the visible area: the scroll holds it (`holdScroll`). */
   function topFile(): HTMLElement | null {
-    if (!root) return null
-    sections ??= [...root.querySelectorAll<HTMLElement>('section.file')]
-    return firstBelow(sections, (e) => e.getBoundingClientRect().bottom, edge())
+    const list = sectionsNow()
+    if (!list) return null
+    top = edge()
+    return firstBelow(list, (e) => e.getBoundingClientRect().bottom, top)
   }
+  /**
+   * Each file's table body, whose `rows` (a live list) follow its lines as they change: found again
+   * once it is gone (the file drawn again, or as a box) or the file resized, not its rows listed at
+   * each scroll.
+   */
+  const bodies = keptBy((section: HTMLElement) => section.querySelector<HTMLTableSectionElement>(':scope > table.fbody > tbody'), (body) => body.isConnected)
   /** In that file, its line at the top: where it is within the file, what changes above it out of sight undone. */
   function topLine(section: HTMLElement): (() => number) | null {
-    const rows = [...section.querySelectorAll<HTMLElement>(':scope > table.fbody > tbody > tr')]
-    const row = firstBelow(rows, (e) => e.getBoundingClientRect().bottom, edge())
+    const rows = bodies.get(section)?.rows
+    const row = rows && firstBelow(rows, (e) => e.getBoundingClientRect().bottom, top)
     if (!row) return null
     return () => (row.isConnected ? row.getBoundingClientRect().top - section.getBoundingClientRect().top : NaN)
   }
@@ -365,20 +408,24 @@
   /** A file drawn, or whose drawing changed (highlighted, a thread opened): its height kept. */
   function measure(entries: ResizeObserverEntry[]) {
     for (const e of entries) {
-      const p = (e.target as HTMLElement).dataset.path
+      const el = e.target as HTMLElement
+      bodies.drop(el)
+      const p = el.dataset.path
       const x = p === undefined ? undefined : byPath.get(p)
-      const body = (e.target as HTMLElement).querySelector<HTMLElement>(':scope > .fbody')
-      if (x && filesW && body && !body.classList.contains('ghost') && near.has(x.path) && !folded.has(x.path)) keep(heightBase(x), heightKey(x), body.getBoundingClientRect().height)
+      // Only a file drawn has a height to keep: the far ones, a box, are not looked into.
+      if (!x || !filesW || !near.has(x.path) || folded.has(x.path)) continue
+      const body = el.querySelector<HTMLElement>(':scope > .fbody')
+      if (body && !body.classList.contains('ghost')) keep(heightBase(x), heightKey(x), body.getBoundingClientRect().height)
     }
   }
   /** Its size, always (the scroll held); near the visible area or not, while unfolded only. */
   function lazy(node: HTMLElement, at: { path: string; shut: boolean }) {
     node.dataset.path = at.path
     if (!held) {
-      const area = scroller(node) ?? (document.scrollingElement as HTMLElement | null)
-      if (area) held = holdScroll(area, { find: topFile, line: topLine }, measure)
+      const scrolls = areaOf(node) ?? (document.scrollingElement as HTMLElement | null)
+      if (scrolls) held = holdScroll(scrolls, { find: topFile, line: topLine, above }, measure)
     }
-    sections = null
+    forgetSections()
     io ??= new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
@@ -387,7 +434,7 @@
           else if (composing?.path !== p && drafting?.path !== p) near.delete(p)
         }
       },
-      { root: scroller(node), rootMargin: '1500px 0px' },
+      { root: areaOf(node), rootMargin: '1500px 0px' },
     )
     held?.observe(node)
     let watched = false
@@ -406,7 +453,7 @@
       destroy() {
         watch(false)
         held?.unobserve(node)
-        sections = null
+        forgetSections()
       },
     }
   }

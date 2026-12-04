@@ -41,7 +41,7 @@ function events(s: Snapshot, alerts: Alert[], main: boolean): Event[] {
     if (c.status === 'waiting_tool') out.push({ key: `session:${c.id}:tool`, title: t('{agent} needs a permission', { agent: agent ? nameOf(agent) : 'Claude' }), body: c.title, kind: 'agent' })
     // Stopped by an API error: once per error (its time in the key), what kind in the body.
     const failure = agent?.status === 'failed' ? agent.failure : null
-    if (failure) out.push({ key: `session:${c.id}:failed:${failure.at}`, title: t('{agent} stopped on an API error', { agent: nameOf(agent!) }), body: `${c.title} — ${errorInfo(failure.kind).short}`, kind: 'agent' })
+    if (failure) out.push({ key: `session:${c.id}:failed:${failure.at}`, title: t('{agent} stopped on an API error', { agent: nameOf(agent!) }), body: `${c.title} — ${errorInfo(failure.category).short}`, kind: 'agent' })
   }
   // A routine delivered to the Digest (`deliver = "digest"`): its summary, or at once with the digest off.
   out.push(...routineEvents(s))

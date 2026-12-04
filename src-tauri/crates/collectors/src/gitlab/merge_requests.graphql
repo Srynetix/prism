@@ -3,7 +3,7 @@ query($path: ID!, $state: MergeRequestState!, $after: Time, $stages: Boolean!) {
   project(fullPath: $path) {
     mergeRequests(state: $state, updatedAfter: $after, first: 100, sort: UPDATED_DESC) {
       nodes {
-        iid title draft webUrl sourceBranch targetBranch createdAt updatedAt mergedAt state
+        iid title draft webUrl sourceBranch targetBranch createdAt updatedAt mergedAt state diffHeadSha
         author { username name avatarUrl }
         assignees { nodes { username } }
         reviewers { nodes { username mergeRequestInteraction { reviewState } } }

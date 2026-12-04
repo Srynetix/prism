@@ -178,12 +178,16 @@ fn files_shown(snap: &crate::state::Snapshot, a: &Value) -> bool {
 /// The commands that read a container's files from a phone.
 const CONTAINER_READS: [&str; 3] = ["container_files", "container_file_text", "container_files_download"];
 
-/// A container's file a phone reads only with its passkey: a folder downloaded whole (it may hold
-/// anything), or a path that looks like a secret (a hidden file, a key, a token, the process'
+/// A container's file a phone reads only with its passkey: any of a pod's (a cluster's insides,
+/// whose config files hold connection strings under any name), a folder downloaded whole (it may
+/// hold anything), or a path that looks like a secret (a hidden file, a key, a token, the process'
 /// environment, Kubernetes' service account). Listing a folder shows names only: never one.
 fn container_secret(command: &str, a: &Value) -> bool {
     if command != "container_file_text" && command != "container_files_download" {
         return false;
+    }
+    if a.pointer("/target/kind").and_then(Value::as_str) != Some("docker") {
+        return true;
     }
     if command == "container_files_download" && a.get("dir").and_then(Value::as_bool).unwrap_or(true) {
         return true;
@@ -368,6 +372,10 @@ pub const PEER_NEVER: &[&str] = &[
     "agent_open_file",
     "agent_open_external",
     "agent_files_export",
+    // A container's files saved to the path that dialog said, or sent into it from paths of
+    // this machine's disk: any file of it written or read.
+    "container_files_export",
+    "container_files_upload",
     "save_csv",
     "mac_power",
     // A browser on that machine's screen, which nobody may be at.
@@ -563,6 +571,23 @@ mod tests {
         }
     }
 
+    /// A machine's window answers the window's own commands itself (its menu, its microphone, a
+    /// capture of its screen), or routes them to its own (`machine_*`, an agent's terminal): none
+    /// goes to the machine, which never answers them (`DESK`).
+    #[test]
+    fn a_machine_window_answers_the_windows_own_commands_itself() {
+        let page = include_str!("../../../../web/src/machine.svelte.ts");
+        let set = |name: &str| {
+            let start = page.find(&format!("const {name} = new Set([")).unwrap_or_else(|| panic!("{name} in machine.svelte.ts"));
+            let body = &page[start..];
+            body[..body.find("])").unwrap()].to_string()
+        };
+        let handled = [set("LOCAL"), set("IGNORED"), set("TERMINAL")].concat();
+        for name in crate::commands::DESK {
+            assert!(name.starts_with("machine_") || handled.contains(&format!("'{name}'")), "{name}: a command of the window, sent to the machine by its window (machine.svelte.ts LOCAL)");
+        }
+    }
+
     #[test]
     fn tells_the_hidden_paths_asked_for() {
         let hidden = |v: serde_json::Value| super::hidden_paths(&v).into_iter().map(String::from).collect::<Vec<_>>();
@@ -632,7 +657,7 @@ mod tests {
     }
 
     /// A phone reads the files of the containers it may read the logs or usage of, nothing else;
-    /// a secret, or a whole folder, with its passkey.
+    /// a pod's, a secret, or a whole folder, with its passkey.
     #[test]
     fn a_phone_reads_the_files_prism_shows_and_secrets_with_its_passkey() {
         use serde_json::json;
@@ -646,7 +671,14 @@ mod tests {
         assert!(shown(json!({ "target": { "kind": "docker", "id": "c1" } })));
         assert!(!shown(json!({ "path": "/" })));
 
-        let secret = |command: &str, v: serde_json::Value| super::container_secret(command, &v);
+        // A Docker container's, unless said otherwise.
+        let secret = |command: &str, mut v: serde_json::Value| {
+            v.as_object_mut().unwrap().entry("target").or_insert(json!({ "kind": "docker", "id": "c1" }));
+            super::container_secret(command, &v)
+        };
+        let pod = json!({ "kind": "pod", "context": p.context, "namespace": p.namespace, "pod": p.name, "container": null });
+        assert!(secret("container_file_text", json!({ "target": pod, "path": "/app/appsettings.Production.json" })), "any file of a pod");
+        assert!(!secret("container_files", json!({ "target": pod, "path": "/app" })), "a pod's names only");
         assert!(!secret("container_files", json!({ "path": "/var/run/secrets" })), "names only");
         assert!(!secret("container_file_text", json!({ "path": "/app/config.yml" })));
         assert!(!secret("container_files_download", json!({ "path": "/var/log/app.log", "dir": false })));

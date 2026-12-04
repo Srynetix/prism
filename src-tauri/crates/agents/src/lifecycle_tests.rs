@@ -401,6 +401,27 @@ fn pasted(tmux: &Server) -> usize {
     tmux.calls_of("paste-buffer").len()
 }
 
+/// Resume and Compact then resume, from a phone or a peer as much as from the window: only for an
+/// agent stopped by an API error. One at work gets neither its resume prompt nor `/compact`.
+#[tokio::test]
+async fn only_an_agent_in_error_is_resumed_or_compacted() {
+    let b = Bench::new();
+    let id = b.agents.spawn(b.launch("Busy")).await.unwrap();
+    b.shown(&id).await.unwrap();
+    let typed = || pasted(&b.tmux) + b.tmux.calls_of("send-keys").len();
+    let before = typed();
+    assert!(b.agents.resume_failed(&id, None).await.unwrap_err().to_string().contains("not stopped by an API error"));
+    assert!(b.agents.resume_failed(&id, Some(chrono::Utc::now() + chrono::Duration::hours(1))).await.is_err(), "nor planned");
+    assert!(b.agents.compact_then_resume(&id).await.is_err());
+    assert!(b.agents.resume_failed("nobody", None).await.is_err());
+    assert_eq!(typed(), before, "nothing typed");
+    // Stopped by an API error: resumed.
+    let failure = hook::Line { t: chrono::Utc::now().timestamp_millis(), event: "StopFailure".into(), reason: Some("overloaded".into()), what: Some("API Error: 529 Overloaded".into()), ..Default::default() };
+    hook::append(&b.agents.inner.events, &id, &failure).unwrap();
+    assert_eq!(b.shown(&id).await.unwrap().status, SessionStatus::Failed);
+    b.agents.resume_failed(&id, None).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_chain_runs_once_its_agent_has_worked() {
     let b = Bench::new();
@@ -1217,4 +1238,25 @@ fn recreating_one_worktree_leaves_the_others_stale() {
     std::fs::copy(repo.join(".git/refs/heads/main"), refs.join("pushed")).unwrap();
     assert!(vcs::has_branch(&repo, "pushed") && !vcs::has_branch(&repo, "never"));
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Who works in a folder (`at_work`): an agent just launched, not in the snapshot yet, already
+/// does; one running in the snapshot too; one stopped only when asked (a closed agent's worktree
+/// is not removed under it). Never the agent asking.
+#[tokio::test]
+async fn an_agent_just_launched_is_at_work() {
+    let b = Bench::new();
+    let id = b.agents.spawn(b.launch("Fresh")).await.unwrap();
+    assert!(b.hub.subscribe().borrow().agents.iter().all(|a| a.id != id), "not in the snapshot yet");
+    let at_work = b.agents.at_work("", false).await.unwrap();
+    assert_eq!(at_work.in_dir(&b.project), Some("Fresh"));
+    assert_eq!(at_work.in_dir(&b.root.join("elsewhere")), None);
+    assert_eq!(b.agents.running_in("", &b.root).await.unwrap().as_deref(), Some("Fresh"), "a folder holding its folder");
+    assert_eq!(b.agents.at_work(&id, false).await.unwrap().in_dir(&b.project), None, "not for itself");
+    b.shown(&id).await.unwrap();
+    assert_eq!(b.agents.at_work("", false).await.unwrap().in_dir(&b.project), Some("Fresh"));
+    b.tmux.exit(&id, 0);
+    b.shown(&id).await.unwrap();
+    assert_eq!(b.agents.at_work("", false).await.unwrap().in_dir(&b.project), None, "stopped");
+    assert_eq!(b.agents.at_work("", true).await.unwrap().in_dir(&b.project), Some("Fresh"), "stopped, not closed");
 }

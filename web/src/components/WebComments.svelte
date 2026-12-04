@@ -99,7 +99,9 @@
         sync()
       } else if (type === 'pick' && on) {
         const p = readPick(e.data)
-        if (!p) return
+        // A click is made in a window in front: a pick posted while it is not is the page's own,
+        // which would take a picture of whatever covers the frame.
+        if (!p || !document.hasFocus()) return
         pick = p
         // Its picture now, where it was clicked (it may scroll while the remark is written).
         shot = capture && isDesktop() ? shoot(p) : null

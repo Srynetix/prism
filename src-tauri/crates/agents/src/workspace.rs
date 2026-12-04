@@ -56,24 +56,30 @@ impl Agents {
     /// A page imported into its Web view (`url`, a file's link; `page`, the page it belongs to):
     /// downloaded into its folder, its address returned (`@imported/<name>`).
     pub async fn web_import(&self, id: &str, url: &str, page: Option<&str>) -> Result<String> {
-        crate::web_import::import(&self.dir(id)?, url, page).await
+        crate::web_import::import(&self.dir(id)?, &self.web_ledger(), url, page).await
+    }
+
+    /// Prism's own record of the pages imported from a Notion block (`web_import`): out of the
+    /// agents' folders, which they and their repositories write.
+    fn web_ledger(&self) -> std::path::PathBuf {
+        self.inner.work.join("web-imports.json")
     }
 
     /// An imported page put back on the Notion HTML block it came from.
     pub async fn web_publish(&self, id: &str, path: &str) -> Result<()> {
         let rel = path.strip_prefix(crate::web_import::IMPORTED).and_then(|r| r.strip_prefix('/')).context("not an imported page")?;
-        crate::web_import::publish(&self.dir(id)?, rel).await
+        crate::web_import::publish(&self.dir(id)?, &self.web_ledger(), rel).await
     }
 
     /// An imported page of its Web view removed (`@imported/<name>`).
     pub fn web_remove(&self, id: &str, path: &str) -> Result<()> {
         let rel = path.strip_prefix(crate::web_import::IMPORTED).and_then(|r| r.strip_prefix('/')).context("not an imported page")?;
-        crate::web_import::remove(&self.dir(id)?, rel)
+        crate::web_import::remove(&self.dir(id)?, &self.web_ledger(), rel)
     }
 
     /// Where a page of its Web view came from, when imported.
     pub fn web_origin(&self, id: &str, path: &str) -> Result<Option<crate::web_import::Origin>> {
-        Ok(path.strip_prefix(crate::web_import::IMPORTED).and_then(|r| r.strip_prefix('/')).and_then(|rel| crate::web_import::origin(&self.dir(id).ok()?, rel)))
+        Ok(path.strip_prefix(crate::web_import::IMPORTED).and_then(|r| r.strip_prefix('/')).and_then(|rel| crate::web_import::origin(&self.dir(id).ok()?, &self.web_ledger(), rel)))
     }
 
     /// The files of the agent's folder, with their git state (`ignored`: those `.gitignore` leaves out too).
@@ -95,7 +101,7 @@ impl Agents {
         let folder = self.dir(id)?;
         let dest = self.download_slot()?;
         let to = dest.clone();
-        let name = tokio::task::spawn_blocking(move || files::export(&folder, &paths, &name, files::MAX_DOWNLOAD, false, &to, files::create_private)).await??;
+        let name = tokio::task::spawn_blocking(move || files::export(&folder, &paths, &name, files::MAX_DOWNLOAD, false, &to, prism_base::files::create_private)).await??;
         Ok(files::Prepared { name, path: dest.display().to_string() })
     }
 

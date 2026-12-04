@@ -394,8 +394,12 @@ pub struct AgentLeg {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AgentFailure {
-    /// `overloaded`, `server_error`, `rate_limit`, `authentication_failed`… (`hook::ERROR_KINDS`).
+    /// `overloaded`, `server_error`, `rate_limit`, `authentication_failed`… (`ERROR_KINDS`).
     pub kind: String,
+    /// What it asks of you (`ErrorCategory::of` its kind): the window's banner and list read it.
+    pub category: ErrorCategory,
+    /// A resume sent now may get past it (`ErrorCategory::resumable`): the alert's and the list's Resume.
+    pub resumable: bool,
     /// The CLI's message about it (« API Error: 529 Overloaded »), on one line.
     pub text: Option<String>,
     pub at: DateTime<Utc>,
@@ -407,6 +411,67 @@ pub struct AgentFailure {
     /// The automatic resumes already made in a row for this error (3 at most).
     #[serde(default)]
     pub attempts: u32,
+}
+
+impl AgentFailure {
+    /// An error of `kind` at `at`, sorted (`ErrorCategory`), no resume planned yet.
+    pub fn new(kind: &str, text: Option<String>, at: DateTime<Utc>) -> Self {
+        let category = ErrorCategory::of(kind);
+        AgentFailure { kind: kind.to_string(), category, resumable: category.resumable(), text, at, resume_at: None, auto: false, attempts: 0 }
+    }
+}
+
+/// What an API error asks of you, by its kind: the one place its kinds are sorted. The alert, the
+/// automatic resumes, the window's banner and list read it, a new kind falling into `Unknown`
+/// everywhere at once.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCategory {
+    /// Overloaded, or a server error: it passes within minutes (resumed on its own, `[agents] retry_on_error`).
+    Passing,
+    /// A usage limit: it goes on once the plan resets (Resume at its reset).
+    Limit,
+    /// The CLI's login expired: log in again, then resume.
+    Login,
+    /// An account or billing matter: nothing to resume until it is settled.
+    Account,
+    /// The request refused, or the answer too long: compact, then resume.
+    Refused,
+    /// The model is not available: pick another one, then resume.
+    Model,
+    /// Any other.
+    Unknown,
+}
+
+/// The kinds of API error Claude Code names (`StopFailure`'s matcher), and what each one asks;
+/// another is `unknown`.
+pub const ERROR_KINDS: [(&str, ErrorCategory); 13] = [
+    ("rate_limit", ErrorCategory::Limit),
+    ("overloaded", ErrorCategory::Passing),
+    ("authentication_failed", ErrorCategory::Login),
+    ("oauth_org_not_allowed", ErrorCategory::Account),
+    ("account_on_hold", ErrorCategory::Account),
+    ("verification_required", ErrorCategory::Login),
+    ("billing_error", ErrorCategory::Account),
+    ("invalid_request", ErrorCategory::Refused),
+    ("model_not_found", ErrorCategory::Model),
+    ("server_error", ErrorCategory::Passing),
+    ("max_output_tokens", ErrorCategory::Refused),
+    ("cloud_credential_error", ErrorCategory::Login),
+    ("unknown", ErrorCategory::Unknown),
+];
+
+impl ErrorCategory {
+    pub fn of(kind: &str) -> Self {
+        ERROR_KINDS.iter().find(|(k, _)| *k == kind).map_or(Self::Unknown, |(_, c)| *c)
+    }
+
+    /// A resume sent now may get past it: not a login or an account to fix first, a model to
+    /// change, nor a usage limit (its resume is planned at the reset).
+    pub fn resumable(self) -> bool {
+        matches!(self, Self::Passing | Self::Refused | Self::Unknown)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

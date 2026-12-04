@@ -116,21 +116,66 @@ pub(super) fn waits_for_you(s: SessionStatus) -> bool {
     matches!(s, SessionStatus::NeedsYou | SessionStatus::WaitingTool | SessionStatus::Failed)
 }
 
-/// The API errors a resume sent now may get past: not an account or a login to fix first, nor a
-/// usage limit (its banner plans the resume at the reset).
-const RESUMABLE: [&str; 5] = ["overloaded", "server_error", "unknown", "invalid_request", "max_output_tokens"];
-
-/// An API error's kind (`hook::ERROR_KINDS`), in words.
-pub fn error_words(kind: &str) -> &'static str {
-    match kind {
-        "overloaded" | "server_error" => tr("the service is overloaded or down"),
-        "rate_limit" => tr("usage limit reached"),
-        "authentication_failed" | "cloud_credential_error" | "verification_required" => tr("the CLI's login has expired"),
-        "billing_error" | "account_on_hold" | "oauth_org_not_allowed" => tr("an account or billing matter"),
-        "invalid_request" | "max_output_tokens" => tr("request refused or answer too long"),
-        "model_not_found" => tr("model unavailable"),
-        _ => tr("an unknown error"),
+/// What an API error asks of you (`ErrorCategory`), in words.
+fn error_words(category: ErrorCategory) -> &'static str {
+    match category {
+        ErrorCategory::Passing => tr("the service is overloaded or down"),
+        ErrorCategory::Limit => tr("usage limit reached"),
+        ErrorCategory::Login => tr("the CLI's login has expired"),
+        ErrorCategory::Account => tr("an account or billing matter"),
+        ErrorCategory::Refused => tr("request refused or answer too long"),
+        ErrorCategory::Model => tr("model unavailable"),
+        ErrorCategory::Unknown => tr("an unknown error"),
     }
+}
+
+/// A ticket waiting on its blockers (`waiting_statuses`) whose blockers are all done: the status
+/// it can move to (`unblocked_status`), in its list's own spelling (`statuses`); none when its list
+/// has no such status (nothing to do). A blocker whose status is not known yet (another list, not
+/// read) is not done. Statuses whatever their case. The one rule: the Sync alert and the window's
+/// Move on a ticket (`Snapshot::unblocked`) read it.
+pub(super) fn unblocked_to<'s>(t: &Ticket, statuses: &'s [StatusOption], c: &Conventions) -> Option<&'s str> {
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let done = |d: &Dependency| d.closed || c.done_statuses.iter().any(|s| same(s, &d.status));
+    if c.unblocked_status.is_empty() || t.closed || t.waiting_on.is_empty() || !c.waiting_statuses.iter().any(|s| same(s, &t.status)) || same(&t.status, &c.unblocked_status) || !t.waiting_on.iter().all(done) {
+        return None;
+    }
+    statuses.iter().find(|o| same(&o.status, &c.unblocked_status)).map(|o| o.status.as_str())
+}
+
+/// Every ticket Prism reads that can move on (`unblocked_to`), by its `task_id`, with the statuses
+/// of its list as its block shows them (a sprint of several boards: each ticket its board's): the
+/// window's Move on its row and in its menu. The first one met for a ticket in several blocks.
+pub fn unblocked(s: &Snapshot) -> std::collections::BTreeMap<String, String> {
+    let c = &s.conventions;
+    let mut out = std::collections::BTreeMap::new();
+    if c.waiting_statuses.is_empty() || c.unblocked_status.is_empty() {
+        return out;
+    }
+    let mut add = |t: &Ticket, statuses: &[StatusOption]| {
+        if out.contains_key(&t.task_id) {
+            return;
+        }
+        if let Some(to) = unblocked_to(t, statuses, c) {
+            out.insert(t.task_id.clone(), to.to_string());
+        }
+    };
+    for sprint in s.sprint.iter().chain(&s.next_sprint) {
+        for t in &sprint.tickets {
+            let board = t.list.as_ref().and_then(|l| sprint.boards.iter().find(|b| b.id == l.id));
+            add(t, board.map_or(&sprint.statuses, |b| &b.statuses));
+        }
+    }
+    for b in &s.refinement.boards {
+        b.tickets.iter().for_each(|t| add(t, &b.statuses));
+    }
+    for b in &s.pickup.boards {
+        b.tickets.iter().for_each(|t| add(t, &b.statuses));
+    }
+    for t in &s.outside_sprint.tickets {
+        add(t, t.list.as_ref().and_then(|l| s.outside_sprint.list_statuses.get(&l.id)).map_or(&[], Vec::as_slice));
+    }
+    out
 }
 
 /// Working: on its turn, or its turn over while its subagents or background tasks go on.
@@ -604,30 +649,22 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    /// A ticket waiting on its blockers (`waiting_statuses`) whose blockers are now all done: it can
-    /// move on (`unblocked_status`), when its list has that status (the alert is its move). Every
-    /// such ticket Prism reads, the team's too: one waiting is seldom assigned yet. A blocker whose
-    /// status is not known yet (another list, not read) is not done. Statuses whatever their case,
-    /// as `unblockedTo` of `web/src/tickets.ts`.
+    /// A ticket waiting on its blockers whose blockers are now all done (`unblocked_to`): it can
+    /// move on, the alert is its move. Every such ticket Prism reads, the team's too: one waiting is
+    /// seldom assigned yet.
     pub fn unblocked_alerts(&self) -> Vec<Alert> {
         let c = self.c;
         if c.waiting_statuses.is_empty() || c.unblocked_status.is_empty() {
             return Vec::new();
         }
-        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-        let done = |d: &Dependency| d.closed || c.done_statuses.iter().any(|s| same(s, &d.status));
         let mut out = Vec::new();
         let mut entries: Vec<_> = self.ticket_index().iter().collect();
         entries.sort_by(|a, b| a.0.cmp(b.0));
         for (_, e) in entries {
             let t = e.t;
-            if t.closed || t.waiting_on.is_empty() || !c.waiting_statuses.iter().any(|s| same(s, &t.status)) || same(&t.status, &c.unblocked_status) || !t.waiting_on.iter().all(done) {
-                continue;
-            }
-            // Its list's own spelling of the status; a list without it, no alert (nothing to do).
-            let Some(to) = e.statuses.iter().find(|o| same(&o.status, &c.unblocked_status)) else { continue };
-            let text = tr!("{id} “{status}” — its blockers are done: “{wanted}”?", id = t.id, status = t.status, wanted = to.status);
-            let fix = Fix::Status { task_id: t.task_id.clone(), ticket: t.id.clone(), status: to.status.clone(), statuses: e.statuses.to_vec() };
+            let Some(to) = unblocked_to(t, e.statuses, c) else { continue };
+            let text = tr!("{id} “{status}” — its blockers are done: “{wanted}”?", id = t.id, status = t.status, wanted = to);
+            let fix = Fix::Status { task_id: t.task_id.clone(), ticket: t.id.clone(), status: to.to_string(), statuses: e.statuses.to_vec() };
             out.push(Alert::new("Sync", Severity::Info, text).url(t.url.clone()).open(self.ticket_open(t)).fixes(vec![fix]));
         }
         out
@@ -810,9 +847,9 @@ impl<'a> Ctx<'a> {
         let hours = f64::from(self.cfg.waiting_session_hours) * 60.0;
         for a in s.agents.iter().filter(|a| a.state == AgentState::Running && a.status == SessionStatus::Failed) {
             let Some(f) = a.failure.as_ref().filter(|f| self.minutes_since(Some(f.at)) < hours) else { continue };
-            let what = error_words(&f.kind);
+            let what = error_words(f.category);
             let mut alert = Alert::new("Claude", Severity::Ko, tr!("“{title}” stopped on an API error: {what}", title = a.title, what = what)).rule(AlertRule::AgentError).since(Some(f.at));
-            if RESUMABLE.contains(&f.kind.as_str()) {
+            if f.resumable {
                 alert = alert.fixes(vec![Fix::Resume { agent: a.id.clone() }]);
             }
             out.push(alert);

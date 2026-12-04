@@ -9,7 +9,7 @@
 //! (`Host: localhost:<port>`, its own origin), never the session cookie nor the tailnet user's
 //! identity; its answers cannot set Prism's cookie.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use axum::{
     body::Body,
@@ -22,7 +22,11 @@ use futures::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
 
-use crate::{server, Inner};
+// Redirects go back to the phone, as the dev server sent them; nothing through a system proxy.
+use crate::{
+    proxy::{client, Upstream, HOP},
+    server, Inner,
+};
 
 type Shared = Arc<Inner>;
 
@@ -30,9 +34,6 @@ type Shared = Arc<Inner>;
 pub const TAILNET_PORT: u16 = 8443;
 /// Largest request body forwarded (an upload to the app).
 const MAX_BODY: usize = 64 << 20;
-
-/// The headers that belong to one connection, never forwarded.
-const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
 
 pub fn router(inner: Shared) -> Router {
     Router::new().fallback(proxy).with_state(inner)
@@ -87,12 +88,6 @@ async fn proxy(State(inner): State<Shared>, req: Request) -> Response {
     } else {
         forward(port, &origin, req).await
     }
-}
-
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    // Redirects go back to the phone, as the dev server sent them; nothing through a system proxy.
-    CLIENT.get_or_init(|| reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().expect("an HTTP client"))
 }
 
 /// The phone's headers as the dev server gets them: a request of its own origin on loopback, the
@@ -211,8 +206,6 @@ async fn relay(port: u16, origin: &str, req: Request) -> Response {
     };
     upgrade.on_upgrade(move |ours| pipe(ours, theirs))
 }
-
-type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn pipe(ours: WebSocket, theirs: Upstream) {
     let (mut ours_tx, mut ours_rx) = ours.split();
