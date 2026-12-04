@@ -198,6 +198,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("This container has no shell (a minimal image): its files cannot be listed. A file whose path you know still downloads.", "Ce conteneur n’a pas de shell (une image minimale) : ses fichiers ne peuvent pas être listés. Un fichier dont vous connaissez le chemin se télécharge quand même."),
     ("This container has no shell (a minimal image): its files cannot be listed nor read.", "Ce conteneur n’a pas de shell (une image minimale) : ses fichiers ne peuvent être ni listés ni lus."),
     ("the container did not answer in time", "le conteneur n’a pas répondu à temps"),
+    ("the container's answer cannot be read", "la réponse du conteneur est illisible"),
+    ("this folder's listing is over {size} MB: too long to show", "la liste de ce dossier dépasse {size} Mo : trop longue pour être affichée"),
     ("This container has no tar: a folder cannot be downloaded from it, its files can, one by one.", "Ce conteneur n’a pas tar : un dossier ne peut pas en être téléchargé, ses fichiers si, un par un."),
     ("{path}: only files can be sent, not a folder", "{path} : seuls des fichiers peuvent être envoyés, pas un dossier"),
     ("{path}: a name the container cannot take", "{path} : un nom que le conteneur ne peut pas prendre"),

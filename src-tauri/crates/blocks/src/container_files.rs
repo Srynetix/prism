@@ -35,6 +35,14 @@ const TAR_ROOM: usize = 16 << 10;
 const WAIT: Duration = Duration::from_secs(30);
 /// A send is given this many bytes a second, beyond `WAIT`, before it is given up.
 const SLOW_LINK: u64 = 256 << 10;
+/// A folder's listing read at most: `MAX_ENTRIES` long names and their sizes fit in it many times
+/// over. A container answering more (its own `sh`, whatever it writes) is cut there.
+const LIST_MAX: usize = 8 << 20;
+/// Where a link leads (`readlink`): one path.
+const PATH_MAX: usize = 64 << 10;
+/// A command's errors kept, at most: Prism shows their last line. The rest is read and dropped, so
+/// that a container writing more neither stops its command (a full pipe) nor fills Prism's memory.
+const ERR_MAX: usize = 64 << 10;
 
 /// A container, as the window names it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -242,21 +250,25 @@ impl Container {
     /// The folder `path` (empty: the container's working folder).
     pub async fn list(&self, path: &str) -> Result<ContainerListing> {
         let dir = if path.trim().is_empty() { "." } else { absolute(path)? };
-        let run = self.exec(false, &["sh", "-c", LIST, "sh", dir]).stdin(Stdio::null()).output();
-        let out = tokio::time::timeout(WAIT, run).await.map_err(|_| late())?.with_context(|| tr!("{program} not found", program = self.program()))?;
-        if !out.status.success() {
-            return Err(self.failure(&out.stderr, out.status.code(), dir));
+        let mut cmd = self.exec(false, &["sh", "-c", LIST, "sh", dir]);
+        cmd.stdin(Stdio::null());
+        let out = self.run(cmd, None, LIST_MAX, WAIT).await?;
+        match out.status {
+            None => cut_listing(&out.stdout),
+            Some(status) if !status.success() => Err(self.failure(&out.stderr, status.code(), dir)),
+            Some(_) => parse_listing(&String::from_utf8_lossy(&out.stdout)),
         }
-        parse_listing(&String::from_utf8_lossy(&out.stdout))
     }
 
     /// Where `path` leads, its links followed (`readlink -f`): a running container only.
     pub async fn real_path(&self, path: &str) -> Result<String> {
         let path = absolute(path)?;
-        let run = self.exec(false, &["readlink", "-f", "--", path]).stdin(Stdio::null()).output();
-        let out = tokio::time::timeout(WAIT, run).await.map_err(|_| late())?.with_context(|| tr!("{program} not found", program = self.program()))?;
-        if !out.status.success() {
-            return Err(self.failure(&out.stderr, out.status.code(), path));
+        let mut cmd = self.exec(false, &["readlink", "-f", "--", path]);
+        cmd.stdin(Stdio::null());
+        let out = self.run(cmd, None, PATH_MAX, WAIT).await?;
+        let Some(status) = out.status else { bail!(tr("the container's answer cannot be read")) };
+        if !status.success() {
+            return Err(self.failure(&out.stderr, status.code(), path));
         }
         let real = String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string();
         ensure!(real.starts_with('/'), "the container's answer cannot be read");
@@ -272,11 +284,10 @@ impl Container {
                 let mut cmd = Self::docker_cli(context);
                 // `-L`: a link gives what it points to.
                 cmd.args(["cp", "-L", &format!("{id}:{path}"), "-"]);
-                let (tar, _) = self.head(cmd, path, (TEXT_MAX + 1 + TAR_ROOM) as u64).await?;
-                tar_head(&tar)?
+                tar_head(&self.head(cmd, path, TEXT_MAX + 1 + TAR_ROOM).await?)?
             }
             Self::Pod { .. } => {
-                let (mut bytes, _) = self.head(self.exec(false, &["cat", "--", path]), path, TEXT_MAX as u64 + 1).await?;
+                let mut bytes = self.head(self.exec(false, &["cat", "--", path]), path, TEXT_MAX + 1).await?;
                 let truncated = bytes.len() > TEXT_MAX;
                 bytes.truncate(TEXT_MAX);
                 (bytes, truncated)
@@ -285,29 +296,55 @@ impl Container {
         Ok(as_text(bytes, truncated))
     }
 
-    /// The first `cap` bytes `cmd` writes, and whether it ended before them (its failure said then).
-    /// Its errors read meanwhile: a full pipe of them would stop it.
-    async fn head(&self, mut cmd: tokio::process::Command, path: &str, cap: u64) -> Result<(Vec<u8>, bool)> {
-        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().with_context(|| tr!("{program} not found", program = self.program()))?;
-        let mut stdout = child.stdout.take().context("no output")?;
-        let mut stderr = child.stderr.take().context("no errors")?;
-        let errors = tokio::spawn(async move {
-            let mut e = Vec::new();
-            let _ = stderr.read_to_end(&mut e).await;
-            e
-        });
-        let mut bytes = Vec::new();
-        tokio::time::timeout(WAIT, (&mut stdout).take(cap).read_to_end(&mut bytes)).await.map_err(|_| late())??;
-        if bytes.len() as u64 >= cap {
-            let _ = child.start_kill();
-            return Ok((bytes, false));
+    /// The first `cap` bytes `cmd` writes: all of them when it ends before (its failure said then).
+    async fn head(&self, mut cmd: tokio::process::Command, path: &str, cap: usize) -> Result<Vec<u8>> {
+        cmd.stdin(Stdio::null());
+        let out = self.run(cmd, None, cap, WAIT + Duration::from_secs(cap as u64 / SLOW_LINK)).await?;
+        match out.status {
+            Some(status) if !status.success() => Err(self.failure(&out.stderr, status.code(), path)),
+            _ => Ok(out.stdout),
         }
-        // Killed on the way out (`kill_on_drop`) if it hangs once its output is read.
-        let status = tokio::time::timeout(WAIT, child.wait()).await.map_err(|_| late())??;
-        if !status.success() {
-            return Err(self.failure(&errors.await.unwrap_or_default(), status.code(), path));
+    }
+
+    /// `cmd` run, its standard input as the caller set it (`input`: written to it), its output read
+    /// up to `cap` bytes (0: none, sent nowhere). Past them it is killed, its first `cap` bytes kept,
+    /// and has no status. Its errors read meanwhile, their first `ERR_MAX` bytes kept: whatever the
+    /// container writes, none of it fills Prism's memory. Given up past `limit`.
+    async fn run(&self, mut cmd: tokio::process::Command, input: Option<Vec<u8>>, cap: usize, limit: Duration) -> Result<Ran> {
+        cmd.stdout(if cap == 0 { Stdio::null() } else { Stdio::piped() }).stderr(Stdio::piped()).kill_on_drop(true);
+        if input.is_some() {
+            cmd.stdin(Stdio::piped());
         }
-        Ok((bytes, true))
+        let mut child = cmd.spawn().with_context(|| tr!("{program} not found", program = self.program()))?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let errors = tokio::spawn(drain(child.stderr.take(), ERR_MAX));
+        let run = async {
+            let write = async {
+                use tokio::io::AsyncWriteExt;
+                // A refused write (the command ended early) says why on its error output.
+                if let (Some(mut stdin), Some(bytes)) = (stdin, input) {
+                    let _ = stdin.write_all(&bytes).await;
+                    let _ = stdin.shutdown().await;
+                }
+            };
+            let read = async {
+                let mut out = Vec::new();
+                if let Some(stdout) = stdout {
+                    stdout.take(cap as u64 + 1).read_to_end(&mut out).await?;
+                }
+                std::io::Result::Ok(out)
+            };
+            let ((), out) = tokio::join!(write, read);
+            let mut stdout = out?;
+            if stdout.len() > cap {
+                let _ = child.start_kill();
+                stdout.truncate(cap);
+                return Ok(Ran { status: None, stdout, stderr: Vec::new() });
+            }
+            let status = child.wait().await?;
+            anyhow::Ok(Ran { status: Some(status), stdout, stderr: errors.await.unwrap_or_default() })
+        };
+        tokio::time::timeout(limit, run).await.map_err(|_| late())?
     }
 
     /// The text file `path` written over with `text`, in place (`REWRITE`). With `expected` (its
@@ -323,29 +360,18 @@ impl Container {
                 return Ok(ContainerSave::Changed { text: now.text.filter(|_| whole), hash: now.hash });
             }
         }
-        let mut child = self.exec(true, &["sh", "-c", REWRITE, "sh", path]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(|| tr!("{program} not found", program = self.program()))?;
-        let mut stdin = child.stdin.take().context("no input")?;
-        let bytes = text.as_bytes().to_vec();
-        let write = async move {
-            use tokio::io::AsyncWriteExt;
-            stdin.write_all(&bytes).await?;
-            stdin.shutdown().await
-        };
         let limit = WAIT + Duration::from_secs(text.len() as u64 / SLOW_LINK);
-        let run = async {
-            // A refused write (the command ended early) says why on its error output.
-            let _ = write.await;
-            child.wait_with_output().await
-        };
-        let out = tokio::time::timeout(limit, run).await.map_err(|_| late())??;
-        if out.status.code() == Some(4) {
+        let out = self.run(self.exec(true, &["sh", "-c", REWRITE, "sh", path]), Some(text.as_bytes().to_vec()), 0, limit).await?;
+        // No output read: never cut, always a status.
+        let status = out.status.context("no status")?;
+        if status.code() == Some(4) {
             bail!(tr!("{path}: not a file in the container", path = path));
         }
         if matches!(self, Self::Docker { .. }) && String::from_utf8_lossy(&out.stderr).contains("is not running") {
             bail!(tr("This container is stopped: start it to save the file."));
         }
-        if !out.status.success() {
-            return Err(self.failure(&out.stderr, out.status.code(), path));
+        if !status.success() {
+            return Err(self.failure(&out.stderr, status.code(), path));
         }
         tracing::info!("container files: {path} edited");
         Ok(ContainerSave::Saved { hash: digest(text.as_bytes()) })
@@ -415,12 +441,7 @@ impl Container {
     async fn pipe<W: Write + Send + 'static>(&self, mut cmd: tokio::process::Command, path: &str, max: u64, mut out: W, end: impl FnOnce(W) -> std::io::Result<()> + Send + 'static) -> Result<()> {
         let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().with_context(|| tr!("{program} not found", program = self.program()))?;
         let mut stdout = child.stdout.take().context("no output")?;
-        let mut stderr = child.stderr.take().context("no errors")?;
-        let errors = tokio::spawn(async move {
-            let mut e = Vec::new();
-            let _ = stderr.read_to_end(&mut e).await;
-            e
-        });
+        let errors = tokio::spawn(drain(child.stderr.take(), ERR_MAX));
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
         let writer = tokio::task::spawn_blocking(move || -> std::io::Result<W> {
             while let Some(chunk) = rx.blocking_recv() {
@@ -485,13 +506,22 @@ impl Container {
         let dir = absolute(dir)?.trim_end_matches('/');
         file_name(name)?;
         let to = format!("{dir}/{name}");
-        let run = match self {
-            Self::Docker { context, id } => Self::docker_cli(context).arg("cp").arg(src).arg(format!("{id}:{to}")).stdin(Stdio::null()).kill_on_drop(true).output(),
-            Self::Pod { .. } => self.exec(true, &["sh", "-c", WRITE, "sh", &to]).stdin(Stdio::from(std::fs::File::open(src)?)).output(),
+        let mut cmd = match self {
+            Self::Docker { context, id } => {
+                let mut cmd = Self::docker_cli(context);
+                cmd.arg("cp").arg(src).arg(format!("{id}:{to}")).stdin(Stdio::null());
+                cmd
+            }
+            Self::Pod { .. } => self.exec(true, &["sh", "-c", WRITE, "sh", &to]),
         };
-        let out = tokio::time::timeout(WAIT + Duration::from_secs(size / SLOW_LINK), run).await.map_err(|_| late())?.with_context(|| tr!("{program} not found", program = self.program()))?;
-        if !out.status.success() {
-            return Err(self.failure(&out.stderr, out.status.code(), if dir.is_empty() { "/" } else { dir }));
+        if matches!(self, Self::Pod { .. }) {
+            cmd.stdin(Stdio::from(std::fs::File::open(src)?));
+        }
+        // Nothing to read of its output: sent nowhere, its errors only kept.
+        let out = self.run(cmd, None, 0, WAIT + Duration::from_secs(size / SLOW_LINK)).await?;
+        let status = out.status.context("no status")?;
+        if !status.success() {
+            return Err(self.failure(&out.stderr, status.code(), if dir.is_empty() { "/" } else { dir }));
         }
         tracing::info!("container files: sent {name} into {dir}");
         Ok(())
@@ -501,6 +531,40 @@ impl Container {
 /// The container stopped answering.
 fn late() -> anyhow::Error {
     anyhow!(tr("the container did not answer in time"))
+}
+
+/// What a command in the container wrote (`Container::run`).
+struct Ran {
+    /// How it ended; none when it was killed, its output past the cap.
+    status: Option<std::process::ExitStatus>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// `from` read to its end, its first `cap` bytes kept: the rest dropped as it comes, so that the
+/// command writing it is never stopped by a full pipe, nor fills Prism's memory.
+async fn drain<R: AsyncRead + Unpin>(from: Option<R>, cap: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let Some(mut from) = from else { return kept };
+    let mut buf = vec![0u8; 16 << 10];
+    while let Ok(n) = from.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        kept.extend_from_slice(&buf[..n.min(cap.saturating_sub(kept.len()))]);
+    }
+    kept
+}
+
+/// A listing cut at `LIST_MAX` (`LIST`'s answer, its last line maybe cut): its entries up to there
+/// when it got to them, the last line left out; otherwise too long to show.
+fn cut_listing(out: &[u8]) -> Result<ContainerListing> {
+    let text = String::from_utf8_lossy(out);
+    let whole = text.rsplit_once('\n').map_or("", |(lines, _)| lines);
+    if !whole.lines().any(|l| l == "//") {
+        bail!(tr!("this folder's listing is over {size} MB: too long to show", size = (LIST_MAX >> 20).to_string()));
+    }
+    Ok(ContainerListing { truncated: true, ..parse_listing(whole)? })
 }
 
 /// A file's name, as the container takes it: one segment, on one line.
@@ -649,6 +713,40 @@ mod tests {
         assert_eq!(names, [("cur", true, Some("/app/src"), Some(7)), ("src", true, None, Some(4096)), ("broken", false, Some("/nowhere"), None), ("main.py", false, None, Some(120))]);
         assert_eq!(l.entries[3].modified, DateTime::from_timestamp(1_700_000_100, 0));
         assert!(!l.truncated);
+    }
+
+    /// A listing cut at its cap: the entries it got to, the last one (maybe cut) left out; cut
+    /// before them, an error rather than an empty folder.
+    #[test]
+    fn a_listing_cut_keeps_the_entries_it_got_to() {
+        let l = cut_listing(b"/app\n3 1700000000 a\n//\nf a\nd b\nf c-cut-in-the-mi").unwrap();
+        assert!(l.truncated);
+        assert_eq!(l.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert!(cut_listing(b"/app\n3 1700000000 a\n3 17000").unwrap_err().to_string().contains("too long to show"));
+    }
+
+    /// A container writing without end (its own `sh`, `cat`, `tar`): its output cut at the cap and
+    /// its command killed; its errors read to their end, their first `ERR_MAX` bytes kept.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_writing_without_end_is_cut() {
+        let c = Container::docker("", "c1").unwrap();
+        let sh = |script: &str| {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args(["-c", script]).stdin(Stdio::null());
+            cmd
+        };
+        let limit = Duration::from_secs(60);
+        let out = c.run(sh("yes"), None, 1 << 20, limit).await.unwrap();
+        assert_eq!((out.stdout.len(), out.status), (1 << 20, None));
+        let out = c.run(sh("yes | head -c 3000000 >&2; echo done"), None, 1 << 20, limit).await.unwrap();
+        assert_eq!((out.stdout.as_slice(), out.stderr.len()), (&b"done\n"[..], ERR_MAX));
+        assert!(out.status.unwrap().success());
+        // Its output sent nowhere, its input written, its failure kept.
+        let out = c.run(sh("cat >&2; echo out; exit 3"), Some(b"refused".to_vec()), 0, limit).await.unwrap();
+        assert_eq!((out.stdout.len(), out.stderr.as_slice(), out.status.unwrap().code()), (0, &b"refused"[..], Some(3)));
+        assert_eq!(c.head(sh("printf 'abcdef'"), "/x", 4).await.unwrap(), b"abcd");
+        assert!(c.head(sh("echo 'no such file' >&2; exit 1"), "/x", 4).await.unwrap_err().to_string().ends_with("no such file"));
     }
 
     #[test]
