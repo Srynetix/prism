@@ -229,7 +229,7 @@
     {#if st.kind === 'same' && !p.remote?.newer}<span class="ok-pill" title={t('Checked {ago}', { ago: ago(p.remote?.at) })}>{t('up to date')}</span>{/if}
     {#if st.kind === 'unknown'}<span class="muted" title={p.remote?.error ?? ''}>{t('registry unreadable')}</span>{/if}
     <span class="grow"></span>
-    {#if hasCore()}<button class="again" class:lit={st.kind === 'changed' || !!p.remote?.newer} disabled={busy || checking} onclick={() => ask('vulnerabilities_rescan_image', { project: p.project })} title={t('Scan this image again, not the others')}><Icon name="refresh" />{t('Rescan')}</button>{/if}
+    {#if hasCore()}<button class="again" class:lit={st.kind === 'changed' || !!p.remote?.newer} disabled={busy || checking} onclick={() => ask('vulnerabilities_rescan_image', { project: p.project })} title={t('Scan this image again, not the others')}><Icon name="refresh" />{tc('vulns', 'Rescan')}</button>{/if}
   </div>
 {/snippet}
 

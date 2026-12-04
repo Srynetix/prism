@@ -10,7 +10,7 @@
   import { openQuickNotes } from '../quick-notes.svelte'
   import { ago } from '../time'
   import type { Agent } from '../types'
-  import { t } from '../i18n.svelte'
+  import { t, tc } from '../i18n.svelte'
 
   /**
    * The Notes tab: the open notes of the repository the agent works in (`repo` of a note, see
@@ -104,7 +104,7 @@
           <span class="muted">{n.kind === 'reminder' && n.remind_at ? new Date(n.remind_at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ago(n.updated_at)}</span>
           <span class="grow"></span>
           {#if n.kind === 'reminder'}
-            <button class="btn sm act" onclick={() => setDone(n.id, true)} title={t('Mark the reminder as done')}><Icon name="check" />{t('Done')}</button>
+            <button class="btn sm act" onclick={() => setDone(n.id, true)} title={t('Mark the reminder as done')}><Icon name="check" />{tc('notes', 'Done')}</button>
           {:else}
             <span class="seg act" role="group" aria-label={t('Status of the note')}>
               {#each STATUSES as st (st)}

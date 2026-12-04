@@ -464,7 +464,7 @@
 {#snippet entryRow(row: Row)}
   {#if row.type === 'reads'}
     <button class="tool" onclick={() => toggle(row.key)} aria-expanded={!!open[row.key]}>
-      <Icon name="files" /><b>{tr('Read')}</b><span class="what">{tn(row.tools.length, '{n} file', '{n} files')}</span>
+      <Icon name="files" /><b>{tc('chat', 'Read')}</b><span class="what">{tn(row.tools.length, '{n} file', '{n} files')}</span>
       <span class="st ok"><Icon name="check" /></span>
     </button>
     {#if open[row.key]}

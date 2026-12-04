@@ -4,10 +4,10 @@ group: Everyday work
 blocks: todo
 related: mrs, ci, agents, settings
 ---
-Le bloc Alertes transforme tout ce que Prism lit en une seule liste de problèmes qui méritent d’agir, le plus grave en premier. L’en-tête, la barre des menus (ou la zone de notification) et les notifications portent la même liste quand vous regardez ailleurs.
+Le bloc Alertes transforme tout ce que Prism lit en une seule liste de problèmes qui méritent qu’on agisse, le plus grave en premier. L’en-tête, la barre des menus (ou la zone de notification) et les notifications portent la même liste quand vous regardez ailleurs.
 
 ## Ce qui arrive dans les Alertes
-![Le bloc Alertes par urgence : ce pour quoi quelqu’un vous attend d’abord](images/alerts.webp){width=565}
+![Le bloc Alertes par urgence : d’abord ce pour quoi quelqu’un vous attend](images/alerts.webp){width=565}
 
 
 Chaque ligne a une étiquette colorée qui nomme son type, puis une phrase qui dit ce qui ne va pas. Prism vérifie, entre autres :
@@ -16,7 +16,7 @@ Chaque ligne a une étiquette colorée qui nomme son type, puis une phrase qui d
 - **CI** : un pipeline en échec sur `main` ou une branche `release/*`.
 - **ArgoCD** : une synchronisation en échec, une application dégradée ou absente, ou désynchronisée depuis trop longtemps.
 - **Data** : un pipeline de données GCP cassé ou qui dérive, quand Data est activé.
-- **Sync** : une MR et son ticket qui ne concordent pas : MR mergée mais ticket pas avancé, MR ouverte mais ticket encore avant le développement, MR sorties de brouillon mais ticket encore en cours (il devrait être en revue), MR toutes approuvées mais ticket encore en revue (une MR avec des modifications demandées ne compte pas comme approuvée : son ticket reste en revue), ticket à merger mais sa MR pas dans la file de merge (`[tracker] merge_queue_statuses`), ticket fermé avec une MR ouverte, ticket en revue sans MR, ticket en cours sans branche ni MR depuis des jours, ticket en attente de ses blocages (dépendances ClickUp) quand ils sont tous terminés, avec son passage en un clic (`[tracker] waiting_statuses`, `unblocked_status`).
+- **Sync** : une MR et son ticket qui ne concordent pas : MR mergée mais ticket pas avancé, MR ouverte mais ticket encore avant le développement, MR sorties de brouillon mais ticket encore en cours (il devrait être en revue), MR toutes approuvées mais ticket encore en revue (une MR avec des modifications demandées ne compte pas comme approuvée : son ticket reste en revue), ticket à merger mais sa MR pas dans la file de merge (`[tracker] merge_queue_statuses`), ticket fermé avec une MR ouverte, ticket en revue sans MR, ticket en cours sans branche ni MR depuis des jours, ticket en attente de ses bloqueurs (dépendances ClickUp) quand ils sont tous terminés, avec son passage en un clic (`[tracker] waiting_statuses`, `unblocked_status`).
 - **Revue** : une MR qui attend votre revue depuis un moment.
 - **MR** : vos propres MR en échec de CI, en conflit, prêtes mais à rebaser, ou sans identifiant de ticket.
 - **Claude** : une session bloquée sur une demande d’autorisation, ou des sessions qui attendent votre réponse.
@@ -26,9 +26,9 @@ Chaque ligne a une étiquette colorée qui nomme son type, puis une phrase qui d
 Un ticket dans un statut bloqué (`[clickup] blocked_statuses`) est exclu de toutes les règles Sync.
 
 ## Par urgence
-Les lignes se rangent en trois bandes, selon ce qu’elles retiennent :
+Les lignes se rangent en trois bandes, selon ce qu’elles bloquent :
 
-- **Maintenant** : quelqu’un vous attend, une personne ou un agent (une question, une permission, une review demandée), ou quelque chose est cassé.
+- **Maintenant** : quelqu’un vous attend, une personne ou un agent (une question, une autorisation, une revue demandée), ou quelque chose est cassé.
 - **Aujourd’hui** : votre propre travail est bloqué : pipeline de MR en échec, conflits, discussions non résolues, ticket désynchronisé.
 - **Quand vous pouvez** : rien ne presse : un rebase à faire, un worktree périmé, le tour d’un agent terminé.
 
@@ -44,25 +44,25 @@ L’élément **Ce qui vous attend** de la barre d’état montre un point et un
 Beaucoup de lignes portent des correctifs rapides, sous forme de petits boutons avant **Ouvrir** :
 
 - **→ statut** passe le ticket au statut qu’il devrait avoir.
-- **Rebase** demande à la forge (GitLab ou GitHub) de rebaser la MR ; **File de merge** la met dans la file de merge ; **Relancer** relance les jobs en échec ; **Logs** ouvre les logs du pipeline.
-- Le numéro de la MR ouvre son panneau ; **Logs du pod** ouvre les logs d’une charge de travail en échec.
-- Un bouton d’agent lance l’action d’agent correspondante, dans le lanceur (`⇧`-clic : immédiatement) : **Revue**, **Corriger le pipeline**, **Rebaser et corriger les conflits** sur une MR, dans son worktree ; **Corriger le pipeline** sur le pipeline en échec d’une branche protégée, dans un nouveau worktree ; **Enquêter** sur un pod en échec ou une application ArgoCD dégradée, en lecture seule sur le cluster. Pour corriger un pipeline, Prism lit les logs des jobs en échec et met leurs dernières lignes dans le prompt (`[agents] fix_log_lines`) : l’agent part de l’erreur.
+- **Rebaser** demande à la forge (GitLab ou GitHub) de rebaser la MR ; **File de merge** la met dans la file de merge ; **Relancer** relance les jobs en échec ; **Logs** ouvre les logs du pipeline.
+- Le numéro de la MR ouvre son panneau ; **Logs du pod** ouvre les logs d’un workload en échec.
+- Un bouton d’agent lance l’action d’agent correspondante, dans le lanceur (`⇧`-clic : immédiatement) : **Relire**, **Corriger le pipeline**, **Rebaser et résoudre les conflits** sur une MR, dans son worktree ; **Corriger le pipeline** sur le pipeline en échec d’une branche protégée, dans un nouveau worktree ; **Enquêter** sur un pod en échec ou une application ArgoCD dégradée, en lecture seule sur le cluster. Pour corriger un pipeline, Prism lit les logs des jobs en échec et met leurs dernières lignes dans le prompt (`[agents] fix_log_lines`) : l’agent part de l’erreur.
 - **Dire à l’agent**, sur un serveur de dev arrêté sur une erreur, envoie l’erreur à l’agent dont le shell l’a lancé ; quand cet agent est occupé, le message est seulement tapé dans son prompt, pour que vous l’envoyiez.
-- Dès qu’un agent travaille sur la ligne (sur la branche de la MR, ou lancé par son bouton), le bouton cède la place à l’agent et à son état (**s’en occupe**, **demande une autorisation**, **prêt pour la revue**) : un clic l’ouvre.
+- Dès qu’un agent travaille sur la ligne (sur la branche de la MR, ou lancé par son bouton), le bouton cède la place à l’agent et à son état (**au travail**, **demande une autorisation**, **prêt pour la revue**) : un clic l’ouvre.
 
 Au clavier, allez sur la ligne avec `j` / `k` et appuyez sur `a` : cela lance son premier correctif rapide.
 
-Un correctif qui a fonctionné affiche une coche. La ligne elle-même disparaît quand les données rattrapent, à la lecture suivante.
+Un correctif qui a fonctionné affiche une coche. La ligne elle-même disparaît quand les données se mettent à jour, à la lecture suivante.
 
 > [!TIP]
-> Le filtre et **Moi** s’appliquent aussi aux Alertes : tapez un identifiant de ticket pour ne voir que les problèmes qui l’entourent.
+> Le filtre et **Les miens** s’appliquent aussi aux Alertes : tapez un identifiant de ticket pour ne voir que les problèmes qui l’entourent.
 
 ## Marquer comme vu
 Certaines lignes ne demandent aucune action de votre part. Pour en mettre une de côté :
 
 1. Survolez la ligne et cliquez sur sa coche, ou allez-y avec `j` / `k` et appuyez sur `x`.
-2. La ligne passe dans la section **Vues** en bas, repliée. Elle ne compte plus dans l’en-tête ni dans la barre des menus.
-3. Pour la faire revenir, dépliez **Vues** et cliquez sur le bouton d’annulation, ou appuyez à nouveau sur `x`.
+2. La ligne passe dans la section **Vus** en bas, repliée. Elle ne compte plus dans l’en-tête ni dans la barre des menus.
+3. Pour la faire revenir, dépliez **Vus** et cliquez sur le bouton d’annulation, ou appuyez à nouveau sur `x`.
 
 Une ligne vue revient d’elle-même quand son texte change (un nouveau compte, un nouvel état), et une marque expire au bout de sept jours : un problème récurrent ne reste jamais caché longtemps.
 
@@ -83,12 +83,12 @@ Prism continue de tourner dans la barre des menus quand vous fermez la fenêtre.
 
 Une notification système est envoyée quand quelque chose de nouveau apparaît : un pipeline en échec sur une branche protégée, un runner hors service, un déploiement en échec, un pipeline de données cassé, une revue qui vous attend, ou Claude qui demande une réponse ou une autorisation. Les jobs en attente, ArgoCD désynchronisé et les données qui dérivent restent dans les Alertes sans vous interrompre, et un agent Prism qui termine son tour ne notifie pas. Au-delà de trois nouveaux éléments à la fois, vous recevez un seul récapitulatif.
 
-## Récapitulatif, heures calmes et concentration
-Par défaut, chaque nouvel élément notifie dès qu’il apparaît. Activez **Récapitulatif** (Réglages › Interface › Notifications, `[alerts] digest`) et Prism les retient à la place, puis envoie un seul récapitulatif à chaque heure de **Récapitulatif à** (`digest_times`, 9:00, 12:30 et 17:30 par défaut) : ce qui a encore besoin de vous, et ce qui s’est résolu entre-temps (un pipeline redevenu vert). Les types dans **Toujours immédiatement** (`digest_urgent` : infra, déploiements et un agent qui demande une autorisation par défaut) continuent de notifier immédiatement.
+## Résumé, heures calmes et concentration
+Par défaut, chaque nouvel élément notifie dès qu’il apparaît. Activez **Résumé** (Réglages › Interface › Notifications, `[alerts] digest`) et Prism les retient à la place, puis envoie un seul résumé à chaque heure de **Résumé à** (`digest_times`, 9:00, 12:30 et 17:30 par défaut) : ce qui a encore besoin de vous, et ce qui s’est résolu entre-temps (un pipeline redevenu vert). Les types dans **Toujours tout de suite** (`digest_urgent` : infra, déploiements et un agent qui demande une autorisation par défaut) continuent de notifier immédiatement.
 
-Les **heures calmes** (`quiet_hours`, comme `19:00-08:00`) font taire tout, l’urgent compris, récapitulatif ou non. La **concentration** aussi : un événement de calendrier dont le titre contient **Événements de concentration** (`focus_events`, `Focus` par défaut), ou le mode zen. Un récapitulatif dû entre-temps attend leur fin ; en mode direct, ce qu’elles ont retenu part en un seul récapitulatif une fois terminées. Les rappels de réunion et vos propres rappels gardent leur heure.
+Les **heures calmes** (`quiet_hours`, comme `19:00-08:00`) font tout taire, l’urgent compris, résumé ou non. La **concentration** aussi : un événement de calendrier dont le titre contient **Événements de concentration** (`focus_events`, `Focus` par défaut), ou le mode zen. Un résumé dû entre-temps attend leur fin ; en mode direct, ce qu’elles ont retenu part en un seul résumé une fois terminées. Les rappels de réunion et vos propres rappels gardent leur heure.
 
-La barre d’état indique ce qui est retenu et quand part le prochain récapitulatif, ou que les heures calmes ou la concentration sont actives. Cliquez dessus pour le dernier récapitulatif et ce qui attend le suivant ; **Envoyer maintenant** envoie le récapitulatif tout de suite, **Marquer comme lu** efface le dernier.
+La barre d’état indique ce qui est retenu et quand part le prochain résumé, ou que les heures calmes ou la concentration sont actives. Cliquez dessus pour le dernier résumé et ce qui attend le suivant ; **Envoyer maintenant** envoie le résumé tout de suite, **Marquer comme lu** efface le dernier.
 
 ## Régler les seuils
 Chaque règle fondée sur le temps a son seuil dans **Réglages › Interface › Seuils**, la section `[alerts]`, appliqué dès l’enregistrement :

@@ -32,7 +32,7 @@ Ouvrez **Calendrier** : le compte apparaît dans la barre latérale avec ses ca
 Ajoutez ensuite le bloc **Aujourd’hui** à une page avec **Modifier la disposition › + Bloc**.
 
 > [!NOTE]
-> L’accès est accordé à l’app compilée (`Prism.app`). Lancé avec `pnpm dev`, macOS le demande pour le terminal qui l’a lancé, si bien que Prism n’apparaît pas dans la liste Calendriers. L’app est signée ad hoc, macOS peut donc redemander après une recompilation.
+> L’accès est accordé à l’app compilée (`Prism.app`). Si Prism est lancé avec `pnpm dev`, macOS demande l’accès pour le terminal qui l’a lancé, si bien que Prism n’apparaît pas dans la liste Calendriers. L’app est signée ad hoc, macOS peut donc redemander après une recompilation.
 
 ## 3. Choisir les calendriers
 **Réglages › Travail › Calendrier › Calendriers** liste tous les calendriers du Mac, de tous les comptes : Exchange, iCloud, Google, abonnements, Anniversaires, Jours fériés. Laissez-les tous décochés et Prism les lit tous. Cochez-en certains et il ne lit que ceux-là. Décocher un calendrier dans la barre latérale de Calendrier ne fait que le masquer dans Calendrier : Prism le lit toujours, choisissez donc ici.
@@ -50,7 +50,7 @@ Le rappel 5 minutes avant une réunion, le compte à rebours et le bouton **Rejo
 - **Le bloc Aujourd’hui demande l’accès**, ou Prism est absent de **Réglages Système › Confidentialité et sécurité › Calendriers** : l’accès a été refusé, ou l’app a été recompilée. Activez **Prism** dans cette liste, avec l’accès complet. S’il n’y figure pas, lancez `tccutil reset Calendar app.prism.desktop` dans un terminal, puis redémarrez Prism pour que macOS redemande.
 - **Aucune réunion Exchange, les autres sont là** : dans Calendrier, vérifiez que les calendriers du compte sont listés. S’ils ne le sont pas, activez **Calendriers** pour le compte (étape 1). S’ils le sont, vérifiez que **Calendriers** dans les Réglages de Prism ne les exclut pas.
 - **Les réunions ne changent plus** (une réunion déplacée ou annulée dans Outlook s’affiche toujours comme avant, les nouvelles n’apparaissent jamais), ou Calendrier marque le compte d’un ⚠ ou redemande sans cesse le mot de passe : s’il s’agit d’un compte Microsoft 365, EWS est probablement désactivé dans votre organisation (voir l’avertissement ci-dessus). Vérifiez dans Outlook sur le web que la réunion a vraiment changé. Ensuite :
-  - demandez à votre DSI si EWS est encore autorisé pour Mail et Calendrier d’Apple, Microsoft leur permettant de l’autoriser jusqu’en avril 2027 ;
+  - demandez à votre DSI si EWS est encore autorisé pour Mail et Calendrier d’Apple, Microsoft permettant aux organisations de l’autoriser jusqu’en avril 2027 ;
   - ou installez la mise à jour de macOS qui fait passer Calendrier à Microsoft Graph, une fois qu’Apple la publie ;
   - en attendant, Outlook pour Mac continue de fonctionner, mais son calendrier ne fait pas partie du Calendrier de macOS, Prism ne le voit donc pas.
 - **« Votre organisation exige… »**, ou la connexion est refusée : votre organisation bloque peut-être les apps natives du Mac (accès conditionnel). Demandez à votre DSI.
