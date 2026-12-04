@@ -429,7 +429,12 @@ impl Agents {
         let homes: HashMap<String, PathBuf> = records.iter().filter_map(|r| Some((r.id.clone(), self.cli_home(r.provider, r.launch.as_ref().and_then(|l| l.account.as_deref()))?))).collect();
         // The repository of each one's worktree: removed under it, its branch is looked for there.
         let repos: HashMap<String, PathBuf> = records.iter().filter(|r| r.worktree.is_some()).filter_map(|r| Some((r.id.clone(), self.repo_of(r)?))).collect();
+        let inner = self.inner.clone();
         let read = tokio::task::spawn_blocking(move || {
+            // What the CLIs reported besides their hooks (a status line), in the logs read now.
+            for w in inner.watchers.lock().unwrap().iter_mut() {
+                w.before_logs(&events, &records);
+            }
             folds.retain(|id, _| records.iter().any(|r| &r.id == id));
             usages.retain(|id, _| records.iter().any(|r| &r.id == id));
             let list: Vec<(Agent, Option<String>)> = records.into_iter().rev().map(|r| {
@@ -770,7 +775,7 @@ pub(crate) fn write_wiring(work: &Path, provider: Provider, launching: bool) -> 
                 let dir = antigravity::plugin_dir().context("no home folder for Antigravity CLI's plugin")?;
                 antigravity::write_plugin(&dir).with_context(|| format!("writing {}", dir.display()))?;
             }
-            serde_json::to_vec_pretty(&antigravity::settings_json(&hook::command(&exe, work)))?
+            serde_json::to_vec_pretty(&antigravity::settings_json(work, &hook::command(&exe, work))?)?
         }
     };
     let file = work.join(provider.wiring_file());

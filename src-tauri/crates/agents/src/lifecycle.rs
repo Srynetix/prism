@@ -616,8 +616,8 @@ impl Agents {
                 let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.jsonl")));
             }
         }
-        // What its status line last wrote (Antigravity CLI, `antigravity::status_line`).
-        let _ = std::fs::remove_file(self.inner.events.join(format!("{id}.agy-context")));
+        // What its status line left (Antigravity CLI, `antigravity::STATUS_SCRIPT`).
+        crate::antigravity::forget(&self.inner.events, id);
         // An intent left pending (Claude did not start) must not be used by another agent.
         let name = record.worktree.as_ref().and_then(|w| w.file_name()).map(|n| n.to_string_lossy().into_owned());
         if let Some(name) = name {

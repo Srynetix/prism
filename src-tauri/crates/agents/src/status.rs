@@ -86,9 +86,13 @@ pub(crate) fn allow_text(tool: Option<&str>, what: Option<&str>) -> String {
 
 /// What Prism reads of a CLI besides its hooks, at each refresh: its screen, where it says what its
 /// hooks do not (Antigravity CLI: a permission asked, Esc), read while it needs it (`watched`) and
-/// applied to its agents, with what it keeps of each one between two refreshes. One per CLI that
-/// needs it (`cli_watchers`), owned by the agents' state.
+/// applied to its agents, with what it keeps of each one between two refreshes; what it reports
+/// otherwise (Antigravity CLI's status line), into its agents' logs. One per CLI that needs it
+/// (`cli_watchers`), owned by the agents' state.
 pub(crate) trait CliWatch: Send {
+    /// Before the agents' logs are read (`records`: every agent's), what its agents reported
+    /// otherwise than by their hooks written to them, for this refresh to read. Blocking.
+    fn before_logs(&mut self, _events: &Path, _records: &[crate::registry::Record]) {}
     /// The agent's screen is to be read this refresh.
     fn watched(&self, a: &crate::state::Agent) -> bool;
     /// The screens read (`screens`, by agent) applied to its agents: their status, what they wait
