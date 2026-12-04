@@ -749,10 +749,9 @@ async fn call(inner: &Inner, device: &str, name: &str, command: String, args: Va
     // by the passkey for the same while — one covers the other — whatever `[remote] critical` says.
     // A key pressed in one of its shells (`shell:<agent>:<n>`) too: a shell runs anything, Up and
     // Enter its last command.
-    let shell_key = command == "agent_key" && args.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("shell:"));
+    let shell_key = shell_key(&command, &args);
     // An answer to its question with your own words in it: typed text too.
-    let worded = command == "agent_answer" && args["answers"].as_array().is_some_and(|a| a.iter().any(|x| x["text"].as_str().is_some_and(|t| !t.trim().is_empty())))
-        || command == "agent_plan_answer" && args["text"].as_str().is_some_and(|t| !t.trim().is_empty());
+    let worded = worded(&command, &args);
     // A file of its folder written from the phone (its Files preview, edited): typing too.
     let saved = command == "agent_file_save";
     // Another CLI taking the agent on, started from the relay's words: typed to it too.
@@ -915,6 +914,19 @@ async fn call(inner: &Inner, device: &str, name: &str, command: String, args: Va
 
 fn text(v: Value) -> Message {
     Message::Text(v.to_string().into())
+}
+
+
+/// A key pressed in one of an agent's shells (`agent_key` on `shell:<agent>:<n>`): typing, as a
+/// shell runs anything, Up then Enter its last command.
+pub(super) fn shell_key(command: &str, args: &Value) -> bool {
+    command == "agent_key" && args.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("shell:"))
+}
+
+/// An answer to an agent's question or plan with words of your own in it: typed text.
+pub(super) fn worded(command: &str, args: &Value) -> bool {
+    command == "agent_answer" && args["answers"].as_array().is_some_and(|a| a.iter().any(|x| x["text"].as_str().is_some_and(|t| !t.trim().is_empty())))
+        || command == "agent_plan_answer" && args["text"].as_str().is_some_and(|t| !t.trim().is_empty())
 }
 
 #[cfg(test)]

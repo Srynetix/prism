@@ -486,6 +486,20 @@ fn a_peer_does_what_its_rights_say() {
     assert!(super::peer_allowed(&r, "block_call", &json!({ "block": "changes", "command": "alerts" }), Some(Class::Never)).is_ok(), "the window's alerts fed: acting");
     assert!(super::peer_allowed(&r, "block_call", &Value::Null, Some(Class::Act)).is_ok());
     assert!(super::peer_allowed(&r, "no_such_command", &Value::Null, None).is_err());
+    // Typing, as from a phone: a key in an agent's shell, an answer in your own words, a container's file written.
+    r = prism_core::config::PeerRights { actions: true, critical: true, typing: false, settings: true };
+    let typing = |command: &str, args: Value| super::peer_allowed(&r, command, &args, Some(Class::Act)).err().map(|e| e.to_string().contains("typing"));
+    assert_eq!(typing("agent_key", json!({ "id": "shell:a1:0", "key": "Enter" })), Some(true), "a shell runs anything");
+    assert_eq!(typing("agent_key", json!({ "id": "a1", "key": "Escape" })), None, "a key of the agent itself: acting");
+    assert_eq!(typing("agent_answer", json!({ "id": "a1", "answers": [{ "text": "this way" }] })), Some(true));
+    assert_eq!(typing("agent_answer", json!({ "id": "a1", "answers": [{ "choice": 1, "text": " " }] })), None, "a choice only");
+    assert_eq!(typing("agent_plan_answer", json!({ "id": "a1", "text": "not yet" })), Some(true));
+    assert_eq!(typing("container_file_save", json!({ "path": "/app/a.conf", "text": "x" })), Some(true));
+    assert_eq!(typing("container_files_put", json!({ "dir": "/app", "name": "a", "data": "" })), Some(true));
+    // Forced, a branch goes with its worktree's changes: critical, as removing a worktree.
+    r = prism_core::config::PeerRights { actions: true, critical: false, typing: true, settings: true };
+    assert!(super::peer_allowed(&r, "project_branch_delete", &json!({ "repo": "api", "branch": "b", "force": true }), Some(Class::Never)).unwrap_err().to_string().contains("critical"));
+    assert!(super::peer_allowed(&r, "project_branch_delete", &json!({ "repo": "api", "branch": "b", "force": false }), Some(Class::Never)).is_ok());
 }
 
 /// The next message of kind `t` a machine sent.

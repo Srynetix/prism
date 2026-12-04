@@ -55,6 +55,8 @@ commands! {
         machine_resize: Never,
         machine_detach: Never,
         machine_export: Never,
+        machine_container_export: Never,
+        machine_container_upload: Never,
         // Dictation (`[dictation]`): the computer's microphone, transcribed on it; its models.
         dictation_start: Never,
         dictation_stop: Never,
