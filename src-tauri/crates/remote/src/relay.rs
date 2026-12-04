@@ -22,15 +22,14 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
 use axum::{
-    body::Body,
-    extract::{ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade}, FromRequestParts, Path as UrlPath, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::{ws::{CloseFrame, Message, WebSocket}, Path as UrlPath, Request, State},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -39,9 +38,15 @@ use futures::{SinkExt, StreamExt};
 use prism_base::{i18n::tr, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, handshake::client::Request as SocketRequest};
 
-use crate::{lock, server, webauthn::Assertion, Inner};
+use crate::{
+    lock,
+    proxy::{self, refuse, Upstream},
+    server,
+    webauthn::Assertion,
+    Inner,
+};
 
 type Shared = Arc<Inner>;
 
@@ -172,9 +177,9 @@ pub(crate) fn device_name(inner: &Inner, headers: &HeaderMap, device: &str) -> S
     inner.auth().devices().iter().find(|d| d.id == device).map(|d| d.name.clone()).unwrap_or_default()
 }
 
-pub(crate) fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().build().expect("an HTTP client"))
+/// A relayed Prism's socket at `path`, as a request to it.
+pub(crate) fn socket_request(port: u16, path: &str) -> Option<SocketRequest> {
+    format!("ws://127.0.0.1:{port}{path}").into_client_request().ok()
 }
 
 // The hub's side.
@@ -194,7 +199,7 @@ pub(crate) struct Summary {
 
 /// A relayed profile's summary, if its Prism answers.
 async fn summary(e: &Endpoint) -> Option<Summary> {
-    let res = client().get(format!("http://127.0.0.1:{}/relay/summary", e.port)).header(SECRET, &e.secret).timeout(Duration::from_millis(1500)).send().await.ok()?;
+    let res = proxy::client().get(format!("http://127.0.0.1:{}/relay/summary", e.port)).header(SECRET, &e.secret).timeout(Duration::from_millis(1500)).send().await.ok()?;
     res.status().is_success().then_some(())?;
     res.json().await.ok()
 }
@@ -250,29 +255,21 @@ pub(crate) async fn peer_profiles(inner: &Inner) -> (Vec<prism_core::state::Mach
 /// checked here; forwarded to that profile's Prism with its secret and the peer's name, its socket
 /// closed once the token is revoked here.
 pub(crate) async fn peer_proxy(State(inner): State<Shared>, UrlPath((id, rest)): UrlPath<(String, String)>, req: Request) -> Response {
-    let refuse = |status: StatusCode, why: String| (status, Json(json!({ "error": why }))).into_response();
-    let Some((name, token)) = crate::peers::of(&inner.dir, req.headers()) else { return refuse(StatusCode::UNAUTHORIZED, tr("not a peer of this Prism").into()) };
+    let Some((name, token)) = crate::peers::of(&inner.dir, req.headers()) else { return refuse(StatusCode::UNAUTHORIZED, tr("not a peer of this Prism")) };
     let download = rest.strip_prefix("download/").is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit()));
     if !matches!(rest.as_str(), "ws" | "tty" | "summary") && !download {
-        return refuse(StatusCode::NOT_FOUND, "no such path".into());
+        return refuse(StatusCode::NOT_FOUND, "no such path");
     }
-    let Some(e) = relayed(&inner, &id) else { return refuse(StatusCode::NOT_FOUND, tr("this profile’s Prism is closed, or its remote is not relayed here").into()) };
+    let Some(e) = relayed(&inner, &id) else { return refuse(StatusCode::NOT_FOUND, tr("this profile’s Prism is closed, or its remote is not relayed here")) };
     let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
     let path = format!("/peer/{rest}{query}");
     let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-    let mut up = HeaderMap::new();
-    for (k, v) in [(SECRET, e.secret.as_str()), (PEER, encoded.as_str())] {
-        if let Ok(v) = HeaderValue::from_str(v) {
-            up.insert(k, v);
-        }
-    }
-    if let Ok(h) = HeaderValue::from_str(&format!("127.0.0.1:{}", e.port)) {
-        up.insert(header::HOST, h);
-    }
+    let up = proxy::upstream(&HeaderMap::new(), &[], &[(SECRET, &e.secret), (PEER, &encoded), ("host", &format!("127.0.0.1:{}", e.port))]);
+    let unreachable = tr("this profile’s Prism does not answer");
     if rest == "summary" {
-        let res = match client().get(format!("http://127.0.0.1:{}{path}", e.port)).headers(up).timeout(Duration::from_secs(5)).send().await {
+        let res = match proxy::client().get(format!("http://127.0.0.1:{}{path}", e.port)).headers(up).timeout(Duration::from_secs(5)).send().await {
             Ok(r) => r,
-            Err(_) => return refuse(StatusCode::BAD_GATEWAY, tr("this profile’s Prism does not answer").into()),
+            Err(_) => return refuse(StatusCode::BAD_GATEWAY, unreachable),
         };
         let status = res.status();
         let body = res.bytes().await.unwrap_or_default();
@@ -280,42 +277,14 @@ pub(crate) async fn peer_proxy(State(inner): State<Shared>, UrlPath((id, rest)):
     }
     // A file it prepared: streamed through, its headers kept (its name, its length).
     if download {
-        let res = match client().get(format!("http://127.0.0.1:{}{path}", e.port)).headers(up).send().await {
-            Ok(r) => r,
-            Err(_) => return refuse(StatusCode::BAD_GATEWAY, tr("this profile’s Prism does not answer").into()),
+        return match proxy::client().get(format!("http://127.0.0.1:{}{path}", e.port)).headers(up).send().await {
+            Ok(res) => proxy::streamed(res, proxy::as_sent),
+            Err(_) => refuse(StatusCode::BAD_GATEWAY, unreachable),
         };
-        let status = res.status();
-        let mut h = HeaderMap::new();
-        for (k, v) in res.headers() {
-            if !HOP.contains(&k.as_str()) {
-                h.append(k.clone(), v.clone());
-            }
-        }
-        let mut out = Response::new(Body::from_stream(res.bytes_stream()));
-        *out.status_mut() = status;
-        *out.headers_mut() = h;
-        return out;
     }
-    let (mut parts, _) = req.into_parts();
-    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(u) => u,
-        Err(e) => return e.into_response(),
-    };
-    let Ok(mut request) = format!("ws://127.0.0.1:{}{path}", e.port).into_client_request() else { return refuse(StatusCode::BAD_REQUEST, "bad address".into()) };
-    for (k, v) in up {
-        if let Some(k) = k {
-            request.headers_mut().insert(k, v);
-        }
-    }
-    let theirs = match tokio_tungstenite::connect_async(request).await {
-        Ok((s, _)) => s,
-        Err(err) => {
-            tracing::debug!("remote: peer relay to {id}: {err}");
-            return refuse(StatusCode::BAD_GATEWAY, tr("this profile’s Prism does not answer").into());
-        }
-    };
+    let Some(request) = socket_request(e.port, &path) else { return refuse(StatusCode::BAD_REQUEST, "bad address") };
     let main = rest == "ws";
-    upgrade.max_message_size(4 << 20).on_upgrade(move |ours| pipe_peer(inner, ours, theirs, name, token, main))
+    proxy::bridge(req, request, up, unreachable, &format!("peer relay to {id}"), move |ours, theirs| pipe_peer(inner, ours, theirs, name, token, main)).await
 }
 
 /// A peer's socket and the relayed Prism's, joined as they are; its token checked here every few
@@ -374,7 +343,7 @@ pub(crate) async fn profiles(State(inner): State<Shared>, headers: HeaderMap) ->
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": tr("no session") }))).into_response();
     }
     let mine = counts(&inner.hub.subscribe().borrow());
-    let mut out = Vec::new();
+    let mut out: Vec<PhoneProfile> = Vec::new();
     for p in inner.host.profiles().await {
         let (reachable, s) = if p.id == inner.profile {
             (true, Some(mine.clone()))
@@ -388,15 +357,47 @@ pub(crate) async fn profiles(State(inner): State<Shared>, headers: HeaderMap) ->
             }
         };
         let s = s.unwrap_or_default();
-        out.push(json!({ "id": p.id, "name": p.name, "color": p.color, "hub": p.id == inner.profile, "open": p.id == inner.profile || p.open, "reachable": reachable, "agents": if reachable { s.agents as u32 } else { p.agents }, "waiting": s.waiting }));
+        let hub = p.id == inner.profile;
+        out.push(PhoneProfile { open: hub || p.open, hub, reachable, agents: if reachable { s.agents as u32 } else { p.agents }, waiting: s.waiting as u32, id: p.id, name: p.name, color: p.color, ..Default::default() });
     }
     out.extend(machine_profiles(&inner.hub.subscribe().borrow()));
     Json(json!({ "own": inner.profile, "profiles": out })).into_response()
 }
 
+/// A profile in the phone's switcher (`GET /api/profiles`): one of this computer's, or of a
+/// machine it is paired with (`machine_hub`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PhoneProfile {
+    pub id: String,
+    pub name: String,
+    /// A color of the app or a CSS color (`profileColor`).
+    pub color: String,
+    /// The profile whose remote has the tunnel: this page's.
+    pub hub: bool,
+    /// Its Prism runs on the computer.
+    pub open: bool,
+    /// Its Prism answers here (tunnel relay).
+    pub reachable: bool,
+    pub agents: u32,
+    pub waiting: u32,
+    /// Another computer's (`[[machines]]` on the computer): its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub machine: Option<String>,
+    /// Where the hub serves it: `/m/<machine>`, `/m/<machine>/p/<profile>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub base: Option<String>,
+    /// That computer's Prism answers, too old to serve the phone: to update there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub outdated: Option<bool>,
+}
+
 /// The machines this computer is paired with (`Snapshot::machines`, `machine_hub`), each profile
 /// of theirs as the switcher shows it: under its machine's name, served at `/m/<machine>/…`.
-pub(crate) fn machine_profiles(snap: &prism_core::state::Snapshot) -> Vec<Value> {
+pub(crate) fn machine_profiles(snap: &prism_core::state::Snapshot) -> Vec<PhoneProfile> {
     use crate::machine_hub::{base_of, profile_id};
     let mut out = Vec::new();
     for m in &snap.machines {
@@ -405,15 +406,14 @@ pub(crate) fn machine_profiles(snap: &prism_core::state::Snapshot) -> Vec<Value>
         // to update; the phone would wait for it forever.
         let outdated = m.reachable && !m.phone;
         let up = m.reachable && m.phone;
+        let theirs = |id: String, name: &str, color: &str, base: String, reachable: bool, agents: u32, waiting: u32| PhoneProfile { id, name: name.to_string(), color: color.to_string(), hub: false, open: reachable, reachable, agents, waiting, machine: Some(m.name.clone()), base: Some(base), outdated: Some(outdated) };
         if m.profiles.is_empty() {
-            let waiting = m.waiting.len();
-            out.push(json!({ "id": profile_id(&m.name, None), "name": m.name, "color": "", "hub": false, "open": up, "reachable": up, "agents": m.agents, "waiting": waiting, "machine": m.name, "base": at, "outdated": outdated }));
+            out.push(theirs(profile_id(&m.name, None), &m.name, "", at.clone(), up, m.agents, m.waiting.len() as u32));
             continue;
         }
         for p in &m.profiles {
-            let reachable = up && p.reachable;
             let (id, base) = if p.hub { (profile_id(&m.name, None), at.clone()) } else { (profile_id(&m.name, Some(&p.id)), format!("{at}/p/{}", url::form_urlencoded::byte_serialize(p.id.as_bytes()).collect::<String>())) };
-            out.push(json!({ "id": id, "name": p.name, "color": p.color, "hub": false, "open": reachable, "reachable": reachable, "agents": p.agents, "waiting": p.waiting, "machine": m.name, "base": base, "outdated": outdated }));
+            out.push(theirs(id, &p.name, &p.color, base, up && p.reachable, p.agents, p.waiting));
         }
     }
     out
@@ -460,7 +460,7 @@ pub(crate) async fn last_wake(State(inner): State<Shared>, headers: HeaderMap) -
     let Some(w) = wake else { return Json(json!({})).into_response() };
     let profiles = inner.host.profiles().await;
     let machines = machine_profiles(&inner.hub.subscribe().borrow());
-    let name = profiles.iter().find(|p| p.id == w.profile).map(|p| p.name.clone()).or_else(|| machines.iter().find(|m| m["id"] == w.profile.as_str()).map(|m| format!("{} · {}", m["machine"].as_str().unwrap_or_default(), m["name"].as_str().unwrap_or_default())));
+    let name = profiles.iter().find(|p| p.id == w.profile).map(|p| p.name.clone()).or_else(|| machines.iter().find(|m| m.id == w.profile).map(|m| format!("{} · {}", m.machine.as_deref().unwrap_or_default(), m.name)));
     Json(json!({ "profile": w.profile, "name": if profiles.len() > 1 || !machines.is_empty() { name } else { None }, "own": w.profile == inner.profile, "agent": w.agent, "title": w.title, "text": w.text })).into_response()
 }
 
@@ -477,7 +477,7 @@ pub(crate) async fn wake_from(State(inner): State<Shared>, Json(w): Json<Wake>) 
 /// From a relayed Prism: one of its agents started waiting, told to the hub, which wakes the phones.
 pub(crate) async fn tell_hub(inner: &Inner, w: &Wake) {
     let Some(hub) = hub(inner) else { return };
-    let sent = client().post(format!("http://127.0.0.1:{}/relay/wake", hub.port)).header(SECRET, &hub.secret).json(w).timeout(Duration::from_secs(5)).send().await;
+    let sent = proxy::client().post(format!("http://127.0.0.1:{}/relay/wake", hub.port)).header(SECRET, &hub.secret).json(w).timeout(Duration::from_secs(5)).send().await;
     if let Err(e) = sent {
         tracing::warn!("remote: telling the relay an agent waits: {e}");
     }
@@ -489,37 +489,12 @@ pub(crate) async fn own_summary(State(inner): State<Shared>) -> Response {
     Json(s).into_response()
 }
 
-/// The headers that belong to one connection, never forwarded.
-pub(crate) const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
-/// Largest request body forwarded.
-const MAX_BODY: usize = 8 << 20;
-
-/// The phone's headers as the relayed Prism gets them: its cookie, the tailnet's identity and
-/// anything of ours left out; the secret, the phone and the hub's origin added.
+/// The phone's headers as the relayed Prism gets them (`proxy::upstream`): the secret, the phone,
+/// the hub's origin and the relayed Prism's loopback host added.
 fn upstream(inner: &Inner, e: &Endpoint, headers: &HeaderMap, device: &str) -> HeaderMap {
-    let mut out = HeaderMap::new();
-    for (k, v) in headers {
-        let name = k.as_str();
-        if HOP.contains(&name) || matches!(name, "host" | "cookie" | "origin" | "referer" | "content-length") || name.starts_with("tailscale-") || name.starts_with("sec-websocket-") || name.starts_with("x-prism-") {
-            continue;
-        }
-        out.append(k.clone(), v.clone());
-    }
-    let name: String = url::form_urlencoded::byte_serialize(device_name(inner, headers, device).as_bytes()).collect();
-    let origin = inner.live().party.as_ref().map(|p| p.origin.clone()).unwrap_or_default();
-    for (k, v) in [(SECRET, e.secret.as_str()), (DEVICE, device), (DEVICE_NAME, name.as_str()), (ORIGIN, origin.as_str())] {
-        if let Ok(v) = HeaderValue::from_str(v) {
-            out.insert(k, v);
-        }
-    }
-    if let Ok(h) = HeaderValue::from_str(&format!("127.0.0.1:{}", e.port)) {
-        out.insert(header::HOST, h);
-    }
-    out
-}
-
-fn refuse(status: StatusCode, why: &str) -> Response {
-    (status, Json(json!({ "error": why }))).into_response()
+    let [device, name, origin] = proxy::phone(inner, headers, device);
+    let host = format!("127.0.0.1:{}", e.port);
+    proxy::upstream(headers, &[], &[(SECRET, &e.secret), (device.0, &device.1), (name.0, &name.1), (origin.0, &origin.1), ("host", &host)])
 }
 
 /// `/p/<profile>/<rest>`: a relayed profile's page requests and sockets, forwarded to its Prism
@@ -530,57 +505,20 @@ pub(crate) async fn proxy(State(inner): State<Shared>, UrlPath((id, rest)): UrlP
     let Some(e) = relayed(&inner, &id) else { return refuse(StatusCode::NOT_FOUND, tr("this profile’s Prism is closed, or its remote is not relayed here")) };
     let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
     let path = format!("/{rest}{query}");
-    let websocket = headers.get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
     let up = upstream(&inner, &e, headers, &device);
-    if !websocket {
+    if !proxy::is_websocket(headers) {
         return forward(&e, path, up, req).await;
     }
-    let (mut parts, _) = req.into_parts();
-    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(u) => u,
-        Err(e) => return e.into_response(),
-    };
-    let Ok(mut request) = format!("ws://127.0.0.1:{}{path}", e.port).into_client_request() else { return refuse(StatusCode::BAD_REQUEST, "bad address") };
-    for (k, v) in up {
-        if let Some(k) = k {
-            request.headers_mut().insert(k, v);
-        }
-    }
-    let theirs = match tokio_tungstenite::connect_async(request).await {
-        Ok((s, _)) => s,
-        Err(err) => {
-            tracing::debug!("remote: relay to {id}: {err}");
-            return refuse(StatusCode::BAD_GATEWAY, tr("this profile’s Prism does not answer"));
-        }
-    };
+    let Some(request) = socket_request(e.port, &path) else { return refuse(StatusCode::BAD_REQUEST, "bad address") };
     let main = rest == "api/ws";
-    upgrade.max_message_size(4 << 20).on_upgrade(move |ours| pipe(inner, ours, theirs, Phone { id, device, token, main, machine: None }))
+    let what = format!("relay to {id}");
+    proxy::bridge(req, request, up, tr("this profile’s Prism does not answer"), &what, move |ours, theirs| pipe(inner, ours, theirs, Phone { id, device, token, main, machine: None })).await
 }
 
+/// A request sent on to a relayed Prism at `path`, its answer streamed back but its cookies.
 pub(crate) async fn forward(e: &Endpoint, path: String, headers: HeaderMap, req: Request) -> Response {
-    let (parts, body) = req.into_parts();
-    let body = match axum::body::to_bytes(body, MAX_BODY).await {
-        Ok(b) => b,
-        Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "too large"),
-    };
-    let res = match client().request(parts.method, format!("http://127.0.0.1:{}{path}", e.port)).headers(headers).body(body).send().await {
-        Ok(r) => r,
-        Err(_) => return refuse(StatusCode::BAD_GATEWAY, tr("this profile’s Prism does not answer")),
-    };
-    let status = res.status();
-    let mut h = HeaderMap::new();
-    for (k, v) in res.headers() {
-        if !HOP.contains(&k.as_str()) && k != header::SET_COOKIE {
-            h.append(k.clone(), v.clone());
-        }
-    }
-    let mut out = Response::new(Body::from_stream(res.bytes_stream()));
-    *out.status_mut() = status;
-    *out.headers_mut() = h;
-    out
+    proxy::forward(format!("http://127.0.0.1:{}{path}", e.port), headers, req, tr("this profile’s Prism does not answer"), proxy::but_cookies).await
 }
-
-pub(crate) type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Whose socket is relayed: the profile, the phone, its session, and whether it is the page's
 /// own (`/api/ws`, its calls looked into) or a terminal's (passed as is).

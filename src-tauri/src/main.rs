@@ -325,6 +325,8 @@ fn export_bindings() {
     // The other computers of the profile menu; dictation's Settings.
     machines::MachineView::export_all(&cfg).unwrap();
     prism_remote::machine::MachineReason::export_all(&cfg).unwrap();
+    // The phone's profile switcher.
+    prism_remote::PhoneProfile::export_all(&cfg).unwrap();
     dictation::Status::export_all(&cfg).unwrap();
     dictation::Download::export_all(&cfg).unwrap();
     export_default_keys();

@@ -18,29 +18,22 @@
 use std::time::{Duration, Instant};
 
 use axum::{
-    body::Body,
-    extract::{FromRequestParts, Path as UrlPath, Request, State, WebSocketUpgrade},
+    extract::{Path as UrlPath, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
-    Json,
+    response::Response,
 };
 use prism_base::i18n::tr;
-use serde_json::json;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::{
     lock,
     machine::Target,
-    relay::{self, Phone, BASE, DEVICE, DEVICE_NAME, HOP, ORIGIN, PEER, SECRET},
+    proxy::{self, refuse, HOP},
+    relay::{self, Phone, BASE, DEVICE, DEVICE_NAME, ORIGIN, PEER, SECRET},
     server::{self, PeerToken},
     Inner, MachineLink,
 };
 
 type Shared = std::sync::Arc<Inner>;
-
-fn refuse(status: StatusCode, why: &str) -> Response {
-    (status, Json(json!({ "error": why }))).into_response()
-}
 
 /// A machine's or one of its profiles' id in the phone's switcher: `@<machine>`, `@<machine>/<profile>`.
 pub(crate) fn profile_id(machine: &str, profile: Option<&str>) -> String {
@@ -106,25 +99,11 @@ fn raw_after<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     path.strip_prefix(prefix).filter(|r| !r.is_empty())
 }
 
-/// The phone's headers as the machine gets them: its cookie, the tailnet's identity and anything
-/// of ours left out; the phone, its name, this hub's origin and where it serves the machine added.
+/// The phone's headers as the machine gets them (`proxy::upstream`), any `authorization` of the
+/// phone's apart: the phone, its name, this hub's origin and where it serves the machine added.
 fn upstream(inner: &Inner, headers: &HeaderMap, device: &str, at: &str) -> HeaderMap {
-    let mut out = HeaderMap::new();
-    for (k, v) in headers {
-        let name = k.as_str();
-        if HOP.contains(&name) || matches!(name, "host" | "cookie" | "origin" | "referer" | "content-length" | "authorization") || name.starts_with("tailscale-") || name.starts_with("sec-websocket-") || name.starts_with("x-prism-") {
-            continue;
-        }
-        out.append(k.clone(), v.clone());
-    }
-    let name: String = url::form_urlencoded::byte_serialize(relay::device_name(inner, headers, device).as_bytes()).collect();
-    let origin = inner.live().party.as_ref().map(|p| p.origin.clone()).unwrap_or_default();
-    for (k, v) in [(DEVICE, device), (DEVICE_NAME, name.as_str()), (ORIGIN, origin.as_str()), (BASE, at)] {
-        if let Ok(v) = HeaderValue::from_str(v) {
-            out.insert(k, v);
-        }
-    }
-    out
+    let [device, name, origin] = proxy::phone(inner, headers, device);
+    proxy::upstream(headers, &["authorization"], &[(device.0, &device.1), (name.0, &name.1), (origin.0, &origin.1), (BASE, at)])
 }
 
 /// `/m/<machine>/<rest>`: a machine's page requests and sockets, sent to its `/peer/phone/<rest>`
@@ -142,66 +121,21 @@ pub(crate) async fn to_machine(State(inner): State<Shared>, UrlPath((name, _)): 
     let path = format!("/peer/phone/{rest}{query}");
     let at = base_of(&name);
     let mut up = upstream(&inner, headers, &device, &at);
-    let websocket = headers.get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
-    if !websocket {
-        let Ok(url) = target.http(&path) else { return refuse(StatusCode::BAD_GATEWAY, tr("this machine's address is not https, nor http to this computer")) };
+    let (not_https, unreachable) = (tr("this machine's address is not https, nor http to this computer"), tr("this machine is out of reach"));
+    if !proxy::is_websocket(headers) {
+        let Ok(url) = target.http(&path) else { return refuse(StatusCode::BAD_GATEWAY, not_https) };
         if let Ok(v) = HeaderValue::from_str(&format!("Bearer {}", target.token.trim())) {
             up.insert(header::AUTHORIZATION, v);
         }
-        return forward(url, up, req).await;
+        return proxy::forward(url, up, req, unreachable, proxy::but_cookies).await;
     }
-    let (mut parts, _) = req.into_parts();
-    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(u) => u,
-        Err(e) => return e.into_response(),
-    };
-    let Ok(mut request) = target.request(&path) else { return refuse(StatusCode::BAD_GATEWAY, tr("this machine's address is not https, nor http to this computer")) };
-    for (k, v) in up {
-        if let Some(k) = k {
-            request.headers_mut().insert(k, v);
-        }
-    }
-    let theirs = match tokio_tungstenite::connect_async(request).await {
-        Ok((s, _)) => s,
-        Err(err) => {
-            tracing::debug!("remote: to the machine {name}: {err}");
-            return refuse(StatusCode::BAD_GATEWAY, tr("this machine is out of reach"));
-        }
-    };
+    let Ok(request) = target.request(&path) else { return refuse(StatusCode::BAD_GATEWAY, not_https) };
     let id = profile_id(&name, profile);
     let main = sub == "api/ws";
+    let what = format!("to the machine {name}");
     // Its addresses under the machine's root here: a relayed profile's already start with its `/p/<id>`.
-    let machine = Some((name.clone(), at));
-    upgrade.max_message_size(4 << 20).on_upgrade(move |ours| relay::pipe(inner, ours, theirs, Phone { id, device, token, main, machine }))
-}
-
-/// Largest request body sent on.
-const MAX_BODY: usize = 8 << 20;
-
-/// A request sent on to `url` as it is, its answer streamed back.
-async fn forward(url: String, headers: HeaderMap, req: Request) -> Response {
-    let (parts, body) = req.into_parts();
-    let body = match axum::body::to_bytes(body, MAX_BODY).await {
-        Ok(b) => b,
-        Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "too large"),
-    };
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let client = CLIENT.get_or_init(|| reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(5)).build().expect("an HTTP client"));
-    let res = match client.request(parts.method, url).headers(headers).body(body).send().await {
-        Ok(r) => r,
-        Err(_) => return refuse(StatusCode::BAD_GATEWAY, tr("this machine is out of reach")),
-    };
-    let status = res.status();
-    let mut h = HeaderMap::new();
-    for (k, v) in res.headers() {
-        if !HOP.contains(&k.as_str()) && k != header::SET_COOKIE {
-            h.append(k.clone(), v.clone());
-        }
-    }
-    let mut out = Response::new(Body::from_stream(res.bytes_stream()));
-    *out.status_mut() = status;
-    *out.headers_mut() = h;
-    out
+    let machine = Some((name, at));
+    proxy::bridge(req, request, up, unreachable, &what, move |ours, theirs| relay::pipe(inner, ours, theirs, Phone { id, device, token, main, machine })).await
 }
 
 // The machine's side.
@@ -272,30 +206,13 @@ pub(crate) async fn from_peer(State(inner): State<Shared>, req: Request) -> Resp
         up.insert(header::HOST, h);
     }
     let e = relay::Endpoint { port, secret, hub: false, url: None };
-    let websocket = req.headers().get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
-    if !websocket {
+    if !proxy::is_websocket(req.headers()) {
         return relay::forward(&e, path, up, req).await;
     }
-    let (mut parts, _) = req.into_parts();
-    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(u) => u,
-        Err(e) => return e.into_response(),
-    };
-    let Ok(mut request) = format!("ws://127.0.0.1:{port}{path}").into_client_request() else { return refuse(StatusCode::BAD_REQUEST, "bad address") };
-    for (k, v) in up {
-        if let Some(k) = k {
-            request.headers_mut().insert(k, v);
-        }
-    }
-    let upstream = match tokio_tungstenite::connect_async(request).await {
-        Ok((s, _)) => s,
-        Err(err) => {
-            tracing::debug!("remote: a phone of {name} to a relayed profile: {err}");
-            return refuse(StatusCode::BAD_GATEWAY, tr("this profile’s Prism does not answer"));
-        }
-    };
+    let Some(request) = relay::socket_request(port, &path) else { return refuse(StatusCode::BAD_REQUEST, "bad address") };
     let main = sub == "api/ws";
-    upgrade.max_message_size(4 << 20).on_upgrade(move |ours| relay::pipe_peer(inner, ours, upstream, name, token, main))
+    let what = format!("a phone of {name} to a relayed profile");
+    proxy::bridge(req, request, up, tr("this profile’s Prism does not answer"), &what, move |ours, theirs| relay::pipe_peer(inner, ours, theirs, name, token, main)).await
 }
 
 #[cfg(test)]
@@ -556,8 +473,8 @@ mod tests {
         use prism_core::state::{MachinePresence, Snapshot};
         let at = |phone| Snapshot { machines: vec![MachinePresence { name: "far".into(), reachable: true, phone, ..Default::default() }], ..Default::default() };
         let old = crate::relay::machine_profiles(&at(false));
-        assert_eq!((old[0]["reachable"].as_bool(), old[0]["outdated"].as_bool()), (Some(false), Some(true)));
+        assert_eq!((old[0].reachable, old[0].outdated), (false, Some(true)));
         let new = crate::relay::machine_profiles(&at(true));
-        assert_eq!((new[0]["reachable"].as_bool(), new[0]["outdated"].as_bool()), (Some(true), Some(false)));
+        assert_eq!((new[0].reachable, new[0].outdated), (true, Some(false)));
     }
 }
