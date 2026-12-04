@@ -300,16 +300,11 @@ pub(crate) fn unpushed(dir: &Path, rev: &str, merged: Option<&Merged>) -> Result
         return Ok((n > 0).then(|| tn!(n, "{n} unpushed commit", "{n} unpushed commits")));
     };
     // The forge's word goes on git's command line: a commit's hash, nothing else.
-    let head = merged.head.as_deref().filter(|h| is_hash(h) && git(dir, &["cat-file", "-e", &format!("{h}^{{commit}}")]).is_ok());
+    let head = merged.head.as_deref().filter(|h| prism_collectors::forge::is_commit(h) && git(dir, &["cat-file", "-e", &format!("{h}^{{commit}}")]).is_ok());
     Ok(match head {
         Some(head) => Some(count(Some(head))?).filter(|n| *n > 0).map(|n| tn!(n, "{n} commit its merged MR does not have", "{n} commits its merged MR does not have")),
         None => Some(count(None)?).filter(|n| *n > 0).map(|n| tn!(n, "{n} unpushed commit, its merged MR’s head unknown here", "{n} unpushed commits, its merged MR’s head unknown here")),
     })
-}
-
-/// A commit's full or abbreviated hash, as a forge gives it.
-fn is_hash(s: &str) -> bool {
-    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Removes the worktree if it contains nothing losable, and its local branch (it is on

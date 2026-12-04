@@ -128,6 +128,11 @@ impl JobList {
     }
 }
 
+/// A commit's hash as a forge or git writes it: 7 to 64 hex digits (short, SHA-1, SHA-256).
+pub fn is_commit(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// A job played (or run again) leaves its list at once, without waiting for the next read; a
 /// stage left with no manual job to play is pending.
 pub fn forget_job(hub: &Hub, id: u64, list: JobList) {
