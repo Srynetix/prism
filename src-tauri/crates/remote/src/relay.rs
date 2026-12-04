@@ -582,13 +582,28 @@ fn up(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> Up {
     Up::Send(Value::Object(v).to_string())
 }
 
+/// A result's `ok.url`, read without building the rest of it (`down`).
+#[derive(Deserialize)]
+struct Peek {
+    #[serde(default)]
+    ok: Option<PeekOk>,
+}
+
+#[derive(Deserialize)]
+struct PeekOk {
+    #[serde(default)]
+    url: Option<String>,
+}
+
 /// The relayed Prism's message on its way to the phone: a step-up's purpose made the phone's
 /// passkey challenge; the preview's port made the hub's preview address; its hello telling the
-/// hub's preview and push.
+/// hub's preview and push. Anything else as it came, not built nor written again.
 fn down(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> String {
     // Looked at closer only when it may be one of those: a string's own quotes are escaped.
     let result = text.contains(r#""t":"result""#);
-    let address = p.machine.is_some() && result && text.contains(r#""url""#);
+    // Another computer's address (a download, an agent's page): its result's `ok.url`, a path.
+    // A `url` elsewhere (an MR's, deep in its detail) is passed over, the result never built.
+    let address = p.machine.is_some() && result && text.contains(r#""url":"/"#) && serde_json::from_str::<Peek>(text).ok().and_then(|v| v.ok?.url).is_some_and(|u| u.starts_with('/') && !u.starts_with("//"));
     if !text.contains(r#""t":"hello""#) && !(result && (text.contains(r#""stepUp""#) || !previews.is_empty() || address)) {
         return text.to_string();
     }
@@ -630,8 +645,10 @@ fn down(inner: &Inner, p: &Phone, text: &str, previews: &mut HashSet<u64>) -> St
             }
             None => v = json!({ "t": "result", "id": n, "error": tr("the dev servers' preview is off (Settings › Remote › Exposure)") }),
         }
+        return v.to_string();
     }
-    v.to_string()
+    // Nothing of it changed.
+    text.to_string()
 }
 
 pub(crate) fn to_axum(m: tungstenite::Message) -> Option<Message> {
@@ -1038,6 +1055,28 @@ mod tests {
             assert!(up.get(k).is_none(), "{k} forwarded");
         }
         assert!(get(super::ORIGIN).iter().all(|o| o != "https://evil.example"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Another computer's result has its address under the machine's path here; a large result
+    /// whose `url`s are deeper (an MR's) goes on as it came.
+    #[test]
+    fn a_machines_address_is_rewritten_and_nothing_else() {
+        let base = std::env::temp_dir().join(format!("prism-relay-down-{}", std::process::id()));
+        let work = Remote::of_profile(&base, "default", Hub::new(), Arc::new(Fake("work"))).unwrap();
+        let p = super::Phone { id: "@far".into(), device: "d".into(), token: "t".into(), main: true, machine: Some(("far".into(), "/m/far".into())) };
+        let mut previews = std::collections::HashSet::new();
+        let down = |text: &str, previews: &mut _| super::down(&work.inner, &p, text, previews);
+        let page = down(r#"{"t":"result","id":1,"ok":{"url":"/page/ab/"}}"#, &mut previews);
+        assert_eq!(serde_json::from_str::<Value>(&page).unwrap()["ok"]["url"], "/m/far/page/ab/");
+        // Key order and spacing kept: the very text, not one written again.
+        let mr = r#"{"t":"result","id":2,"ok":{"title":"x","author":{"avatar_url":"/uploads/a.png"},"web_url":"https://gitlab.example/x"}}"#;
+        assert_eq!(down(mr, &mut previews), mr);
+        let elsewhere = r#"{"t":"result","id":3,"ok":{"url":"//evil.example/x"}}"#;
+        assert_eq!(down(elsewhere, &mut previews), elsewhere);
+        previews.insert(9);
+        let other = r#"{"t":"result","id":4,"ok":{"z":1,"a":2}}"#;
+        assert_eq!(down(other, &mut previews), other, "a preview awaited, another result as it came");
         let _ = std::fs::remove_dir_all(base);
     }
 

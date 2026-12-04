@@ -15,7 +15,10 @@
 //! an SSH tunnel's end) up. Its token revoked there (`prism peer remove`), or the machine removed
 //! from `[[machines]]` here, and its phones' sockets close.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use axum::{
     extract::{Path as UrlPath, Request, State},
@@ -74,24 +77,60 @@ fn split(rest: &str) -> Option<(Option<&str>, &str)> {
     ok.then_some((profile, sub))
 }
 
-/// How long a machine's address and token are kept, read: an open socket checks again after it.
-const LINK_KEPT: Duration = Duration::from_secs(10);
+/// How long a machine's address and token are kept, read: longer than an open socket's check
+/// (`relay::pipe`, every 10 s), which then finds it here, not in the config and the keychain. A
+/// config applied forgets them all (`Remote::apply`): a machine removed from `[[machines]]` closes
+/// its sockets at their next check.
+const LINK_KEPT: Duration = Duration::from_secs(30);
+/// A machine not found (not one of `[[machines]]`, not paired yet) is asked again this soon: a
+/// pairing just done counts almost at once, a name asked again and again is read once a while.
+const MISSING_KEPT: Duration = Duration::from_secs(3);
 
-/// Machine `name` as the host gives it (its address, its token), read again at most every few
-/// seconds: the keychain is not asked at each of a page's requests. None (not one of
-/// `[[machines]]`, not paired yet) is not kept: a pairing just done counts at once.
+/// The machines' links as the host gave them last (`link`), and the read under way.
+#[derive(Default)]
+pub(crate) struct Links {
+    kept: std::sync::Mutex<HashMap<String, (Instant, Option<MachineLink>)>>,
+    /// One read at a time: the sockets and a page's requests that find a link out of date
+    /// together wait for the first one's read.
+    reading: tokio::sync::Mutex<()>,
+}
+
+/// How long a link read stays good.
+fn kept_for(l: &Option<MachineLink>) -> Duration {
+    if l.is_some() { LINK_KEPT } else { MISSING_KEPT }
+}
+
+impl Links {
+    /// Machine `name`'s link as kept, if still good: `Some(None)`, known not to be one.
+    fn fresh(&self, name: &str) -> Option<Option<MachineLink>> {
+        let kept = lock(&self.kept);
+        let (at, l) = kept.get(name)?;
+        (at.elapsed() < kept_for(l)).then(|| l.clone())
+    }
+
+    /// All read again at their next use: the config changed.
+    pub(crate) fn forget(&self) {
+        lock(&self.kept).clear();
+    }
+}
+
+/// Machine `name` as the host gives it (its address, its token), read again at most every
+/// `LINK_KEPT`, once for all who ask meanwhile: neither the config nor the keychain is read at
+/// each of a page's requests nor each socket's check.
 pub(crate) async fn link(inner: &Inner, name: &str) -> Option<MachineLink> {
-    if let Some((at, l)) = lock(&inner.machine_links).get(name)
-        && at.elapsed() < LINK_KEPT
-    {
-        return Some(l.clone());
+    let links = &inner.machine_links;
+    if let Some(l) = links.fresh(name) {
+        return l;
+    }
+    let _reading = links.reading.lock().await;
+    // Read meanwhile, by the one this waited for.
+    if let Some(l) = links.fresh(name) {
+        return l;
     }
     let l = inner.host.machine(name).await;
-    let mut kept = lock(&inner.machine_links);
-    match &l {
-        Some(l) => kept.insert(name.to_string(), (Instant::now(), l.clone())),
-        None => kept.remove(name),
-    };
+    let mut kept = lock(&links.kept);
+    kept.retain(|_, (at, l)| at.elapsed() < kept_for(l));
+    kept.insert(name.to_string(), (Instant::now(), l.clone()));
     l
 }
 
@@ -382,7 +421,8 @@ mod tests {
         let link = crate::MachineLink { url: format!("http://127.0.0.1:{far_port}"), token: token.clone() };
         let links = Arc::new(std::sync::Mutex::new(Some(link)));
         let work = Remote::of_profile(&root.join("work"), "default", hub.clone(), Arc::new(Fake("work", links.clone()))).unwrap();
-        work.apply(&RemoteConfig { enabled: true, tunnel: RemoteTunnel::Other, port, url: url.clone(), keep_awake: false, preview: false, ..Default::default() }).await;
+        let work_cfg = RemoteConfig { enabled: true, tunnel: RemoteTunnel::Other, port, url: url.clone(), keep_awake: false, preview: false, ..Default::default() };
+        work.apply(&work_cfg).await;
         let profile = |id: &str, name: &str, hub: bool| MachineProfile { id: id.into(), name: name.into(), color: "teal".into(), hub, reachable: true, agents: 1, waiting: 0 };
         hub.update(|s| {
             s.machines = vec![MachinePresence { name: "far".into(), reachable: true, phone: true, agents: 2, profiles: vec![profile("default", "Home", true), profile("perso", "Perso", false)], ..Default::default() }];
@@ -486,14 +526,16 @@ mod tests {
         .await;
         assert!(closed.is_ok(), "the socket closes once its token is revoked there");
 
-        // Removed from `[[machines]]` here: a socket open to it closes, nothing new reaches it.
+        // Removed from `[[machines]]` here, the config applied: a socket open to it closes at its
+        // next check, nothing new reaches it.
         let token = crate::peers::add(&far_base, "desk").unwrap();
         *links.lock().unwrap() = Some(crate::MachineLink { url: format!("http://127.0.0.1:{far_port}"), token });
-        work.inner.machine_links.lock().unwrap().clear();
+        work.apply(&work_cfg).await;
         let (mut ws, _) = open("/m/far/api/ws").await.unwrap();
         next(&mut ws, "hello").await;
         *links.lock().unwrap() = None;
-        let closed = tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        work.apply(&work_cfg).await;
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             loop {
                 match ws.next().await {
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -557,6 +599,52 @@ mod tests {
         for (sub, served) in [("page/a;b/x", "/m/far"), ("page/t/x", "/m/far/p/a;script-src"), ("page/t/x", "/m/a,b"), ("page/t", "/m/far")] {
             assert_eq!(from_afar(&theirs, sub, served, origin)[header::CONTENT_SECURITY_POLICY], SEALED, "{sub} at {served}");
         }
+    }
+
+    /// A machine's link is read once for all who ask at once, kept a while (not found, a short
+    /// while), and read again once the config is applied.
+    #[tokio::test]
+    async fn a_machines_link_is_read_once_for_all_and_again_after_the_config() {
+        struct Counted(std::sync::atomic::AtomicUsize);
+        impl crate::Host for Counted {
+            fn call(&self, _: String, _: Value) -> futures::future::BoxFuture<'static, anyhow::Result<Value>> {
+                Box::pin(async { Ok(Value::Null) })
+            }
+            fn class(&self, _: &str, _: &Value) -> Option<Class> {
+                None
+            }
+            fn asset(&self, _: &str) -> Option<(Vec<u8>, String)> {
+                None
+            }
+            fn watch(&self, _: String, _: Option<(u16, u16)>, _: bool, _: Box<dyn Fn(Vec<u8>) + Send>, _: Box<dyn FnOnce() + Send>) -> futures::future::BoxFuture<'static, anyhow::Result<crate::Watch>> {
+                Box::pin(async { anyhow::bail!("none") })
+            }
+            fn machine(&self, name: &str) -> futures::future::BoxFuture<'static, Option<crate::MachineLink>> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let l = (name == "far").then(|| crate::MachineLink { url: "https://far.example".into(), token: "t".into() });
+                // The keychain takes its time: the others asking meanwhile wait for this read.
+                Box::pin(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    l
+                })
+            }
+        }
+        let root = std::env::temp_dir().join(format!("prism-machine-links-{}", std::process::id()));
+        let host = Arc::new(Counted(Default::default()));
+        let work = Remote::of_profile(&root, "default", Hub::new(), host.clone()).unwrap();
+        let reads = || host.0.load(std::sync::atomic::Ordering::SeqCst);
+        let inner = &work.inner;
+        let all = futures::future::join_all((0..8).map(|_| link(inner, "far"))).await;
+        assert!(all.iter().all(Option::is_some));
+        assert_eq!(reads(), 1, "eight at once, one read");
+        assert!(link(inner, "far").await.is_some());
+        assert_eq!(reads(), 1, "kept");
+        assert!(link(inner, "elsewhere").await.is_none() && link(inner, "elsewhere").await.is_none());
+        assert_eq!(reads(), 2, "not found, kept a short while");
+        work.apply(&RemoteConfig::default()).await;
+        assert!(link(inner, "far").await.is_some());
+        assert_eq!(reads(), 3, "read again once the config is applied");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

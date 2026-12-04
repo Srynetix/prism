@@ -180,7 +180,7 @@ struct Inner {
     /// A computer's pairing under way (`peers`).
     peer_pairing: Mutex<Option<peers::Pairing>>,
     /// The machines phones reach through this hub, as the host gave them last (`machine_hub`).
-    machine_links: Mutex<HashMap<String, (std::time::Instant, MachineLink)>>,
+    machine_links: machine_hub::Links,
 }
 
 /// Each lock taken even after a panic while it was held: the state it guards stays usable, where
@@ -371,6 +371,8 @@ impl Remote {
 
     async fn apply_with(&self, cfg: &RemoteConfig, restart: bool) {
         let inner = &self.inner;
+        // The config changed: the machines' links are read again (one removed from `[[machines]]`).
+        inner.machine_links.forget();
         {
             let mut auth = inner.auth();
             auth.idle = chrono::Duration::minutes(cfg.session_idle_minutes.max(1) as i64);
