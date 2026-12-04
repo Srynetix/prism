@@ -26,4 +26,9 @@ waiting: Array<WaitingAgent>,
  * Its profiles, the one its remote answers at first (the hub): those open beside it are
  * reached through it, each in a window of its own.
  */
-profiles: Array<MachineProfile>, };
+profiles: Array<MachineProfile>, 
+/**
+ * Its Prism serves a phone through this computer's hub (an older one does not): the phone
+ * lists it as out of reach until it is updated.
+ */
+phone: boolean, };
