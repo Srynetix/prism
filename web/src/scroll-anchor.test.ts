@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstBelow, ScrollAnchor } from './scroll-anchor'
+import { firstBelow, keptBy, perFrame, ScrollAnchor } from './scroll-anchor'
 
 /** Blocks one under the other in a scrolling area, as the diff's files: their tops worked out. */
 function page(heights: number[]) {
@@ -110,5 +110,69 @@ describe('firstBelow', () => {
     expect(firstBelow(bottoms.map((b, i) => ({ b, i })), (x) => x.b, 30)?.i).toBe(3)
     expect(firstBelow(bottoms, (b) => b, 100)).toBeNull()
     expect(firstBelow([], (b: number) => b, 0)).toBeNull()
+  })
+
+  it('reads a list as it is, not a copy (a table’s rows)', () => {
+    const rows: ArrayLike<number> = { length: 3, 0: 10, 1: 40, 2: 90 }
+    expect(firstBelow(rows, (b) => b, 39)).toBe(40)
+  })
+})
+
+describe('keptBy', () => {
+  /** A file's section and its table body: drawn again, a new body. */
+  const section = () => ({ body: { connected: true, n: 1 } })
+  it('finds once, again once gone or dropped (the file resized)', () => {
+    let finds = 0
+    const bodies = keptBy((s: ReturnType<typeof section>) => (finds++, s.body), (b) => b.connected)
+    const s = section()
+    expect(bodies.get(s)?.n).toBe(1)
+    bodies.get(s)
+    expect(finds).toBe(1)
+    // Drawn again: the body kept is gone from the page, the new one found.
+    s.body.connected = false
+    s.body = { connected: true, n: 2 }
+    expect(bodies.get(s)?.n).toBe(2)
+    expect(finds).toBe(2)
+    bodies.drop(s)
+    bodies.get(s)
+    expect(finds).toBe(3)
+  })
+
+  it('finds again a section that had nothing (a box, then its lines drawn)', () => {
+    let body: { n: number } | null = null
+    const bodies = keptBy((_: object) => body, () => true)
+    const s = {}
+    expect(bodies.get(s)).toBeNull()
+    body = { n: 1 }
+    expect(bodies.get(s)).toBe(body)
+  })
+})
+
+describe('perFrame', () => {
+  it('runs once per frame however often asked, at once when told', () => {
+    const frames = new Map<number, () => void>()
+    let next = 0
+    let runs = 0
+    const noting = perFrame(
+      () => runs++,
+      (run) => (frames.set(++next, run), next),
+      (id) => frames.delete(id),
+    )
+    const flush = () => [...frames.entries()].forEach(([id, run]) => (frames.delete(id), run()))
+    noting.ask()
+    noting.ask()
+    noting.ask()
+    expect(runs).toBe(0)
+    flush()
+    expect(runs).toBe(1)
+    noting.ask()
+    // At once (a fold): the one asked is not run again.
+    noting.now()
+    flush()
+    expect(runs).toBe(2)
+    noting.ask()
+    noting.cancel()
+    flush()
+    expect(runs).toBe(2)
   })
 })

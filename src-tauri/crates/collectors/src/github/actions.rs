@@ -430,7 +430,7 @@ mod tests {
         let number: u64 = number.parse().unwrap();
         let mut identity = super::super::Identity::default();
         identity.refresh().await;
-        let mut followed = super::super::Followed { repo: None, project: project.into(), merged: None, open: Vec::new() };
+        let mut followed = super::super::Followed { project: project.into(), ..Default::default() };
         let mrs = followed.read(Utc::now(), &identity).await.unwrap().mrs;
         let me = identity.login.unwrap();
         let hub = Hub::new();
