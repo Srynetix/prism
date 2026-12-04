@@ -70,7 +70,7 @@ Le bloc **Aujourd’hui** montre les réunions du jour, lues localement dans le 
 - La réunion en cours est mise en évidence avec sa progression ; sinon vous voyez le compte à rebours jusqu’à la suivante.
 - **Rejoindre** ouvre le lien Teams, Zoom ou Meet ; il s’allume 15 minutes avant le début.
 - Les réunions refusées, annulées ou « disponibles » sont barrées.
-- Un clic sur une réunion ouvre son détail : les participants et leurs réponses, et le texte de l’invitation. **Répondre dans Calendrier** l’ouvre dans Calendrier (**Répondre dans Google Agenda**, sur le web, avec Google), puisque Prism ne peut pas répondre lui-même à une invitation. **Préparer** confie la réunion à un agent, en lecture seule (en mode plan, puisque n’importe qui peut vous envoyer une invitation) : son sujet, les participants et leur lien avec vos tickets, MR et notes, les points à soulever.
+- Un clic sur une réunion ouvre son détail : les participants et leurs réponses, et le texte de l’invitation. **Répondre dans Calendrier** l’ouvre dans Calendrier (**Répondre dans Google Agenda**, sur le web, avec Google), puisque Prism ne peut pas répondre lui-même à une invitation. **Préparer** confie la réunion à un agent, en lecture seule (en mode plan, puisque n’importe qui peut vous envoyer une invitation) : son sujet, les participants et leur lien avec vos tickets, MR et notes, les points à soulever.
 
 Le bloc suit le sélecteur de date de l’en-tête : choisissez un autre jour pour voir son agenda.
 

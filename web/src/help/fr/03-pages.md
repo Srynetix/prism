@@ -3,7 +3,7 @@ title: Pages, blocs et disposition
 group: Start
 related: welcome, settings, keyboard, ref-blocks
 ---
-Prism affiche tout sous forme de blocs disposés sur des pages. Ce guide explique comment choisir vos pages, réorganiser leurs blocs, et utiliser les contrôles communs à toutes les pages : le filtre, Les miens, le sélecteur de date et la barre d’état.
+Prism affiche tout sous forme de blocs disposés sur des pages. Ce guide explique comment choisir vos pages, réorganiser leurs blocs, et utiliser les contrôles communs à toutes les pages : le filtre, Les miens, le sélecteur de date et la barre d’état.
 
 ## Les pages du rail
 Chaque icône du rail à gauche est une page ; `⌘1` à `⌘9` (ou `1` à `9`, et `gt` / `gT`) passent de l’une à l’autre. Les pages sont empilées dans l’ordre du rail : aller sur une autre fait glisser l’écran vers le haut ou le bas jusqu’à elle (instantanément quand les animations sont désactivées ou que macOS réduit les animations), et Agents, Réglages et Aide arrivent par la droite. Sur un trackpad, deux doigts vers le haut ou le bas au-dessus du rail passent à la page suivante ou précédente ; au-dessus de la page elle-même, ils ne font que défiler. Réglages › Interface › Apparence › **Balayer entre les pages** (`[appearance] page_swipe`, activé par défaut) désactive le geste. Sans aucun réglage, Prism affiche un seul **Dashboard** vide : remplissez-le avec **+ Bloc** dans Modifier la disposition, ou choisissez un modèle dans l’assistant de pages.
@@ -37,29 +37,29 @@ Les blocs sont écrits dans `config.toml` au fur et à mesure, dans les **Blocs 
 > Renommer une page dans Réglages › Interface › Pages conserve sa disposition tant que son **Id** reste le même.
 
 ## Gérer les pages depuis le rail
-Un clic droit sur une page du rail (ou son **⋯** en mode disposition) ouvre son menu :
+Un clic droit sur une page du rail (ou son **⋯** en mode disposition) ouvre son menu :
 
-- **Renommer** (`F2` pour la page affichée) : le nom se tape sur place, `Entrée` le garde, `Échap` le laisse comme avant.
-- **Icône et couleur…** : une grille d’icônes et de couleurs, visibles dans le rail et l’en-tête à mesure ; `Entrée`, **Terminé** ou un clic ailleurs les gardent, `Échap` remet les précédentes.
-- **Dupliquer** : une copie juste après, avec ses tailles et l’état de ses blocs.
-- **Monter** et **Descendre** ; ou faites glisser la page le long du rail.
+- **Renommer** (`F2` pour la page affichée) : le nom se tape sur place, `Entrée` le garde, `Échap` le laisse comme avant.
+- **Icône et couleur…** : une grille d’icônes et de couleurs, visibles dans le rail et l’en-tête à mesure ; `Entrée`, **Terminé** ou un clic ailleurs les gardent, `Échap` remet les précédentes.
+- **Dupliquer** : une copie juste après, avec ses tailles et l’état de ses blocs.
+- **Monter** et **Descendre** ; ou faites glisser la page le long du rail.
 - **Modifier la disposition**, sur cette page.
-- **Masquer** : la page quitte le rail sans être supprimée. **Pages masquées**, en bas du rail, les liste ; un clic en remet une.
-- **Supprimer** (deux clics) : **Annuler**, dans le message qui suit, la remet pendant quelques secondes. La dernière page ne peut pas être supprimée.
+- **Masquer** : la page quitte le rail sans être supprimée. **Pages masquées**, en bas du rail, les liste ; un clic en remet une.
+- **Supprimer** (deux clics) : **Annuler**, dans le message qui suit, la remet pendant quelques secondes. La dernière page ne peut pas être supprimée.
 
-En mode disposition, **+ Page** sous les pages du rail en ajoute une après la page affichée : une page vide, une copie de celle-ci, ou une page des modèles de vos packs. Elle s’ouvre en mode disposition, son nom prêt à être tapé. Dans l’en-tête aussi, l’icône et le nom de la page se changent sur place.
+En mode disposition, **+ Page** sous les pages du rail en ajoute une après la page affichée : une page vide, une copie de celle-ci, ou une page des modèles de vos packs. Elle s’ouvre en mode disposition, son nom prêt à être tapé. Dans l’en-tête aussi, l’icône et le nom de la page se changent sur place.
 
-Tout s’écrit dans `[[views]]` de `config.toml`, comme le fait Réglages › Interface › Pages ; une page renommée garde son **Id**, et avec lui sa disposition.
+Tout s’écrit dans `[[views]]` de `config.toml`, comme le fait Réglages › Interface › Pages ; une page renommée garde son **Id**, et avec lui sa disposition.
 
 ### Les pages d’un pack
-Un pack peut apporter des pages. Elles portent la marque **pack** en mode disposition et dans leur menu, et restent à jour avec le pack : dans `config.toml`, une telle page est une ligne avec son seul `id` (et `hidden` quand elle est masquée). La renommer, changer son icône, sa couleur ou ses blocs l’écrit en entier : elle ne suit plus le pack, et Prism le dit, avec **Annuler**. Son menu propose alors **Remettre au modèle du pack**. Une page de pack masquée reste à jour.
+Un pack peut apporter des pages. Elles portent la marque **pack** en mode disposition et dans leur menu, et restent à jour avec le pack : dans `config.toml`, une telle page est une ligne avec son seul `id` (et `hidden` quand elle est masquée). La renommer, changer son icône, sa couleur ou ses blocs l’écrit en entier : elle ne suit plus le pack, et Prism le dit, avec **Annuler**. Son menu propose alors **Remettre au modèle du pack**. Une page de pack masquée reste à jour.
 
 ## Les contrôles d’un bloc
 Survolez le titre d’un bloc pour faire apparaître ses contrôles :
 
 - **?** explique le bloc : à quoi il sert, ce que vous voyez, d’où viennent ses données, et **Lire le guide →** pour tout savoir.
 - Trois boutons de taille : **Normal**, **Court** (quelques lignes : juste vos MR et revues, la réunion en cours et la suivante…) et **Replié** (le titre seul). Les blocs normaux se partagent la hauteur restante. Au clavier : `za` replie, `zs` passe en court.
-- **Agrandir** étend le bloc à toute la page (`zz`) ; `Échap` le restaure.
+- **Agrandir** étend le bloc à toute la page (`zz`) ; `Échap` le restaure.
 
 ## Les colonnes des tableaux
 Dans un tableau (Environnements, Worktrees, la semaine du Temps saisi), faites glisser le bord droit de l’en-tête d’une colonne pour l’élargir ou la rétrécir ; les autres colonnes gardent leur largeur. Double-cliquez sur le bord pour rendre au tableau ses largeurs automatiques. Chaque tableau retient ses largeurs, sur cet ordinateur.
@@ -80,17 +80,17 @@ La ligne en bas de la fenêtre est commune à toutes les pages. Par défaut, ell
 Tous les autres éléments sont masqués tant que vous ne les affichez pas : les rappels, le résumé, les routines à relire, Prism MCP, Ce qui vous attend, les autres profils et ordinateurs, les shells ouverts, Au passage, le lecteur audio, les retours, le point de connexion, et ceux des blocs (le Pet, CPU et RAM, Son, incidents de service, blocs sur mesure). Quand la fenêtre est trop étroite, les éléments les moins utiles passent dans un **⋯** au bout de la barre ; ce qui vous attend, jamais.
 
 > [!NOTE]
-> Faites un clic droit sur la barre d’état pour choisir les éléments qu’elle affiche, ou **Personnaliser…** pour les ranger : glissez-les le long de la barre, le trait orange séparant la gauche de la droite, ou dans le tiroir au-dessus pour les masquer. L’ordre est enregistré dans `[appearance] statusbar`, les éléments masqués dans `statusbar_hidden` (Réglages › Interface › Apparence) ; **Ordre par défaut** revient à la barre par défaut. Une config qui règle déjà l’un des deux garde sa barre telle qu’écrite ; les anciens `update`, `packs` et `problems` se lisent comme **Prism**.
+> Faites un clic droit sur la barre d’état pour choisir les éléments qu’elle affiche, ou **Personnaliser…** pour les ranger : glissez-les le long de la barre, le trait orange séparant la gauche de la droite, ou dans le tiroir au-dessus pour les masquer. L’ordre est enregistré dans `[appearance] statusbar`, les éléments masqués dans `statusbar_hidden` (Réglages › Interface › Apparence) ; **Ordre par défaut** revient à la barre par défaut. Une config qui règle déjà l’un des deux garde sa barre telle qu’écrite ; les anciens `update`, `packs` et `problems` se lisent comme **Prism**.
 
 ## Sur une moitié d’écran
-Prism tient sur une moitié d’écran, à côté d’un éditeur ou d’un navigateur : la fenêtre descend à 640 × 480 px. Sous 1 200 px de large, il s’organise pour la place qu’il a plutôt que de se tasser :
+Prism tient sur une moitié d’écran, à côté d’un éditeur ou d’un navigateur : la fenêtre descend à 640 × 480 px. Sous 1 200 px de large, il s’organise pour la place qu’il a plutôt que de se tasser :
 
 - le rail ne montre que ses icônes, leur nom dans leur infobulle ;
 - les blocs d’une page passent les uns sous les autres, la page défile ;
 - un en-tête ou une barre garde ses actions principales sur une ligne et range les autres dans son **⋯**, mesuré au fur et à mesure : élargissez la fenêtre et elles reviennent. La barre d’état fait de même, ses éléments les moins utiles d’abord ;
 - la vue Agents montre un agent à la fois, son terminal ou son Chat sur toute la largeur : sa liste est un tiroir (le bouton au début de son en-tête, ou `⌘B`), refermé dès qu’un agent est choisi ; son panneau latéral s’ouvre par-dessus le terminal (**Terminal** ou **Chat** y revient), ses onglets en sélecteur dans le **⋯** quand ils ne tiennent plus ; les agents côte à côte attendent une fenêtre plus large.
 
-Sous 720 px, les tiroirs et les boîtes de dialogue prennent toute la largeur. Un bloc suit sa propre largeur plutôt que celle de la fenêtre : étroit dans une page large, il se comporte comme sur une moitié d’écran. Le zoom de la fenêtre (`⌘+` / `⌘-`) change aussi la place : à 125 %, une fenêtre de 1 440 px se dispose comme une de 1 150 px.
+Sous 720 px, les tiroirs et les boîtes de dialogue prennent toute la largeur. Un bloc suit sa propre largeur plutôt que celle de la fenêtre : étroit dans une page large, il se comporte comme sur une moitié d’écran. Le zoom de la fenêtre (`⌘+` / `⌘-`) change aussi la place : à 125 %, une fenêtre de 1 440 px se dispose comme une de 1 150 px.
 
 ## Les blocs sur mesure
 Un bloc à vous, sans Rust ni Svelte : une commande, ou un script écrit dans `config.toml`, qui affiche du JSON. Déclarez-le dans **Réglages › Interface › Blocs sur mesure** (ou `[[custom_blocks]]`) : **Commande** lance un programme avec ses arguments tels quels, jamais par un shell ; **Script** contient le programme lui-même, dans l’éditeur de l’onglet Fichiers, lancé par son shebang (bash, python3, node, `uv run --script` avec ses dépendances ; `/bin/sh` sans shebang), avec des modèles de départ qui affichent déjà un JSON valide. **Lancer maintenant** lance ce que vous modifiez, enregistré ou non, et montre sa sortie ; **Écrire avec un agent** ouvre le lanceur avec le contrat et votre description, et **Charger le script de l’agent** amène ce qu’il a écrit dans l’éditeur.

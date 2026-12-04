@@ -74,7 +74,7 @@ Un panneau latéral (une MR, un ticket, les logs d’un pipeline ou d’un pod, 
 
 Les shells d’un worktree ou d’un pod survivent à leur tiroir : tmux les garde. Tant qu’il en reste un, la barre d’état affiche **N shells** : un clic les liste (où, depuis quand, ce qui y tourne, « kubectl a quitté » quand le pod a disparu), une ligne rouvre son tiroir, × ferme ses shells (deux clics). La palette les liste aussi, sous **Shells ouverts**.
 
-Un shell dans votre dossier personnel, de n’importe où : ``⌃` `` (``Ctrl+` `` ailleurs), **Shell dans le dossier personnel** dans la palette, ou **Fichier › Shell dans le dossier personnel**. Les mêmes shells à chaque fois ; tmux les garde comme ceux d’un worktree, et **N shells** les liste sous `~`.
+Un shell dans votre dossier personnel, de n’importe où : ``⌃` `` (``Ctrl+` `` ailleurs), **Shell dans le dossier personnel** dans la palette, ou **Fichier › Shell dans le dossier personnel**. Les mêmes shells à chaque fois ; tmux les garde comme ceux d’un worktree, et **N shells** les liste sous `~`.
 
 Pour garder un panneau ouvert pendant que vous cliquez ailleurs, activez **Épingler les panneaux latéraux** (`[appearance] pin_drawers`, Réglages › Interface › Apparence) : une épingle dans l’en-tête de chaque panneau ; épinglé, seul × (ou `Échap`) le ferme. L’épingle est retenue par type de panneau.
 
@@ -82,7 +82,7 @@ Pour garder un panneau ouvert pendant que vous cliquez ailleurs, activez **Épin
 ![La console après help](images/console.webp)
 
 
-La console descend du haut de la fenêtre. Sa touche est `` ` `` par défaut (`[console] key`) ; appuyez à nouveau dessus ou sur `Échap` pour la fermer.
+La console descend du haut de la fenêtre. Sa touche est `` ` `` par défaut (`[console] key`) ; appuyez à nouveau dessus ou sur `Échap` pour la fermer.
 
 Tapez `help` pour lister les commandes. La console sert aux actions et aux usages avancés ; se déplacer est le rôle du clavier (pages, zoom, filtre, seulement les miens, Réglages, Aide : voir plus haut). Les commandes :
 - `open !1957` ou `open ABC-4688` : ouvrir une merge request ou un ticket.
