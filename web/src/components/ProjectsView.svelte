@@ -33,7 +33,7 @@
   import ShellButton from './ShellButton.svelte'
   import Worktrees from './Worktrees.svelte'
   import ProjectBranches from './ProjectBranches.svelte'
-  import { branchesOf, loadBranches, prepareTidy, safe } from '../project-branches.svelte'
+  import { branchesOf, ensureEvery, prepareTidy, safe } from '../project-branches.svelte'
 
   /**
    * The Projects page: on the left every project (a repository), grouped by working folder, with
@@ -55,10 +55,11 @@
   const current = $derived(projects.find((p) => p.name === projectsView.repo) ?? projects.find((p) => p.waiting) ?? projects.find((p) => !p.resting) ?? projects[0])
   const cleanupCount = $derived(projects.reduce((n, p) => n + p.workstreams.filter((w) => w.stage === 'cleanup').length, 0))
 
-  // The Cleanup tab counts every clone's safe branches: read when it opens.
+  // The Cleanup tab counts every clone's safe branches: read when it opens, a few at a time, a
+  // list read less than a minute ago as it is.
   $effect(() => {
     if (projectsView.tab !== 'cleanup') return
-    for (const p of untrack(() => projects.filter((x) => x.repo))) if (!branchesOf(p.name).list && !branchesOf(p.name).loading && !branchesOf(p.name).error) void loadBranches(p.name)
+    void ensureEvery(untrack(() => projects.filter((x) => x.repo).map((x) => x.name)))
   })
 
   let sort = $state<'stage' | 'activity'>('stage')

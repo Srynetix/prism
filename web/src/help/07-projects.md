@@ -25,7 +25,7 @@ On the left, the projects, grouped by working folder (`[[workspaces]]`). Each on
 - **The repository**: its clone, **Pull** (fast-forward only), and a link to its settings.
 
 ## Branches
-Below the workstreams, **Branches** lists the clone's local branches, most recent first: last commit, worktree, MR, ↑↓ against its origin branch, +/− against the base, and a verdict. **Safe** (green): done, with nothing to lose: its MR merged (a squash too), gone from origin, or already in the base, with no commit on no remote branch (but those its merged MR's last commit holds) and no change in its worktree. A protected branch, the clone's, or one an agent works on is never deleted.
+Below the workstreams, **Branches** lists the clone's local branches, most recent first: last commit, worktree, MR, ↑↓ against its origin branch, +/− against the base, and a verdict. **Safe** (green): done, with nothing to lose: its MR merged (a squash too), gone from origin, or already in the base, with no commit on no remote branch (but those its merged MR's last commit holds) and no change in its worktree. A protected branch, the clone's, or one an agent works on is never deleted. A list read less than a minute ago is shown as it is; ↻ reads it again.
 
 On the computer, each branch offers **Worktree** (one next to the clone, without an agent), **Switch the clone**, **Agent here** in its worktree, and **Delete** at a second click, its worktree with it. What would lose commits or changes only goes by **Force**, which says what is lost. Nothing is deleted on the forge.
 

@@ -138,7 +138,7 @@ fn track(s: &str) -> (bool, u32, u32) {
     (false, ahead, behind)
 }
 
-const FORMAT: &str = "%(refname:short)%00%(objectname:short)%00%(committerdate:iso-strict)%00%(authorname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(worktreepath)%00%(subject)";
+const FORMAT: &str = "%(refname:short)%00%(objectname:short)%00%(committerdate:iso-strict)%00%(authorname)%00%(upstream)%00%(upstream:track,nobracket)%00%(worktreepath)%00%(subject)";
 
 /// A list's per-branch reads run at once, at most: each is a git process, its pipes among the open
 /// files. And every background list together (the Cleanup tab reads every project), at most
@@ -159,7 +159,9 @@ struct Ref {
     head: String,
     date: String,
     author: String,
+    /// Its upstream, short (`origin/feat`), and whether it is a remote's branch (not a local one).
     upstream: String,
+    upstream_remote: bool,
     track: String,
     worktree: String,
     subject: String,
@@ -176,27 +178,43 @@ fn parse_ref(line: &str, counted: bool) -> Option<Ref> {
         let mut n = c.split_whitespace().map(count);
         (n.next().unwrap_or(0), n.next().unwrap_or(0))
     })).flatten();
-    Some(Ref { name: f[0].into(), head: f[1].into(), date: f[2].into(), author: f[3].into(), upstream: f[4].into(), track: f[5].into(), worktree: f[6].into(), subject: f[7].into(), counts })
+    let upstream_remote = f[4].starts_with("refs/remotes/");
+    let upstream = f[4].strip_prefix("refs/remotes/").or_else(|| f[4].strip_prefix("refs/heads/")).unwrap_or(f[4]);
+    Some(Ref { name: f[0].into(), head: f[1].into(), date: f[2].into(), author: f[3].into(), upstream: upstream.into(), upstream_remote, track: f[5].into(), worktree: f[6].into(), subject: f[7].into(), counts })
 }
 
-/// The local branches of the clone `repo`, most recent first.
-pub async fn list(repo: &Path, facts: &Facts, need: Need) -> Result<Vec<LocalBranch>> {
+/// The local branches of the clone `repo`, most recent first; `only` those named (an action's: its
+/// verdicts read again, not the others').
+pub async fn list(repo: &Path, facts: &Facts, need: Need, only: Option<&[String]>) -> Result<Vec<LocalBranch>> {
+    if only.is_some_and(|o| o.is_empty()) {
+        return Ok(Vec::new());
+    }
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let here = real(Path::new(&git(repo, &["rev-parse", "--show-toplevel"]).await?));
     let base_name = facts.base.trim_start_matches("origin/").to_string();
     let base = format!("origin/{base_name}");
     let has_base = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{base}")]).await.is_ok();
+    // `refs/heads/<name>` matches the branches below it too (`<name>/x`): their names compared after.
+    let patterns: Vec<String> = match only {
+        Some(names) => names.iter().map(|n| format!("refs/heads/{n}")).collect(),
+        None => vec!["refs/heads".into()],
+    };
+    let read = |format: String| {
+        let mut args = vec!["for-each-ref".to_string(), "--sort=-committerdate".into(), format];
+        args.extend(patterns.iter().cloned());
+        async move { git(repo, &args.iter().map(String::as_str).collect::<Vec<_>>()).await }
+    };
     // The counts against the base in the same read where git has `ahead-behind` (2.41); one read
     // per branch otherwise.
     let with_counts = format!("--format={FORMAT}%00%(ahead-behind:{base})");
     let (refs, counted) = match has_base {
-        true => match git(repo, &["for-each-ref", "--sort=-committerdate", &with_counts, "refs/heads"]).await {
+        true => match read(with_counts).await {
             Ok(out) => (out, true),
-            Err(_) => (git(repo, &["for-each-ref", "--sort=-committerdate", &format!("--format={FORMAT}"), "refs/heads"]).await?, false),
+            Err(_) => (read(format!("--format={FORMAT}")).await?, false),
         },
-        false => (git(repo, &["for-each-ref", "--sort=-committerdate", &format!("--format={FORMAT}"), "refs/heads"]).await?, false),
+        false => (read(format!("--format={FORMAT}")).await?, false),
     };
-    let refs: Vec<Ref> = refs.lines().filter_map(|l| parse_ref(l, counted)).collect();
+    let refs: Vec<Ref> = refs.lines().filter_map(|l| parse_ref(l, counted)).filter(|r| only.is_none_or(|o| o.contains(&r.name))).collect();
 
     let mine = std::sync::Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
     let mut tasks = tokio::task::JoinSet::new();
@@ -253,15 +271,19 @@ async fn branch(repo: &Path, facts: &Facts, here: &Path, base: Option<&str>, bas
     };
     // What it would lose: its worktree's changes and commits (`keep_reason`), or its commits on
     // no remote branch (its worktree's folder gone too), less what its merged MR delivered; then an
-    // open MR. Unreadable: kept, the error said.
+    // open MR. Unreadable: kept, the error said. Without a worktree, all of it on its upstream (a
+    // remote's branch still there): nothing on no remote branch, not read again (what an MR
+    // delivered only lessens that count).
     let (dir, rev, in_worktree) = match (&worktree, current) {
         (Some(w), false) if w.is_dir() => (w.clone(), "HEAD".to_string(), true),
         _ => (repo.to_path_buf(), format!("refs/heads/{name}"), false),
     };
+    let all_pushed = !in_worktree && r.upstream_remote && !upstream_gone && to_push == 0;
     let lost = merged.clone();
-    let keep = tokio::task::spawn_blocking(move || match in_worktree {
-        true => crate::worktree::keep_reason(&dir, lost.as_ref()),
-        false => crate::worktree::unpushed(&dir, &rev, lost.as_ref()),
+    let keep = tokio::task::spawn_blocking(move || match (in_worktree, all_pushed) {
+        (true, _) => crate::worktree::keep_reason(&dir, lost.as_ref()),
+        (false, true) => Ok(None),
+        (false, false) => crate::worktree::unpushed(&dir, &rev, lost.as_ref()),
     });
     let keep = keep.await.map_err(anyhow::Error::from).and_then(|r| r).unwrap_or_else(|e| Some(format!("{e:#}")));
     let keep = keep.or_else(|| mr_open.then(|| tr("its MR is open").to_string()));
@@ -411,7 +433,7 @@ mod tests {
         let merged_mr = |head: Option<String>| BranchMrs { open: false, merged_at: Some(merged_at), merged_head: head };
         let mrs = HashMap::from([("squashed".to_string(), merged_mr(Some(squashed_head))), ("late".into(), merged_mr(Some(late_head))), ("blind".into(), merged_mr(None))]);
         let facts = Facts { base: "main".into(), conventions: Conventions { main_branch: "main".into(), ..Default::default() }, mrs, busy: HashMap::new() };
-        let all = list(&repo, &facts, Need::Shown).await.unwrap();
+        let all = list(&repo, &facts, Need::Shown, None).await.unwrap();
         let get = |n: &str| all.iter().find(|b| b.name == n).unwrap_or_else(|| panic!("{n}: {all:?}")).clone();
         let main = get("main");
         assert!(main.current && main.locked.is_some() && !main.safe());
@@ -434,13 +456,20 @@ mod tests {
         assert_eq!((empty.ahead, empty.safe()), (Some(0), true), "{empty:?}");
         let wip = get("wip");
         assert!(wip.worktree.is_some() && wip.keep.as_deref().is_some_and(|k| k.contains("change")), "{wip:?}");
+        // An action reads the verdicts of its branches only, the same as the whole list's.
+        let some = list(&repo, &facts, Need::Action, Some(&["late".into(), "merged".into(), "nope".into()])).await.unwrap();
+        let mut names: Vec<&str> = some.iter().map(|b| b.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["late", "merged"]);
+        assert_eq!((some.iter().find(|b| b.name == "late"), some.iter().find(|b| b.name == "merged")), (Some(&late), Some(&merged)), "the same verdicts");
+        assert!(list(&repo, &facts, Need::Action, Some(&[])).await.unwrap().is_empty());
 
         assert!(delete(&repo, &local, false).await.unwrap_err().to_string().contains("unpushed"));
         assert!(delete(&repo, &late, false).await.unwrap_err().to_string().contains("its merged MR does not have"));
         assert!(delete(&repo, &main, true).await.is_err(), "never the clone's, even forced");
         delete(&repo, &squashed, false).await.unwrap();
         delete(&repo, &local, true).await.unwrap();
-        let left: Vec<String> = list(&repo, &facts, Need::Shown).await.unwrap().into_iter().map(|b| b.name).collect();
+        let left: Vec<String> = list(&repo, &facts, Need::Shown, None).await.unwrap().into_iter().map(|b| b.name).collect();
         assert!(!left.contains(&"squashed".into()) && !left.contains(&"local".into()), "{left:?}");
 
         // A same-named MR merged (a fork's, an old one) says nothing of a branch never pushed as itself.
@@ -449,7 +478,7 @@ mod tests {
         sh(&repo, &["checkout", "-q", "main"]);
         let mut fork = facts.clone();
         fork.mrs.insert("patch-1".into(), merged_mr(Some(rev(&repo, "patch-1"))));
-        let patch = list(&repo, &fork, Need::Shown).await.unwrap().into_iter().find(|b| b.name == "patch-1").unwrap();
+        let patch = list(&repo, &fork, Need::Shown, None).await.unwrap().into_iter().find(|b| b.name == "patch-1").unwrap();
         assert_eq!(patch.keep.as_deref(), Some("1 unpushed commit"), "{patch:?}");
         assert!(!patch.done.iter().any(|d| d == "MR merged") && !patch.safe());
 
@@ -457,21 +486,21 @@ mod tests {
         sh(&repo, &["branch", "develop", "main"]);
         sh(&repo, &["push", "-q", "origin", "develop"]);
         let on_develop = Facts { base: "develop".into(), ..facts.clone() };
-        let develop = list(&repo, &on_develop, Need::Action).await.unwrap().into_iter().find(|b| b.name == "develop").unwrap();
+        let develop = list(&repo, &on_develop, Need::Action, None).await.unwrap().into_iter().find(|b| b.name == "develop").unwrap();
         assert!(develop.locked.is_some() && !develop.safe(), "{develop:?}");
 
         // A worktree whose folder was deleted by hand: its branch deleted all the same.
         let gone = root.join("app.worktrees/gone");
         sh(&repo, &["worktree", "add", "-q", "-b", "gone", gone.to_str().unwrap(), "main"]);
         std::fs::remove_dir_all(&gone).unwrap();
-        let g = list(&repo, &facts, Need::Shown).await.unwrap().into_iter().find(|b| b.name == "gone").unwrap();
+        let g = list(&repo, &facts, Need::Shown, None).await.unwrap().into_iter().find(|b| b.name == "gone").unwrap();
         assert!(g.keep.is_none() && g.worktree.is_some(), "{g:?}");
         delete(&repo, &g, false).await.unwrap();
-        assert!(!list(&repo, &facts, Need::Shown).await.unwrap().iter().any(|b| b.name == "gone"));
+        assert!(!list(&repo, &facts, Need::Shown, None).await.unwrap().iter().any(|b| b.name == "gone"));
 
         let made = add_worktree(&repo, "merged").unwrap();
         assert_eq!(made.file_name().unwrap(), "merged");
-        assert!(list(&repo, &facts, Need::Shown).await.unwrap().iter().any(|b| b.name == "merged" && b.worktree.is_some()));
+        assert!(list(&repo, &facts, Need::Shown, None).await.unwrap().iter().any(|b| b.name == "merged" && b.worktree.is_some()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

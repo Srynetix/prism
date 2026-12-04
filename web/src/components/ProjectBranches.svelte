@@ -21,7 +21,7 @@
   import { openMr } from '../mr-view.svelte'
   import { repoName } from '../repositories'
   import { agentsAvailable, openLauncher } from '../agents.svelte'
-  import { branchesOf, branchWorktree, closeTidy, deleteBranch, loadBranches, prepareTidy, runTidy, safe, switchClone, tidy, togglePicked, type LocalBranch } from '../project-branches.svelte'
+  import { branchesOf, branchWorktree, closeTidy, deleteBranch, ensureBranches, loadBranches, prepareTidy, runTidy, safe, switchClone, tidy, togglePicked, type LocalBranch } from '../project-branches.svelte'
   import type { MergeRequest } from '../types'
 
   /** `tidyable`: Tidy up offered (a phone that may act). */
@@ -37,7 +37,7 @@
     const r = repo
     untrack(() => {
       all = false
-      void loadBranches(r)
+      void ensureBranches(r)
     })
   })
 
