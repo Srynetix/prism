@@ -68,17 +68,16 @@
     return bySel && bySel.localName === p.tag ? bySel : null
   }
   /**
-   * The pins over their elements: the elements looked for again only once the page's nodes changed
-   * (a text or a style changing leaves them where they are), all measured, then the pins moved
-   * (one layout, not one per pin), and only what changed written. `tell`: `found` said even unchanged.
+   * The pins over their elements: the elements looked for again once what `locate` matches on
+   * changed (the page's nodes, an id, a class, a text; a style changing leaves them where they
+   * are), a missing one or one gone at each draw; all measured, then the pins moved (one layout,
+   * not one per pin), and only what changed written. `tell`: `found` said even unchanged.
    */
   function draw(tell) {
     if (drawing) cancelAnimationFrame(drawing)
     drawing = 0
-    if (relocate || found.length !== pins.length || found.some((el) => el && !el.isConnected)) {
-      found = pins.map(locate)
-      relocate = false
-    }
+    found = relocate || found.length !== pins.length ? pins.map(locate) : found.map((el, i) => (el && el.isConnected ? el : locate(pins[i])))
+    relocate = false
     const sx = window.scrollX
     const sy = window.scrollY
     const rects = found.map((el) => el && el.getBoundingClientRect())
@@ -121,7 +120,8 @@
     for (const m of list) {
       if (ours(m)) continue
       page = true
-      if (m.type === 'childList') relocate = true
+      // What `locate` matches on: the nodes, their selector (id, classes), their text.
+      if (m.type !== 'attributes' || m.attributeName === 'id' || m.attributeName === 'class') relocate = true
     }
     if (page) redraw()
   })
