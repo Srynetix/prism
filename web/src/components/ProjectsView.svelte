@@ -161,14 +161,15 @@
         {:else}<span class="pill">{w.mr.state}</span>{/if}
       </div>
     {/if}
-    {#if w.stage === 'cleanup' && i}
+    <!-- Done: its verdict always; to pick up: once its removal is armed, before the second click. -->
+    {#if i && (w.stage === 'cleanup' || (w.stage === 'resume' && armed.is(`rm:${w.path}`)))}
       <p class="verdict" class:safe={i.removable}>{i.removable ? t('Nothing to lose') : i.keep ? t('Would lose {what}', { what: i.keep }) : (i.busy ?? '')}{#if i.reasons.length}{' '}· {i.reasons.join(', ')}{/if}</p>
     {/if}
     <footer>
       {#if w.mr}<button class="btn sm" onclick={() => openMr(w.mr!)}>{t('Open the MR')}</button>{/if}
-      {#if w.stage === 'cleanup' && i}
+      {#if (w.stage === 'cleanup' || w.stage === 'resume') && i}
         {#if i.removable || i.forceable}<button class="btn sm danger" class:armed={armed.is(`rm:${w.path}`)} onclick={() => remove(w)} disabled={busy} title={i.forceable ? t('Would lose {what}', { what: i.keep ?? '' }) : t('Remove the worktree and its local branch')}><Icon name="trash" size={10} /><ArmedLabel label={t('Remove the worktree')} armedLabel={t('Click again to confirm')} armed={armed.is(`rm:${w.path}`)} /></button>{/if}
-        <button class="btn sm" onclick={() => archive(w)} title={t('Out of the list until a commit or a change')}><Icon name="hide" size={10} />{t('Archive')}</button>
+        {#if w.stage === 'cleanup'}<button class="btn sm" onclick={() => archive(w)} title={t('Out of the list until a commit or a change')}><Icon name="hide" size={10} />{t('Archive')}</button>{/if}
       {/if}
       {#if !w.agents.some((a) => a.state === 'running')}<button class="btn sm" onclick={() => agentHere(w)} disabled={!agentsAvailable()} title={t('A new agent in this folder')}><Icon name="plus" size={10} />{t('Agent here')}</button>{/if}
       <!-- The clone's shells are the header's. -->
