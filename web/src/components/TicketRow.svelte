@@ -33,7 +33,7 @@
    * A ticket on two lines of text: the full title, and below it the context (ID, assignees,
    * parent, block-specific label, age). On the right, its MR and pipeline, its editable
    * status, the next step in plain words, the unblocking action and the ⋯ menu (MR and step hidden when
-   * the block is narrow). A click opens the preview; ⌘-click on the title opens ClickUp.
+   * the block is narrow, growing in as it widens without narrowing the title). A click opens the preview; ⌘-click on the title opens ClickUp.
    * Waiting on other tickets (ClickUp's dependencies): a third line names them, their status and
    * name, the done ones struck; the tickets it blocks are on the second line.
    */
@@ -224,13 +224,19 @@
 </div>
 
 <style>
-  /* The first line (l1) keeps 300px: about 220px of title beside the priority and the type icons.
-     The other columns give way before it, whole: the MR, then the next step (tiers below).
-     The tiers' thresholds are this sum: changing a width, a gap or the padding ⇒ change both.
-       full row: 18 (padding) + 4 + 150 + 108 + 250 + 4 × 10 (gaps) = 570 + 300 = 870px
-       no MR:    18 + 4 + 108 + 250 + 3 × 10 = 410 + 300 = 710px */
+  /* A wider list never narrows the title: the columns beside it grow out of the width it no longer
+     takes, rather than appearing whole and taking it back. Title = width − 170 (18 padding + 4 flag
+     + 4 × 10 gaps + 108 status) − the MR (--mr) − the right column (--right):
+       up to 690px: the ⋯ menu alone on the right (20px), the title takes the rest, up to 500px;
+       690 → 920px: the right column grows to 250px (next step, then its action), the title keeps 500px;
+       920 → 1070px: the MR column grows to 150px, the title still keeps 500px;
+       beyond: the title grows again.
+     The thresholds below (what shows in a column once it is wide enough) are these sums:
+     changing a width, a gap or the padding ⇒ change them too. */
   .tk {
-    display: grid; grid-template-columns: 4px minmax(300px, 1fr) 150px 108px 250px; gap: 0 10px; align-items: center;
+    --right: clamp(20px, 100cqi - 670px, 250px);
+    --mr: clamp(0px, 100cqi - 920px, 150px);
+    display: grid; grid-template-columns: 4px minmax(0, 1fr) var(--mr) 108px var(--right); gap: 0 10px; align-items: center;
     grid-template-areas: 'flag l1 mr st right' 'flag l2 mr st right';
     padding: calc(3px * var(--space)) 10px calc(3px * var(--space)) 8px; border-bottom: 1px solid var(--border); line-height: 1.35; cursor: pointer;
     --c: var(--text-muted);
@@ -294,16 +300,16 @@
   .tk.idle .next { background: var(--surface-muted); color: var(--text-muted); }
   .act { border-color: color-mix(in srgb, var(--c) 60%, var(--border)); }
   .act.error { border-color: var(--ko); color: var(--ko); }
-  /* Under the full row: the MR goes first (it stays in the preview and the menu). */
-  @container tickets (max-width: 869px) {
-    .tk { grid-template-columns: 4px minmax(300px, 1fr) 108px 250px; grid-template-areas: 'flag l1 st right' 'flag l2 st right'; }
-    .tk.deps { grid-template-areas: 'flag l1 st right' 'flag l2 st right' 'flag l3 l3 l3'; }
+  /* What a growing column shows once it has room for it (see the sums on .tk): the MR from 100px
+     (it stays in the preview and the menu), the next step from 90px, its action from 180px. */
+  @container tickets (max-width: 1019px) {
     .mr { display: none; }
   }
-  /* Under the row without the MR: the next step and its action go too, title and status only. */
-  @container tickets (max-width: 709px) {
-    .tk { grid-template-columns: 4px minmax(0, 1fr) 108px auto; }
-    .next, .act { display: none; }
+  @container tickets (max-width: 849px) {
+    .act { display: none; }
+  }
+  @container tickets (max-width: 759px) {
+    .next { display: none; }
   }
   /* On the phone: the title has the whole first line (⋯ aside); the status and fields go on the second, after the id.
      No MR column there (it is in the preview), whatever the width. */
