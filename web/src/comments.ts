@@ -1,4 +1,4 @@
-import { parse, type Block } from './markdown'
+import { parse, type Block, type ListItem } from './markdown'
 
 /**
  * Comments on an agent's text: its plan (plan mode's `ExitPlanMode`), or a long answer of its. The
@@ -28,25 +28,39 @@ export interface TextComment {
   call?: string
 }
 
-const ITEM = /^(\s*)([-*+]|\d+[.)])\s+/
+/** Item `k`'s ancestors in a list, outermost first, as ghosts: their places kept, nothing drawn. */
+function ancestors(items: ListItem[], k: number): ListItem[] {
+  const out: ListItem[] = []
+  for (let j = k - 1, depth = items[k].depth; j >= 0 && depth > 0; j--) {
+    if (items[j].depth >= depth) continue
+    out.unshift({ ...items[j], ghost: true, blocks: undefined, after: undefined })
+    depth = items[j].depth
+  }
+  return out
+}
 
 /** The text's passages, in order. */
 export function passages(md: string): Passage[] {
-  const lines = md.split('\n')
+  const lines = md.replace(/\r\n?/g, '\n').split('\n')
   const out: Passage[] = []
   const add = (source: string, block: Block) => out.push({ at: out.length, source: source.trim(), block })
   for (const b of parse(md)) {
     const [from, to] = b.lines ?? [1, lines.length]
-    const own = lines.slice(from - 1, to)
     if (b.kind !== 'list') {
-      add(own.join('\n'), b)
+      add(lines.slice(from - 1, to).join('\n'), b)
       continue
     }
-    // Each item, with its continuation lines; a nested item is an item of its own.
-    const starts = own.flatMap((l, i) => (ITEM.test(l) ? [i] : []))
-    b.items.forEach((item, k) => {
-      const src = own.slice(starts[k] ?? 0, starts[k + 1] ?? own.length).join('\n')
-      add(src, { kind: 'list', ordered: b.ordered, items: [{ ...item, depth: 0 }] })
+    // Each item, with what it holds under its text, a passage; a nested item one of its own, and what an
+    // item holds after its sublist one more. Each drawn where it is in the list: under its ancestors,
+    // whose places it keeps (ghosts), so the nesting shows.
+    const starts = b.items
+      .flatMap((item, k) => [{ line: item.line ?? from, k, after: false }, ...(item.afterLine ? [{ line: item.afterLine, k, after: true }] : [])])
+      .sort((x, y) => x.line - y.line)
+    starts.forEach(({ line, k, after }, n) => {
+      const src = lines.slice(line - 1, (starts[n + 1]?.line ?? to + 1) - 1).join('\n')
+      const item = b.items[k]
+      const own: ListItem = after ? { ...item, ghost: true, blocks: undefined } : { ...item, after: undefined, afterLine: undefined }
+      add(src, { kind: 'list', ordered: b.ordered, items: [...ancestors(b.items, k), own] })
     })
   }
   return out
