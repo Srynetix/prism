@@ -12,7 +12,7 @@ Follow the sprint's tickets with their merge requests (pull requests on GitHub),
 
 The **Sprint** block lists the tickets of the current sprint. Under the title, a bar shows the sprint's progress and its day. The **Current** and **Next** tabs switch to the following sprint: its dates, in how many days it starts, and all its tickets.
 
-Each ticket fits on two lines: the full title, then the ID, the assignees, the parent and the age (orange beyond 14 days without update). On the right: the ticket's MR (number and pipeline at a glance, a click opens its drawer), the status, the next step and its action.
+Each ticket fits on two lines: the full title, then the ID, the assignees, the parent and the age (orange beyond 14 days without update). On the right: the ticket's MR (number and pipeline at a glance, a click opens its drawer), the status, the next step and its action. In a narrow block the MR, then the next step, make way; widening the block brings them back without ever narrowing the title, which keeps 500 pixels before they take any room.
 
 - The **priority flag** leads the title: *Urgent* in red, *High* in orange, a plain flag for Normal and Low, empty without priority. Click it to change the priority in ClickUp.
 - The **status** is a dropdown with the statuses of the ticket's list.

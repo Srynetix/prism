@@ -12,7 +12,7 @@ Suivez les tickets du sprint avec leurs merge requests (pull requests sur GitHub
 
 Le bloc **Sprint** liste les tickets du sprint en cours. Sous le titre, une barre montre l’avancement du sprint et son jour. Les onglets **En cours** et **Suivant** passent au sprint suivant : ses dates, dans combien de jours il commence, et tous ses tickets.
 
-Chaque ticket tient sur deux lignes : le titre complet, puis l’identifiant, les assignés, le parent et l’ancienneté (orange au-delà de 14 jours sans mise à jour). À droite : la MR du ticket (numéro et pipeline d’un coup d’œil, un clic ouvre son panneau), le statut, la prochaine étape et son action.
+Chaque ticket tient sur deux lignes : le titre complet, puis l’identifiant, les assignés, le parent et l’ancienneté (orange au-delà de 14 jours sans mise à jour). À droite : la MR du ticket (numéro et pipeline d’un coup d’œil, un clic ouvre son panneau), le statut, la prochaine étape et son action. Dans un bloc étroit, la MR puis la prochaine étape s’effacent ; élargir le bloc les fait revenir sans jamais rétrécir le titre, qui garde 500 pixels avant qu’elles ne prennent de la place.
 
 - Le **drapeau de priorité** précède le titre : *Urgente* en rouge, *Haute* en orange, un simple drapeau pour Normale et Basse, vide sans priorité. Cliquez dessus pour changer la priorité dans ClickUp.
 - Le **statut** est une liste déroulante avec les statuts de la liste du ticket.
