@@ -277,9 +277,10 @@
       else void writeAgent(key, d)
     })
     const resize = xt.onResize(({ cols, rows }) => link && resizeAgent(key, cols, rows))
-    // Attached at its frame's size: one hidden from the start (an agent opened on its Chat) waits
-    // until it shows. Attached at xterm's 80×24 instead, it would shrink the agent's window (the
-    // latest client's size), a tall question's menu scrolled off its screen.
+    // Attached at its frame's size: one under its Chat has it, laid out out of sight (AgentsView);
+    // one hidden from the start (an agent not shown, a side panel over it) waits until it shows.
+    // Attached at xterm's 80×24 instead, it would shrink the agent's window (the latest client's
+    // size), a tall question's menu scrolled off its screen.
     // Failed, it is tried again at its frame's next size.
     function attach() {
       if (link || disposed) return

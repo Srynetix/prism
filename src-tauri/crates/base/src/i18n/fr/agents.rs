@@ -43,6 +43,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("this answer is not offered to this agent", "cette réponse n’est pas proposée à cet agent"),
     ("no conversation to read", "aucune conversation à lire"),
     ("this question is no longer asked", "cette question n’est plus posée"),
+    ("its question's menu is not on its screen: answer it in the terminal", "le menu de sa question n’est pas à l’écran : répondez dans le terminal"),
     ("The agent did not take the answer: its menu is still open, answer it in the terminal", "L’agent n’a pas pris la réponse : son menu est encore ouvert, répondez dans le terminal"),
     ("its review offers no approval asking each edit", "sa revue ne propose pas d’approuver en validant chaque modification"),
     ("the name is empty", "le nom est vide"),
