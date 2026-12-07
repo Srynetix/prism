@@ -12,4 +12,9 @@ block?: string,
 /**
  * The block's file's own name, which it keeps when put back (here it may have another).
  */
-file?: string, };
+file?: string, 
+/**
+ * Said to come from a Notion HTML block Prism has no record of (imported before Prism kept
+ * them): imported again, it goes back there (Update on Notion).
+ */
+reimport?: boolean, };

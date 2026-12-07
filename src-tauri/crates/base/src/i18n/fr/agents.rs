@@ -76,7 +76,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no HTML block on this Notion page (at its first level): copy the block's link (⋯ › Copy link to block)", "aucun bloc HTML sur cette page Notion (à son premier niveau) : copiez le lien du bloc (⋯ › Copier le lien vers le bloc)"),
     ("{url}: a Notion link Prism does not read: copy the HTML block's link (⋯ › Copy link to block)", "{url} : un lien Notion que Prism ne lit pas : copiez le lien du bloc HTML (⋯ › Copier le lien vers le bloc)"),
     ("{n} HTML blocks on this Notion page: copy the link of the one to comment (⋯ › Copy link to block)", "{n} blocs HTML sur cette page Notion : copiez le lien de celui à commenter (⋯ › Copier le lien vers le bloc)"),
-    ("this page did not come from a Notion HTML block", "cette page ne vient pas d’un bloc HTML Notion"),
+    ("Prism has no Notion HTML block recorded for this page: import it again from its block’s link (Import…)", "Prism n’a enregistré aucun bloc HTML Notion pour cette page : importez-la à nouveau depuis le lien de son bloc (Importer…)"),
     ("no Notion token: add a personal access token (notion.so/developers/tokens) or an integration's, in Import… or with prism token notion", "pas de jeton Notion : ajoutez un jeton personnel (notion.so/developers/tokens) ou celui d’une intégration, dans Importer… ou avec prism token notion"),
     ("Notion: {msg} (can the token open this page? A personal token: your access; an integration's: the page shared with it)", "Notion : {msg} (le jeton peut-il ouvrir cette page ? Un jeton personnel : vos accès ; celui d’une intégration : la page partagée avec elle)"),
     ("{url} is not an HTML page", "{url} n’est pas une page HTML"),

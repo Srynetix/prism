@@ -447,6 +447,8 @@
       <button type="submit" class="btn sm icon" title={t('Load (reload)')}><Icon name="refresh" /></button>
       {#if origin?.block}
         <button type="button" class="btn sm" class:armed={publishing === 'armed'} class:busy={publishing === 'busy'} onclick={publish} onblur={() => publishing === 'armed' && (publishing = '')} disabled={publishing === 'busy'} title={t('Put this version back on its Notion HTML block ({page})', { page: origin.page ?? origin.url })}><Icon name="up" />{publishing === 'armed' ? t('Click again to confirm') : publishing === 'busy' ? t('Updating…') : t('Update on Notion')}</button>
+      {:else if origin?.reimport}
+        <button type="button" class="btn sm" disabled title={t('Imported before Prism kept where its pages go back: import it again from its block’s link (Import…), then Update on Notion')}><Icon name="up" />{t('Update on Notion')}</button>
       {/if}
       {#if path.startsWith(`${IMPORTED}/`)}
         <button type="button" class="btn sm" class:armed={removing} onclick={removeImported} onblur={() => (removing = false)} title={t('Remove this imported page from the agent’s folder')}><Icon name="trash" />{removing ? t('Click again to confirm') : t('Remove')}</button>
