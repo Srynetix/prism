@@ -61,7 +61,7 @@ pub async fn worktree_remove(state: State<'_, AppState>, path: String, force: Op
 
 /// `worktree_remove`'s work, a project's branch deleted with its worktree too (`branches`).
 pub(crate) async fn remove_worktree(state: &AppState, path: String, force: bool) -> Cmd {
-    let at_work = state.agents.at_work("", false).await?;
+    let at_work = state.agents.at_work("", false).await;
     let merged = {
         let snap = state.hub.subscribe();
         let snap = snap.borrow();

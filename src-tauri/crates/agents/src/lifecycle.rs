@@ -340,7 +340,7 @@ impl Agents {
     pub async fn folder_switch(&self, clone: &Path, branch: &str) -> Result<String> {
         let top = self.repo_folder(clone)?;
         let _switching = self.inner.switching.lock().await;
-        if let Some(title) = self.running_in("", &top).await? {
+        if let Some(title) = self.running_in("", &top).await {
             bail!(tr!("the agent “{title}” is running in it: stop it first", title = title));
         }
         vcs::switch(&top, branch).await
@@ -362,7 +362,7 @@ impl Agents {
         if current.as_deref() == Some(branch) {
             return Ok(None);
         }
-        if let Some(title) = self.running_in(id, &top).await? {
+        if let Some(title) = self.running_in(id, &top).await {
             bail!(tr!("the agent “{title}” is running in it: stop it first", title = title));
         }
         vcs::switch(&top, branch).await?;
@@ -371,8 +371,8 @@ impl Agents {
 
     /// An agent other than `except` working in `top` (`at_work`): its title. Callers that switch a
     /// branch hold `switching`.
-    pub(crate) async fn running_in(&self, except: &str, top: &Path) -> Result<Option<String>> {
-        Ok(self.at_work(except, false).await?.in_dir(top).map(String::from))
+    pub(crate) async fn running_in(&self, except: &str, top: &Path) -> Option<String> {
+        self.at_work(except, false).await.in_dir(top).map(String::from)
     }
 
     /// The agents other than `except` at work, and the folders each works in (its folder, worktree,
@@ -380,7 +380,7 @@ impl Agents {
     /// and not in it yet (their pane alive); with `stopped`, those of the snapshot stopped too (not
     /// closed: resumed, they go on in their folders). Who works in a folder, for whatever would
     /// change or remove it under them.
-    pub async fn at_work(&self, except: &str, stopped: bool) -> Result<AtWork> {
+    pub async fn at_work(&self, except: &str, stopped: bool) -> AtWork {
         let real = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
         let mut out: Vec<(String, String, Vec<PathBuf>)> = {
             let snap = self.inner.hub.subscribe();
@@ -391,7 +391,12 @@ impl Agents {
                 .map(|a| (a.id.clone(), a.title.clone(), std::iter::once(&a.cwd).chain(&a.worktree).chain(&a.adopted).chain(&a.also).map(|p| real(PathBuf::from(p))).collect()))
                 .collect()
         };
-        let panes = self.inner.tmux.panes().await?;
+        // tmux missing or failing: the snapshot's agents alone (a launch needs it), not an error that
+        // would leave Branches, Tidy and a worktree's removal unusable.
+        let panes = self.inner.tmux.panes().await.unwrap_or_else(|e| {
+            tracing::warn!("agents: their panes unread, the snapshot's agents only: {e:#}");
+            Default::default()
+        });
         let reg = self.inner.registry.lock().unwrap();
         for r in reg.records.iter().filter(|r| r.id != except && !r.prepared && panes.get(&r.id) == Some(&Pane::Alive)) {
             if !out.iter().any(|(id, ..)| *id == r.id) {
@@ -399,7 +404,7 @@ impl Agents {
                 out.push((r.id.clone(), r.title.clone(), folders));
             }
         }
-        Ok(AtWork(out.into_iter().map(|(_, title, folders)| (title, folders)).collect()))
+        AtWork(out.into_iter().map(|(_, title, folders)| (title, folders)).collect())
     }
 
     /// The worktrees of the other repositories an agent works in (`also`): the same name as its own
@@ -674,7 +679,7 @@ impl Agents {
     /// something to lose (a merged MR's commits count as delivered).
     pub(crate) async fn remove_closed_worktree(&self, id: &str, path: PathBuf) -> Result<()> {
         let p = path.display().to_string();
-        if let Some(title) = self.at_work(id, true).await?.in_dir(&path) {
+        if let Some(title) = self.at_work(id, true).await.in_dir(&path) {
             bail!(tr!("the agent “{title}” works in it", title = title));
         }
         let merged = {

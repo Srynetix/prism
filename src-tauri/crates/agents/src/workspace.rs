@@ -354,7 +354,7 @@ impl Agents {
     pub async fn worktree_pull(&self, path: &str) -> Result<String> {
         let dir = self.shown_worktree(path)?;
         let _switching = self.inner.switching.lock().await;
-        if let Some(title) = self.running_in("", &dir).await? {
+        if let Some(title) = self.running_in("", &dir).await {
             bail!(tr!("the agent “{title}” is running in it: stop it first", title = title));
         }
         vcs::pull(&dir).await
@@ -365,7 +365,7 @@ impl Agents {
     pub async fn worktree_switch(&self, path: &str, branch: &str) -> Result<String> {
         let dir = self.shown_worktree(path)?;
         let _switching = self.inner.switching.lock().await;
-        if let Some(title) = self.running_in("", &dir).await? {
+        if let Some(title) = self.running_in("", &dir).await {
             bail!(tr!("the agent “{title}” is running in it: stop it first", title = title));
         }
         vcs::switch(&dir, branch).await

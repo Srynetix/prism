@@ -26,7 +26,7 @@ fn facts_of(snap: &Snapshot, repo: &str, busy: AtWork) -> Result<(PathBuf, Facts
 
 /// `facts_of` with the agents at work now, a launch not in the snapshot yet among them.
 async fn clone_of(state: &AppState, repo: &str) -> Cmd<(PathBuf, Facts)> {
-    let busy = state.agents.at_work("", false).await?;
+    let busy = state.agents.at_work("", false).await;
     Ok(facts_of(&state.hub.subscribe().borrow(), repo, busy)?)
 }
 
