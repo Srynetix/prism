@@ -18,7 +18,20 @@ describe('numbered lists', () => {
   it('keeps a numbered item’s indented paragraph in it, and its nested bullets as bullets', () => {
     const md = '1. Install\n\n   Run it once.\n   - with pnpm\n2. Start'
     expect(numbers(md)).toEqual([[1, '•', 2]])
-    expect(text(md)[0][0]).toBe('Install Run it once.')
+    expect(text(md)[0][0]).toBe('Install')
+    expect(lists(md)[0].items[0].blocks).toEqual([{ kind: 'paragraph', spans: [{ text: 'Run it once.' }] }])
+  })
+
+  it('goes on with an item’s text on its next line, indented or not, but not after a blank line', () => {
+    expect(text('1. Install\n   it once\n2. Start')).toEqual([['Install it once', 'Start']])
+    expect(text('- a long item\nwrapped\n- b')).toEqual([['a long item wrapped', 'b']])
+    expect(parse('- a\n\nThen.').map((b) => b.kind)).toEqual(['list', 'paragraph'])
+  })
+
+  it('ends at a heading, a rule or a quote right under it', () => {
+    expect(parse('- a\n## Next').map((b) => b.kind)).toEqual(['list', 'heading'])
+    expect(parse('- a\n* * *\n- b').map((b) => b.kind)).toEqual(['list', 'rule', 'list'])
+    expect(parse('- a\n> said').map((b) => b.kind)).toEqual(['list', 'quote'])
   })
 
   it('ends at a paragraph after a blank line, and a numbered list after it starts at its own number', () => {
@@ -59,10 +72,29 @@ describe('nested lists', () => {
     expect(Math.max(...depths(stairs)[0])).toBe(8)
   })
 
-  it('gives a line back at an item’s indentation, after its sublist, to that item', () => {
+  it('gives a line back at an item’s indentation, after its sublist, to that item: after the sublist', () => {
     const [l] = lists('- a\n  - b\n  more about a\n- c')
     expect(l.items.map((i) => i.spans.map((s) => s.text).join(''))).toEqual(['a', 'b', 'c'])
-    expect(l.items[0].blocks).toEqual([{ kind: 'paragraph', spans: [{ text: 'more about a' }] }])
+    expect(l.items[0].blocks).toBeUndefined()
+    expect(l.items[0].after).toEqual([{ kind: 'paragraph', spans: [{ text: 'more about a' }] }])
+    expect(l.items[0].afterLine).toBe(3)
+  })
+
+  it('keeps a sublist after a blank line, numbered under bullets or the reverse', () => {
+    expect(depths('- Point A\n\n  1. first\n\n  2. second\n\n- Point B')).toEqual([[0, 1, 1, 0]])
+    expect(numbers('- Point A\n\n  1. first\n\n  2. second\n\n- Point B')).toEqual([['•', 1, 2, '•']])
+  })
+
+  it('reads a table, a quote, a heading or a rule under an item as blocks of that item', () => {
+    const [l] = lists('1. Compare:\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n   > quoted\n2. Next')
+    expect(l.items.map((i) => i.number)).toEqual([1, 2])
+    expect(l.items[0].blocks?.map((b) => b.kind)).toEqual(['table', 'quote'])
+    expect(l.items[0].blocks?.[0]).toMatchObject({ rows: [[[{ text: 'a' }], [{ text: 'b' }]], [[{ text: '1' }], [{ text: '2' }]]] })
+    expect(lists('- a\n  ### Sub\n  ---\n- b')[0].items[0].blocks?.map((b) => b.kind)).toEqual(['heading', 'rule'])
+  })
+
+  it('notes each item’s line', () => {
+    expect(lists('Intro\n\n- a\n  ```\n  - not\n  ```\n  - b')[0].items.map((i) => i.line)).toEqual([3, 7])
   })
 
   it('makes a tree: each item with the items under it', () => {
@@ -103,10 +135,18 @@ describe('code blocks in quotes', () => {
     expect(blocks?.[1]).toMatchObject({ text: 'ls\n\n- not an item' })
   })
 
-  it('does the same in a callout, and leaves a quote without code as one run of text', () => {
+  it('does the same in a callout, and leaves a quote of text alone as one run of text', () => {
     expect(parse('> [!TIP]\n> ```\n> x\n> ```')).toMatchObject([{ kind: 'callout', tone: 'tip', blocks: [{ kind: 'code', text: 'x' }] }])
-    const [q] = parse('> a\n> - b')
+    const [q] = parse('> a\n> b')
+    expect(q).toMatchObject({ kind: 'quote', spans: [{ text: 'a\nb' }] })
     expect(q.kind === 'quote' && q.blocks).toBeUndefined()
+  })
+
+  it('reads a list in a quote, nested, as a list', () => {
+    const [q] = parse('> Note:\n> - a\n>   - b')
+    const blocks = q.kind === 'quote' ? q.blocks : undefined
+    expect(blocks?.map((b) => b.kind)).toEqual(['paragraph', 'list'])
+    expect(blocks?.[1]).toMatchObject({ items: [{ depth: 0 }, { depth: 1 }] })
   })
 })
 

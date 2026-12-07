@@ -10,6 +10,27 @@ describe('passages', () => {
     const third = ps[4].block
     expect(third.kind === 'list' && third.items[0].number).toBe(3)
   })
+
+  it('draws a nested item under its ancestors, kept as ghosts, so its nesting shows', () => {
+    const ps = passages('1. **Parser**\n   - nested\n     - deeper\n2. Next')
+    expect(ps.map((p) => p.source)).toEqual(['1. **Parser**', '- nested', '- deeper', '2. Next'])
+    const deeper = ps[2].block
+    expect(deeper.kind === 'list' && deeper.items.map((i) => [i.depth, i.number ?? '•', !!i.ghost])).toEqual([[0, 1, true], [1, '•', true], [2, '•', false]])
+  })
+
+  it('cuts at the items, not at a line of code that looks like one', () => {
+    const ps = passages('- item\n\n  ```yaml\n  - not\n  ```\n\n  - real sub\n- next')
+    expect(ps.map((p) => p.source)).toEqual(['- item\n\n  ```yaml\n  - not\n  ```', '- real sub', '- next'])
+  })
+
+  it('gives what an item holds after its sublist a passage of its own, after the sublist', () => {
+    const ps = passages('- a\n  - b\n\n  Then c.\n- d')
+    expect(ps.map((p) => p.source)).toEqual(['- a', '- b', 'Then c.', '- d'])
+    const then = ps[2].block
+    expect(then.kind === 'list' && then.items).toMatchObject([{ ghost: true, after: [{ kind: 'paragraph' }] }])
+    const a = ps[0].block
+    expect(a.kind === 'list' && a.items[0].after).toBeUndefined()
+  })
 })
 
 describe('compose', () => {

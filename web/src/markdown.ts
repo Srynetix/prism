@@ -90,8 +90,15 @@ export interface ListItem {
   number?: number
   /** Checkbox: checked or not; `null` for an ordinary item. */
   checked: boolean | null
-  /** What the item holds under its line, indented: a code block, and the paragraphs after it. */
+  /** What the item holds under its line, indented: its paragraphs, a code block, a table, a quote. */
   blocks?: Block[]
+  /** What it holds after its sublist, indented back to its text: drawn after the sublist. */
+  after?: Block[]
+  /** Its line in the text parsed, from 1; `afterLine`: the first line of its `after`. */
+  line?: number
+  afterLine?: number
+  /** Stands only for its place, its marker's width (comments.ts: a nested item drawn alone, where it is). */
+  ghost?: boolean
 }
 
 /** A list's items as a tree: each with the items under it (deeper, until one as shallow). */
@@ -172,6 +179,26 @@ const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 const DETAILS_OPEN = /<details(\s[^>]*)?>/gi
 const DETAILS_CLOSE = /<\/details\s*>/gi
+
+const isTable = (lines: string[], i: number) => lines[i].includes('|') && TABLE_SEP.test(lines[i + 1] ?? '')
+/** Whether line `i` opens a block of its own: no line of the text above it, even without a blank line. */
+const opensBlock = (lines: string[], i: number) => {
+  const l = lines[i].trimStart()
+  return HEADING.test(l) || FENCE.test(l) || RULE.test(l) || l.startsWith('>') || /^<details(\s[^>]*)?>/i.test(l) || isTable(lines, i)
+}
+
+/**
+ * A quote, a table, a heading or a rule indented under a list item from line `i`: its lines up to
+ * its last, re-read as blocks of that item. `null` for a line of text.
+ */
+function nestedBlocks(lines: string[], i: number): { blocks: Block[]; end: number } | null {
+  const l = lines[i].trimStart()
+  let end = i
+  if (l.startsWith('>')) while (lines[end + 1]?.trimStart().startsWith('>')) end++
+  else if (isTable(lines, i)) for (end = i + 1; lines[end + 1]?.includes('|') && lines[end + 1].trim(); ) end++
+  else if (!HEADING.test(l) && !RULE.test(l)) return null
+  return { blocks: parse(lines.slice(i, end + 1).map((x) => x.trimStart()).join('\n')), end }
+}
 
 /**
  * `<details>` block starting at line `start`: up to its `</details>` (nested `<details>`
@@ -260,8 +287,9 @@ export function parse(md: string): Block[] {
       i--
       const alert = /^\[!(TIP|NOTE|WARNING)\]\s*$/i.exec(body[0] ?? '')
       const text = (alert ? body.slice(1) : body).join('\n')
-      // A code block in it: the body read as blocks, the code kept whole; otherwise one run of text.
-      const content = text.split('\n').some((l) => FENCE.test(l)) ? { spans: [], blocks: parse(text) } : { spans: inline(text) }
+      // Its body read as blocks (a list, a code block kept whole…); a single paragraph, one run of text.
+      const inner = parse(text)
+      const content = inner.length > 1 || (inner[0] && inner[0].kind !== 'paragraph') ? { spans: [], blocks: inner } : { spans: inner[0]?.spans ?? [] }
       if (alert) push({ kind: 'callout', tone: alert[1].toLowerCase() as 'tip' | 'note' | 'warning', ...content }, start, i)
       else push({ kind: 'quote', ...content }, start, i)
       continue
@@ -293,16 +321,29 @@ export function parse(md: string): Block[] {
         for (let k = items.length - 1; k >= 0; k--) if (widths[k] < w) return k
         return items.length - 1
       }
+      /** Blocks from line `at` in item `k`: under its text, or after its sublist once that has begun. */
+      const give = (k: number, at: number, ...blocks: Block[]) => {
+        if (k === items.length - 1) return void (items[k].blocks ??= []).push(...blocks)
+        items[k].afterLine ??= at + 1
+        ;(items[k].after ??= []).push(...blocks)
+      }
+      /** The text a line goes on with: an item's, or a paragraph's in item `k`, until a blank line or a block. */
+      let open = null as { k: number; spans: Span[] } | null
       for (; i < lines.length; i++) {
-        const f = items.length && /^\s+/.test(lines[i]) ? FENCE.exec(lines[i]) : null
+        const l = lines[i]
+        const indented = /^\s+/.test(l)
+        const f = items.length && indented ? FENCE.exec(l) : null
         if (f) {
           // A code block indented under an item: in it, read whole (its lines are no items).
           const code = fenced(lines, i, f)
-          ;(items[owner(indentOf(lines[i]))].blocks ??= []).push({ kind: 'code', text: code.text })
+          give(owner(indentOf(l)), i, { kind: 'code', text: code.text })
+          open = null
           i = code.end
           continue
         }
-        const m = ITEM.exec(lines[i])
+        // A rule ends the list (`* * *` is no item); indented, it is the item's.
+        if (RULE.test(l) && !indented) break
+        const m = RULE.test(l) ? null : ITEM.exec(l)
         // A numbered list following a bulleted list (or the reverse) is a separate one.
         if (m && !m[1] && /\d/.test(m[2]) !== ordered) break
         if (m) {
@@ -318,24 +359,37 @@ export function parse(md: string): Block[] {
           const written = /\d/.test(m[2]) ? parseInt(m[2], 10) : undefined
           const number = written === undefined ? undefined : last[depth] !== undefined && written <= last[depth] ? last[depth] + 1 : written
           if (number !== undefined) last[depth] = number
-          items.push({ spans: inline(m[4]), depth, ...(number === undefined ? {} : { number }), checked: m[3] === undefined ? null : m[3] !== ' ' })
-        } else if (lines[i].trim() && /^\s+/.test(lines[i]) && items.length) {
-          // Continuation of an item on the next line, indented; after its code block, a paragraph under
-          // it. Back at an item's own indentation after its sublist: a paragraph of that item.
-          const k = owner(indentOf(lines[i]))
-          const it = items[k]
-          const after = it.blocks?.at(-1)
-          if (k !== items.length - 1 && !after) (it.blocks ??= []).push({ kind: 'paragraph', spans: inline(lines[i].trim()) })
-          else if (!it.blocks) it.spans.push({ text: ' ' }, ...inline(lines[i].trim()))
-          else if (after?.kind === 'paragraph' && lines[i - 1].trim()) after.spans.push({ text: ' ' }, ...inline(lines[i].trim()))
-          else it.blocks.push({ kind: 'paragraph', spans: inline(lines[i].trim()) })
-        } else if (!lines[i].trim() && items.length) {
+          const spans = inline(m[4])
+          items.push({ spans, depth, ...(number === undefined ? {} : { number }), checked: m[3] === undefined ? null : m[3] !== ' ', line: i + 1 })
+          open = { k: items.length - 1, spans }
+        } else if (l.trim() && indented && items.length) {
+          const k = owner(indentOf(l))
+          const nested = nestedBlocks(lines, i)
+          if (nested) {
+            // A quote, a table, a heading or a rule under the item: blocks of its own.
+            give(k, i, ...nested.blocks)
+            open = null
+            i = nested.end
+          } else if (open?.k === k) {
+            // The text above going on, on the next line.
+            open.spans.push({ text: ' ' }, ...inline(l.trim()))
+          } else {
+            // After a blank line, a block, or back at an item's text after its sublist: a paragraph of that item.
+            const spans = inline(l.trim())
+            give(k, i, { kind: 'paragraph', spans })
+            open = { k, spans }
+          }
+        } else if (!l.trim() && items.length) {
           // A blank line between items (a loose list, as agents write them) or before an item's
           // indented paragraph: the list goes on; before anything else, it ends.
-          const next = lines.slice(i + 1).find((l) => l.trim())
+          open = null
+          const next = lines.slice(i + 1).find((x) => x.trim())
           const n = next === undefined ? null : ITEM.exec(next)
           const goesOn = next !== undefined && (n ? !!n[1] || /\d/.test(n[2]) === ordered : /^\s+/.test(next))
           if (!goesOn) break
+        } else if (open && !opensBlock(lines, i)) {
+          // A line not indented right under the text: it goes on (CommonMark's lazy line), a wrapped line.
+          open.spans.push({ text: ' ' }, ...inline(l.trim()))
         } else break
       }
       i--

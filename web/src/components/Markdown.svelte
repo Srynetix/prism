@@ -114,15 +114,17 @@
   {/if}
 {/snippet}
 
-<!-- A list, nested: each item's sublist inside it, under its text (bullets or numbers of its own). -->
+<!-- A list, nested: each item's sublist inside it, under its text (bullets or numbers of its own),
+     then what the item holds after it. A ghost item keeps its place only: a nested item drawn alone. -->
 {#snippet items(nodes: ListNode[], attrs: Record<string, unknown> = {})}
   <ul class:nested={!!nodes[0]?.item.depth} {...attrs}>
     {#each nodes as { item: it, children }, n (n)}
-      <li class:task={it.checked !== null} class:checked={it.checked} class:num={it.number !== undefined}>
+      <li class:task={it.checked !== null} class:checked={it.checked} class:num={it.number !== undefined} class:ghost={it.ghost}>
         {#if it.checked !== null}<span class="box"><Icon name={it.checked ? 'checked' : 'unchecked'} /></span>{:else}<span class="bullet" aria-hidden="true">{it.number !== undefined ? `${it.number}.` : it.depth % 2 ? '◦' : '•'}</span>{/if}
         <div class="item">
-          <span class="text">{@render spans(it.spans)}</span>{#if it.blocks}{@render render(it.blocks, false)}{/if}
+          {#if !it.ghost}<span class="text">{@render spans(it.spans)}</span>{#if it.blocks}{@render render(it.blocks, false)}{/if}{/if}
           {#if children.length}{@render items(children)}{/if}
+          {#if it.after}{@render render(it.after, false)}{/if}
         </div>
       </li>
     {/each}
@@ -200,6 +202,13 @@
   .item { flex: 1; min-width: 0; }
   .item > pre { margin: 6px 0 8px; }
   .item > p { margin: 6px 0 0; }
+  .item > :is(blockquote, .callout, .table, details) { margin: 6px 0 8px; }
+  .item > .h { margin: 10px 0 4px; }
+  .item > hr { margin: 10px 0; }
+  /* A ghost item: its marker's width kept, nothing drawn; what it holds starts on its line. */
+  li.ghost { margin-bottom: 0; }
+  li.ghost > :is(.bullet, .box) { visibility: hidden; height: 0; }
+  li.ghost > .item > :first-child { margin-top: 0; }
   .inline-img { display: block; margin: 6px 0; }
   /* An image shipped with the app (Help): the column's width at most, framed like a screenshot. */
   .local { display: block; max-width: 100%; height: auto; margin: 6px 0 10px; border: 1px solid var(--border); border-radius: var(--r8); }
