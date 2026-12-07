@@ -152,10 +152,11 @@ pub async fn mr_image(state: State<'_, AppState>, repo: Option<String>, iid: u64
     state.forge().mr_image(&state.hub, repo.as_deref(), iid, &path, old).await.map_err(Into::into)
 }
 
-/// Approve an MR, or remove my approval.
+/// Approve an MR, or remove my approval; `head`, the commit of the diff its drawer showed (the
+/// approval is for it: pushed since, refused).
 #[prism_macros::command]
-pub async fn approve_mr(state: State<'_, AppState>, repo: Option<String>, iid: u64, approve: bool) -> Cmd {
-    state.forge().approve_mr(&state.hub, repo.as_deref(), iid, approve).await.map_err(Into::into)
+pub async fn approve_mr(state: State<'_, AppState>, repo: Option<String>, iid: u64, approve: bool, head: Option<String>) -> Cmd {
+    state.forge().approve_mr(&state.hub, repo.as_deref(), iid, approve, head.as_deref()).await.map_err(Into::into)
 }
 
 /// Request changes on an MR (with a comment), or take my request back.

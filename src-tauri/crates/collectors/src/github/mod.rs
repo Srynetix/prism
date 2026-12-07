@@ -195,8 +195,8 @@ impl Actions {
         actions::set_auto_merge(self.project_of(repo)?, hub, repo, number, enable).await
     }
 
-    pub async fn approve_mr(&self, hub: &Hub, repo: Option<&str>, number: u64, on: bool) -> Result<()> {
-        actions::approve(self.project_of(repo)?, hub, repo, number, on).await
+    pub async fn approve_mr(&self, hub: &Hub, repo: Option<&str>, number: u64, on: bool, head: Option<&str>) -> Result<()> {
+        actions::approve(self.project_of(repo)?, hub, repo, number, on, head).await
     }
 
     pub async fn request_changes(&self, hub: &Hub, repo: Option<&str>, number: u64, on: bool, body: &str) -> Result<()> {

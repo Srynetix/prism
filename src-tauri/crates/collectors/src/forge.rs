@@ -69,7 +69,9 @@ impl Actions {
         fn mr_commits(&self, hub: &Hub, repo: Option<&str>, iid: u64) -> Result<Vec<MrCommit>>;
         fn mr_file(&self, hub: &Hub, repo: Option<&str>, iid: u64, path: &str) -> Result<String>;
         fn mr_image(&self, hub: &Hub, repo: Option<&str>, iid: u64, path: &str, old: bool) -> Result<String>;
-        fn approve_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool) -> Result<()>;
+        /// Approves (`head`: the commit it is for, the diff its drawer showed; `None`: the head Prism
+        /// displays), or takes my approval back.
+        fn approve_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, head: Option<&str>) -> Result<()>;
 
         /// Requests changes, with `body` as its comment (needed on GitHub), or takes the request back (GitLab only).
         fn request_changes(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, body: &str) -> Result<()>;
@@ -131,6 +133,12 @@ impl JobList {
 /// A commit's hash as a forge or git writes it: 7 to 64 hex digits (short, SHA-1, SHA-256).
 pub fn is_commit(s: &str) -> bool {
     (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The commit an approval is for: `shown`, the head of the diff its drawer read, or else (none,
+/// or not a hash) `displayed`, the head Prism displays.
+pub fn approved_head(shown: Option<&str>, displayed: Option<String>) -> Option<String> {
+    shown.filter(|h| is_commit(h)).map(String::from).or(displayed).filter(|h| is_commit(h))
 }
 
 /// A job played (or run again) leaves its list at once, without waiting for the next read; a
@@ -261,7 +269,9 @@ impl Forge {
         fn rebase_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64) -> Result<()> => of_repo(repo);
         fn merge_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64) -> Result<()> => of_repo(repo);
         fn set_auto_merge(&self, hub: &Hub, repo: Option<&str>, iid: u64, enable: bool) -> Result<()> => of_repo(repo);
-        fn approve_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool) -> Result<()> => of_repo(repo);
+        /// Approves (`head`: the commit it is for, the diff its drawer showed; `None`: the head Prism
+        /// displays), or takes my approval back.
+        fn approve_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, head: Option<&str>) -> Result<()> => of_repo(repo);
         /// Requests changes, with `body` as its comment (needed on GitHub), or takes the request back (GitLab only).
         fn request_changes(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, body: &str) -> Result<()> => of_repo(repo);
         fn comment_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, discussion: Option<&str>, body: &str) -> Result<()> => of_repo(repo);
@@ -383,6 +393,15 @@ pub async fn emoji_image(url: &str, gitlab_host: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approval_is_for_the_diff_read_and_never_unpinned_by_a_bad_hash() {
+        let displayed = || Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string());
+        assert_eq!(approved_head(Some("aaaaaaa"), displayed()).as_deref(), Some("aaaaaaa"), "the diff read, not a head pushed since");
+        assert_eq!(approved_head(None, displayed()), displayed(), "no diff read: the head Prism displays");
+        assert_eq!(approved_head(None, None), None);
+        assert_eq!(approved_head(Some("main; x"), displayed()), displayed(), "a hash that is none: still pinned");
+    }
 
     #[test]
     fn only_forge_avatar_hosts_are_read() {

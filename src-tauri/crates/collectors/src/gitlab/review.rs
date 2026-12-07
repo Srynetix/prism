@@ -171,15 +171,16 @@ pub async fn commits(project: &str, hub: &Hub, repo: Option<&str>, iid: u64) -> 
 /// Approves the MR, or revokes my approval; the snapshot follows right away (approvals, remaining).
 /// An approval goes to the head Prism showed (its `head_sha`, `sha` here): pushed since, GitLab
 /// refuses it rather than count it for commits nobody looked at.
-pub async fn approve(project: &str, hub: &Hub, repo: Option<&str>, iid: u64, on: bool) -> Result<()> {
-    let shown = hub.subscribe().borrow().merge_requests.iter().find(|m| is(m, repo, iid) && m.state == MrState::Opened).map(|m| m.head_sha.clone());
-    let Some(head) = shown else {
+pub async fn approve(project: &str, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, head: Option<&str>) -> Result<()> {
+    let displayed = hub.subscribe().borrow().merge_requests.iter().find(|m| is(m, repo, iid) && m.state == MrState::Opened).map(|m| m.head_sha.clone());
+    let Some(displayed) = displayed else {
         bail!("{}", tr!("!{iid} is not an open merge request Prism displays", iid = iid));
     };
+    let head = crate::forge::approved_head(head, displayed);
     let p = encode(project);
     tracing::info!("gitlab: !{iid} {}", if on { "approve" } else { "unapprove" });
     let mut args = vec!["api".into(), "--method".into(), "POST".into(), format!("projects/{p}/merge_requests/{iid}/{}", if on { "approve" } else { "unapprove" })];
-    let head = head.filter(|h| on && crate::forge::is_commit(h));
+    let head = head.filter(|_| on);
     if let Some(h) = &head {
         args.extend(["-f".into(), format!("sha={h}")]);
     }

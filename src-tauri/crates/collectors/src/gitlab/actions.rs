@@ -432,8 +432,8 @@ impl Actions {
         review::file_image(self.project_of(repo)?, hub, repo, iid, path, old).await
     }
 
-    pub async fn approve_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool) -> Result<()> {
-        review::approve(self.project_of(repo)?, hub, repo, iid, on).await
+    pub async fn approve_mr(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, head: Option<&str>) -> Result<()> {
+        review::approve(self.project_of(repo)?, hub, repo, iid, on, head).await
     }
 
     pub async fn request_changes(&self, hub: &Hub, repo: Option<&str>, iid: u64, on: bool, body: &str) -> Result<()> {

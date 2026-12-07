@@ -187,11 +187,12 @@ pub async fn set_auto_merge(project: &str, hub: &Hub, repo: Option<&str>, number
 
 /// Approves the pull request. GitHub has no taking back of an approval: only dismissing the
 /// review, which needs rights on the repository, on GitHub.
-pub async fn approve(project: &str, hub: &Hub, repo: Option<&str>, number: u64, on: bool) -> Result<()> {
+pub async fn approve(project: &str, hub: &Hub, repo: Option<&str>, number: u64, on: bool, head: Option<&str>) -> Result<()> {
     if !on {
         bail!("{}", tr("GitHub cannot take back an approval: dismiss your review on GitHub"));
     }
-    let shown = known(hub, repo, number)?.head_sha;
+    let displayed = known(hub, repo, number)?.head_sha;
+    let shown = crate::forge::approved_head(head, displayed);
     let (pr, _) = open(project, hub, repo, number).await?;
     // The head Prism showed: pushed since, the approval would count for commits nobody looked at
     // (GitHub keeps it unless the repository dismisses stale ones). Given as the review's commit.
@@ -458,7 +459,7 @@ mod tests {
         assert!(shown(&hub).assignees.contains(&me));
         set_people(project, &hub, None, number, false, before.assignees.clone()).await.unwrap();
         assert_eq!(shown(&hub).assignees, before.assignees);
-        assert!(approve(project, &hub, None, number, false).await.is_err(), "no taking back an approval");
+        assert!(approve(project, &hub, None, number, false, None).await.is_err(), "no taking back an approval");
         assert!(resolve(&hub, None, number, "comment-1", true).await.is_err(), "not a thread");
     }
 }
