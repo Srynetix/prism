@@ -949,7 +949,7 @@
             ondragover={(ev) => { if (split && ev.dataTransfer?.types.includes(PANE_DRAG)) ev.preventDefault() }}
             ondrop={(ev) => { const dragged = ev.dataTransfer?.getData(PANE_DRAG); if (split && dragged) { ev.preventDefault(); grid.placeInto(at, dragged) } }}>
             {#if split && a}{@render cellHead(a, at, tab)}{/if}
-            <div class="tslot" class:off={!!tab || chat}><Terminal {id} active={id === shownAgent?.id && !chat} /></div>
+            <div class="tslot" class:off={!!tab} class:under={!tab && chat}><Terminal {id} active={id === shownAgent?.id && !chat} /></div>
             {#if a && chat && (split ? at >= 0 : id === shownAgent?.id)}<div class="cchat"><AgentChat agent={a} onterminal={() => setChat(id, false)} onplan={() => (split ? setSideOf(id, 'plan') : setSide('plan'))} /></div>{/if}
             {#if split && a && tab}<div class="cside">{#key a.id}<AgentSide agent={a} bind:tab={() => tab, (tb) => setSideOf(a.id, tb)} />{/key}</div>{/if}
             {#if split && a && !chat && (a.context || a.usage)}<footer class="ctxbar"><ContextDetail agent={a} /><span class="ctxgrow"></span>{#if a.usage}<AgentUsageChip usage={a.usage} provider={a.provider} />{/if}</footer>{/if}
@@ -1174,6 +1174,10 @@
   .body .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .tslot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .tslot.off { display: none; }
+  /* Under its Chat, its terminal keeps the size it would show at, out of sight: attached at that
+     size and following it, the agent's window is as tall as in its Terminal, its menus (a
+     question's, a plan's) drawn whole, as the Chat's answers read them. */
+  .tslot.under { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
   .cchat { flex: 1; min-height: 0; position: relative; }
   .cside { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   /* Side by side: one cell per pane, the focused one edged. */
@@ -1201,7 +1205,7 @@
   .ag .slot { display: inline-block; min-width: 15px; margin-right: 6px; padding: 0 4px; border-radius: var(--r9); background: var(--src-claude); color: var(--on-accent, #fff); font: 600 10px/15px var(--sans); text-align: center; vertical-align: 1px; }
   /* Full-width panel: the terminals stay mounted, hidden (a zero-size frame keeps their size). */
   .body.full .main { display: none; }
-  .tw { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tw { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   /* The context and the cost, together at the end of the line. */
   .ag .use { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
   .ctxgrow { flex: 1; }

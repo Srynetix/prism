@@ -142,7 +142,7 @@ impl Agents {
         let steps = ask.keys(answers, menu)?;
         let tmux = &self.inner.tmux;
         tmux.leave_copy_mode(id).await?;
-        ensure!(ask.on_screen(&tmux.screen(id).await?), "its question's menu is not on its screen: answer it in the terminal");
+        ensure!(ask.on_screen(&tmux.screen(id).await?), tr("its question's menu is not on its screen: answer it in the terminal"));
         self.steps(id, steps).await?;
         // Sent is not taken: its menu gone says so, a menu still open is said rather than "sent".
         for _ in 0..12 {

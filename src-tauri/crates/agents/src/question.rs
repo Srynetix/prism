@@ -173,21 +173,59 @@ impl Ask {
     }
 
     /// Its menu is on `screen` (`capture-pane -e`): a question's tab ("Enter to select") or the
-    /// review one ("Ready to submit", Command Code's "← to go back and edit"; Antigravity CLI's
-    /// "Write-in..." choice), one of its questions
-    /// written on it. Before the keys, so they go to its menu only; after them, the answer was not
-    /// taken while it still shows.
+    /// review one ("Review your answers", "Submit answers", "Ready to submit", Command Code's "← to
+    /// go back and edit"; Antigravity CLI's "Write-in..." choice), with some of its own words
+    /// (`shows_its_words`). Before the keys, so they go to its menu only; after them, the answer
+    /// was not taken while it still shows.
     pub fn on_screen(&self, screen: &str) -> bool {
         // Words alone: a question wrapped on the screen's width is the same.
-        let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let screen = words(&screen.lines().map(crate::suggestion::visible).collect::<Vec<_>>().join("\n"));
         // Antigravity CLI's: its last choice, « Write-in... », gone once answered.
-        let menu = screen.contains("Enter to select") || screen.contains("Ready to submit") || screen.contains("to go back and edit") || screen.contains("Write-in...");
-        menu && self.questions.iter().any(|q| {
-            let q = words(&q.question);
-            !q.is_empty() && screen.contains(&q.chars().take(40).collect::<String>())
+        const MENU: [&str; 6] = ["Enter to select", "Review your answers", "Submit answers", "Ready to submit", "to go back and edit", "Write-in..."];
+        MENU.iter().any(|m| screen.contains(m)) && self.shows_its_words(&screen)
+    }
+
+    /// Some of its own words on `screen` (words alone): a question, a choice with its number, a
+    /// choice's description. A menu taller than its screen scrolls (Claude Code 2.1.337, a window
+    /// a few rows high): its tabs and its question go out of sight, a choice shows only the end of
+    /// its description, or only its description; a part long enough to be its own counts.
+    fn shows_its_words(&self, screen: &str) -> bool {
+        // A choice of several: its box between its number and its label (`2. [✔] Kiwi`).
+        let screen = ["[ ] ", "[✔] ", "[✓] ", "[x] ", "[X] "].iter().fold(screen.to_string(), |s, b| s.replace(b, ""));
+        self.questions.iter().any(|q| {
+            shows(&screen, &q.question, true)
+                || q.options.iter().enumerate().any(|(n, o)| shows(&screen, &format!("{}. {}", n + 1, o.label), true) || shows(&screen, &o.description, false))
         })
     }
+}
+
+/// Words alone, one space between them.
+fn words(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `text` on `screen` (words alone): a run of its words of `RUN` characters, or, shorter, all of
+/// it when `whole` (a question, a choice and its number; a short description is anyone's words).
+fn shows(screen: &str, text: &str, whole: bool) -> bool {
+    const RUN: usize = 24;
+    let text: Vec<&str> = text.split_whitespace().collect();
+    let all = text.join(" ");
+    if all.chars().count() < RUN {
+        return whole && !all.is_empty() && screen.contains(&all);
+    }
+    (0..text.len()).any(|i| {
+        let mut run = String::new();
+        for w in &text[i..] {
+            if !run.is_empty() {
+                run.push(' ');
+            }
+            run.push_str(w);
+            if run.chars().count() >= RUN {
+                return screen.contains(&run);
+            }
+        }
+        false
+    })
 }
 
 #[cfg(test)]
@@ -272,6 +310,47 @@ mod tests {
         assert!(a.on_screen("Review your answers\n ● Which\n   color?\n   → Red\nReady to submit your answers?\n❯ 1. Submit answers"), "the review tab, a question wrapped");
         assert!(!a.on_screen("⏺ User answered Claude's questions:\n  ⎿  · Which color? → Red\n❯ \n  -- INSERT --"), "answered: its menu gone");
         assert!(!a.on_screen("Which pet?\n❯ 1. Cat\nEnter to select"), "another question's menu");
+        assert!(!a.on_screen("Enter to select · Esc to cancel\n  Cool down the cache first"), "a short description is anyone's words");
+    }
+
+    /// Claude Code 2.1.337's menu in a window too short for it (70×12, as tried): it scrolls, its
+    /// tabs and its question out of sight, a choice's description cut at the top.
+    #[test]
+    fn sees_its_menu_scrolled_in_a_short_window() {
+        let choice = |label: &str, description: &str| Choice { label: label.into(), description: description.into() };
+        let a = Ask {
+            call: "toolu_2".into(),
+            questions: vec![
+                Question {
+                    header: "Fruits".into(),
+                    question: "Which fruits should the weekly delivery include for the office kitchen?".into(),
+                    multi: true,
+                    options: vec![
+                        choice("Apples", "Crisp, affordable, and long-lasting in the fridge. Easy for quick snacks, and they hold up well if the delivery arrives a day early."),
+                        choice("Bananas", "Popular, filling, and ready to eat without washing or cutting. They ripen quickly, so mixing greener and riper bunches keeps them usable through the week."),
+                    ],
+                },
+                Question {
+                    header: "Day".into(),
+                    question: "Which day should it arrive?".into(),
+                    multi: false,
+                    options: vec![
+                        choice("Monday", "Starts the week with a fresh supply on hand. Gives the whole team the full week to eat the fruit, though the early delivery means ripening happens fast."),
+                        choice("Wednesday", "Lands in the middle of the week, when snack demand is usually steady. Fruit stays fresh through Friday, and the kitchen can reorder before the weekend."),
+                    ],
+                },
+            ],
+            answers: vec![None, None],
+        };
+        let foot = "──────────────────────────────────────────────────────────────────────\n  6. Chat about this\n ↑ 7 more lines\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel";
+        let tab = format!("         quick snacks, and they hold up well if the delivery arrives a\n         day early.\n↓ 2. [ ] Bananas\n         Popular, filling, and ready to eat without washing or\n{foot}");
+        assert!(a.on_screen(&tab), "its choice, its box between its number and its label");
+        assert!(a.on_screen(&format!("         quick snacks, and they hold up well if the delivery arrives a\n         day early.\n{foot}")), "the end of a description alone");
+        assert!(a.on_screen(&format!("↓ 2. Wednesday\n{foot}")), "a choice alone");
+        let review = "Review your answers\n\n ● Which fruits should the weekly delivery include for the office\n   kitchen?\n   → Apples\n ↑ 7 more lines\n❯ 1. Submit answers\n  2. Cancel";
+        assert!(a.on_screen(review), "its review tab, without a foot");
+        assert!(!a.on_screen(&format!("↓ 2. Thursday\n     Lands late in the week, after the Wednesday meeting.\n{foot}")), "another question's menu");
+        assert!(!a.on_screen("⏺ User answered Claude's questions:\n  ⎿  · Which fruits should the weekly delivery include for the office kitchen? → Apples\n❯ \n  -- INSERT --"), "answered: its menu gone");
     }
 
     #[test]
