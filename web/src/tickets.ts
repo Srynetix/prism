@@ -43,16 +43,15 @@ export const dependencyDone = (d: Dependency) => d.closed || conventions().done_
 export const openBlockers = (t: Ticket) => (t.waiting_on ?? []).filter((d) => !dependencyDone(d))
 
 /**
- * A ticket waiting on its blockers (`waiting_statuses`) whose blockers are all done: the status it
- * can move to (`unblocked_status`), when its list has it; null otherwise. The Sync alert's rule.
+ * A ticket waiting on its blockers whose blockers are all done: the status it can move to, as the
+ * core says (`Snapshot.unblocked`: the Sync alert's rule, in Rust), when `statuses` (its list,
+ * where it is offered) has it, whatever its case, and it is not there already; spelt as `statuses`
+ * spells it (the core's is the first list's that shows the ticket); null otherwise.
  */
 export function unblockedTo(t: Ticket, statuses: StatusOption[]): string | null {
-  const c = conventions()
-  const to = c.unblocked_status ?? ''
-  const deps = t.waiting_on ?? []
-  if (t.closed || !to || same(t.status, to) || !deps.length || !(c.waiting_statuses ?? []).some((s) => same(s, t.status)) || !deps.every(dependencyDone)) return null
-  // Its list's own spelling.
-  return statuses.find((s) => same(s.status, to))?.status ?? null
+  const to = live.snapshot?.unblocked?.[t.task_id]
+  const listed = to ? statuses.find((s) => same(s.status, to)) : undefined
+  return listed && !same(t.status, listed.status) ? listed.status : null
 }
 
 /** Waiting on at least one unfinished ticket. */

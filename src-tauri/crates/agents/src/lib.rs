@@ -81,7 +81,7 @@ use crate::{
 };
 use provider::Provider;
 pub use chains::{defines_task, takes_prompt, Notice, Sent};
-pub use lifecycle::LaunchPreview;
+pub use lifecycle::{AtWork, LaunchPreview};
 pub use pod_shells::PodRef;
 pub use pty::Attachment;
 use registry::{Record, Registry};
@@ -283,6 +283,9 @@ struct Inner {
     routines_live: std::sync::atomic::AtomicBool,
     /// What the agents flagged in passing (`asides`).
     asides: Mutex<asides::Book>,
+    /// The CLIs whose screen Prism reads for what their hooks do not say, and what they keep of
+    /// each agent (`status::CliWatch`).
+    watchers: Mutex<Vec<Box<dyn status::CliWatch>>>,
 }
 
 /// The windows of OpenCode's models (its catalog), and when it was last read.
@@ -356,6 +359,7 @@ impl Agents {
                 routines_wake: Notify::new(),
                 routines_live: std::sync::atomic::AtomicBool::new(false),
                 asides: Mutex::new(asides::Book::load(&dir)),
+                watchers: Mutex::new(status::cli_watchers()),
             }),
         };
         agents.publish_left();
@@ -425,7 +429,12 @@ impl Agents {
         let homes: HashMap<String, PathBuf> = records.iter().filter_map(|r| Some((r.id.clone(), self.cli_home(r.provider, r.launch.as_ref().and_then(|l| l.account.as_deref()))?))).collect();
         // The repository of each one's worktree: removed under it, its branch is looked for there.
         let repos: HashMap<String, PathBuf> = records.iter().filter(|r| r.worktree.is_some()).filter_map(|r| Some((r.id.clone(), self.repo_of(r)?))).collect();
+        let inner = self.inner.clone();
         let read = tokio::task::spawn_blocking(move || {
+            // What the CLIs reported besides their hooks (a status line), in the logs read now.
+            for w in inner.watchers.lock().unwrap().iter_mut() {
+                w.before_logs(&events, &records);
+            }
             folds.retain(|id, _| records.iter().any(|r| &r.id == id));
             usages.retain(|id, _| records.iter().any(|r| &r.id == id));
             let list: Vec<(Agent, Option<String>)> = records.into_iter().rev().map(|r| {
@@ -487,14 +496,19 @@ impl Agents {
                 && a.state == AgentState::Running
                 && (a.last_activity.is_none() || quick::at_prompt(a.state, a.status) || gated.contains_key(&a.id) || relaunched.get(&a.id).is_some_and(|at| a.last_activity.is_none_or(|l| l <= *at)))
         };
-        // Every one's screen in a single tmux call.
-        // Antigravity CLI's, while it works: its hooks say neither a permission asked nor Esc.
-        let ids: Vec<String> = list.iter().filter(|a| (a.provider == Provider::Claude && quick::at_prompt(a.state, a.status)) || asks(a) || antigravity::watched(a)).map(|a| a.id.clone()).collect();
+        // Every one's screen in a single tmux call; those of the CLIs whose screen says what their
+        // hooks do not (`status::CliWatch`), while they need it.
+        let ids: Vec<String> = {
+            let watchers = self.inner.watchers.lock().unwrap();
+            list.iter().filter(|a| (a.provider == Provider::Claude && quick::at_prompt(a.state, a.status)) || asks(a) || watchers.iter().any(|w| w.watched(a))).map(|a| a.id.clone()).collect()
+        };
         let screens = self.inner.tmux.screens(&ids).await;
         for a in list.iter_mut().filter(|a| ids.contains(&a.id)) {
             a.suggestion = screens.get(&a.id).and_then(|s| suggestion::read(s));
         }
-        antigravity::apply_screens(&self.inner.events, &mut list, &screens);
+        for w in self.inner.watchers.lock().unwrap().iter_mut() {
+            w.apply(&self.inner.events, &mut list, &screens);
+        }
         self.apply_gates(&mut list, &screens);
         // Those marked read wait for me no more, until they move again.
         for a in &mut list {
@@ -684,14 +698,7 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         gate: None,
         planned: fold.planned,
         looping: fold.failing.clone().filter(|(_, n)| *n >= LOOPING && state == AgentState::Running).map(|(command, count)| crate::state::Looping { command, count }),
-        failure: fold.failure.as_ref().filter(|_| status == SessionStatus::Failed).map(|(kind, text, at)| crate::state::AgentFailure {
-            kind: kind.clone(),
-            text: text.clone(),
-            at: chrono::DateTime::from_timestamp_millis(*at).unwrap_or_else(chrono::Utc::now),
-            resume_at: None,
-            auto: false,
-            attempts: 0,
-        }),
+        failure: fold.failure.as_ref().filter(|_| status == SessionStatus::Failed).map(|(kind, text, at)| crate::state::AgentFailure::new(kind, text.clone(), chrono::DateTime::from_timestamp_millis(*at).unwrap_or_else(chrono::Utc::now))),
         legs: r.legs,
     };
     (agent, fold.model.clone())
@@ -761,7 +768,7 @@ pub(crate) fn write_wiring(work: &Path, provider: Provider, launching: bool) -> 
                 let dir = antigravity::plugin_dir().context("no home folder for Antigravity CLI's plugin")?;
                 antigravity::write_plugin(&dir).with_context(|| format!("writing {}", dir.display()))?;
             }
-            serde_json::to_vec_pretty(&antigravity::settings_json(&hook::command(&exe, work)))?
+            serde_json::to_vec_pretty(&antigravity::settings_json(work, &hook::command(&exe, work))?)?
         }
     };
     let file = work.join(provider.wiring_file());

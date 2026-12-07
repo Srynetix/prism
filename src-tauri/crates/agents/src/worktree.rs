@@ -12,8 +12,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use prism_base::tr;
-use chrono::{DateTime, Utc};
+use prism_base::{tn, tr};
 use serde::{Deserialize, Serialize};
 
 use crate::collectors::worktrees::{empty_trash, trash_dir};
@@ -262,11 +261,17 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// A branch's MR merged (by squash too): its head commit, as the forge said, which tells what it
+/// delivered. `None`: the forge did not say.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Merged {
+    pub head: Option<String>,
+}
+
 /// Why a worktree cannot be removed without loss: uncommitted changes
 /// (outside the `.claude/` folders Claude leaves behind), or commits that are on no
-/// remote branch. With `merged_at`, the branch's MR has been merged (squash): its
-/// commits prior to the merge are delivered, only those after it count.
-pub fn keep_reason(path: &Path, merged_at: Option<DateTime<Utc>>) -> Result<Option<String>> {
+/// remote branch (`unpushed`, which a merged MR's delivery lessens).
+pub fn keep_reason(path: &Path, merged: Option<&Merged>) -> Result<Option<String>> {
     let status = git(path, &["status", "--porcelain"])?;
     let changes = status
         .lines()
@@ -276,22 +281,48 @@ pub fn keep_reason(path: &Path, merged_at: Option<DateTime<Utc>>) -> Result<Opti
     if changes > 0 {
         return Ok(Some(if changes > 1 { tr!("{n} uncommitted changes", n = changes) } else { tr!("{n} uncommitted change", n = changes) }));
     }
-    let since = merged_at.map(|m| format!("--since={}", m.to_rfc3339()));
-    let mut args = vec!["rev-list", "--count", "HEAD", "--not", "--remotes"];
-    args.extend(since.as_deref());
-    let unpushed: usize = git(path, &args)?.trim().parse().unwrap_or(0);
-    if unpushed > 0 {
-        return Ok(Some(if unpushed > 1 { tr!("{n} unpushed commits", n = unpushed) } else { tr!("{n} unpushed commit", n = unpushed) }));
-    }
-    Ok(None)
+    unpushed(path, "HEAD", merged)
+}
+
+/// What deleting `rev` (`HEAD`, `refs/heads/<branch>`) of the repository at `dir` loses of its
+/// commits: those on no remote branch. Its MR merged, those its head has are delivered (a squash's
+/// too), whatever their date: a commit made before the merge but never pushed is not. So are those
+/// its head has under another hash, the same change (the forge rebased the branch before merging
+/// it, GitLab's Rebase), as `git cherry` finds them. That head unknown, or not in this clone:
+/// nothing says what it delivered, and its commits count. `None`: nothing to lose.
+pub(crate) fn unpushed(dir: &Path, rev: &str, merged: Option<&Merged>) -> Result<Option<String>> {
+    let count = |without: Option<&str>| -> Result<u64> {
+        let mut args = vec!["rev-list", "--count", rev, "--not", "--remotes"];
+        args.extend(without);
+        Ok(git(dir, &args)?.trim().parse()?)
+    };
+    let Some(merged) = merged else {
+        let n = count(None)?;
+        return Ok((n > 0).then(|| tn!(n, "{n} unpushed commit", "{n} unpushed commits")));
+    };
+    // The forge's word goes on git's command line: a commit's hash, nothing else.
+    let head = merged.head.as_deref().filter(|h| prism_collectors::forge::is_commit(h) && git(dir, &["cat-file", "-e", &format!("{h}^{{commit}}")]).is_ok());
+    let lost = |head: &str| -> Result<u64> {
+        let unpushed = git(dir, &["rev-list", rev, "--not", "--remotes", head])?;
+        if unpushed.trim().is_empty() {
+            return Ok(0);
+        }
+        let cherry = git(dir, &["cherry", head, rev])?;
+        let delivered: std::collections::HashSet<&str> = cherry.lines().filter_map(|l| l.strip_prefix("- ")).map(str::trim).collect();
+        Ok(unpushed.lines().map(str::trim).filter(|c| !c.is_empty() && !delivered.contains(c)).count() as u64)
+    };
+    Ok(match head {
+        Some(head) => Some(lost(head)?).filter(|n| *n > 0).map(|n| tn!(n, "{n} commit its merged MR does not have", "{n} commits its merged MR does not have")),
+        None => Some(count(None)?).filter(|n| *n > 0).map(|n| tn!(n, "{n} unpushed commit, its merged MR’s head unknown here", "{n} unpushed commits, its merged MR’s head unknown here")),
+    })
 }
 
 /// Removes the worktree if it contains nothing losable, and its local branch (it is on
-/// the remote, merged, or carries no commit of its own). Otherwise, returns the reason for refusal. With
-/// `force`, at my explicit request: removed anyway, changes and commits included.
-pub fn remove(path: &Path, merged_at: Option<DateTime<Utc>>, force: bool) -> Result<Result<(), String>> {
+/// the remote, delivered by its merged MR, or carries no commit of its own). Otherwise, returns the
+/// reason for refusal. With `force`, at my explicit request: removed anyway, changes and commits included.
+pub fn remove(path: &Path, merged: Option<Merged>, force: bool) -> Result<Result<(), String>> {
     if !force
-        && let Some(reason) = keep_reason(path, merged_at)?
+        && let Some(reason) = keep_reason(path, merged.as_ref())?
     {
         return Ok(Err(reason));
     }
@@ -456,13 +487,45 @@ mod tests {
         assert!(!dir.exists());
         assert!(git(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/claude/abc-1-test"]).is_err());
 
-        // Commit never pushed, but prior to the MR's merge (squash): delivered.
+        // Commits never pushed: those its merged MR's head has are delivered (a squash); one it never
+        // had is not, whenever it was made (before the merge too: no date decides); its head unknown
+        // here (the forge did not say, not in this clone, not a hash), they all count.
         let sq = worktrees_dir(&repo).join("squashed");
         create(&repo, &Intent { dir: sq.clone(), branch: "claude/squashed".into(), base: Some("origin/release/T1".into()) }).unwrap();
-        sh(&sq, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "work"]);
+        let commit = |m: &str| sh(&sq, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", m]);
+        commit("work");
+        let head = sh(&sq, &["rev-parse", "HEAD"]).trim().to_string();
         assert_eq!(remove(&sq, None, false).unwrap(), Err("1 unpushed commit".into()));
-        let merged = Utc::now() + chrono::Duration::seconds(5);
-        assert_eq!(remove(&sq, Some(merged), false).unwrap(), Ok(()));
+        let merged = |head: Option<&str>| Some(Merged { head: head.map(String::from) });
+        let unknown = Some("1 unpushed commit, its merged MR’s head unknown here".to_string());
+        for h in [None, Some("0123456789abcdef0123456789abcdef01234567"), Some("--output=/tmp/x")] {
+            assert_eq!(keep_reason(&sq, merged(h).as_ref()).unwrap(), unknown, "{h:?}");
+        }
+        commit("not in its MR");
+        assert_eq!(remove(&sq, merged(Some(&head)), false).unwrap(), Err("1 commit its merged MR does not have".into()));
+        sh(&sq, &["reset", "-q", "--hard", &head]);
+        assert_eq!(remove(&sq, merged(Some(&head[..12])), false).unwrap(), Ok(()), "its head is the MR's: delivered");
+
+        // Rebased by the forge before its merge: the same changes under other hashes, delivered;
+        // a change of its own after them is not.
+        let mine = worktrees_dir(&repo).join("rebased");
+        create(&repo, &Intent { dir: mine.clone(), branch: "claude/rebased".into(), base: Some("origin/release/T1".into()) }).unwrap();
+        let change = |dir: &Path, file: &str, m: &str| {
+            std::fs::write(dir.join(file), m).unwrap();
+            sh(dir, &["add", file]);
+            sh(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", m]);
+            sh(dir, &["rev-parse", "HEAD"]).trim().to_string()
+        };
+        let feature = change(&mine, "feature.txt", "feature");
+        let forge = worktrees_dir(&repo).join("forge");
+        create(&repo, &Intent { dir: forge.clone(), branch: "claude/forge".into(), base: Some("origin/main".into()) }).unwrap();
+        change(&forge, "elsewhere.txt", "main moved on");
+        sh(&forge, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "cherry-pick", feature.as_str()]);
+        let rebased = sh(&forge, &["rev-parse", "HEAD"]).trim().to_string();
+        assert_ne!(rebased, feature);
+        assert_eq!(keep_reason(&mine, merged(Some(&rebased)).as_ref()).unwrap(), None, "its change is in the MR, rebased");
+        change(&mine, "after.txt", "after");
+        assert_eq!(keep_reason(&mine, merged(Some(&rebased)).as_ref()).unwrap(), Some("1 commit its merged MR does not have".into()));
 
         // Changes and a commit never pushed: kept, unless forced.
         let lost = worktrees_dir(&repo).join("lost");

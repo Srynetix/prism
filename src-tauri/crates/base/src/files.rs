@@ -31,6 +31,16 @@ pub fn write_private(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()
     }
 }
 
+/// A new file only its owner reads, never one there already (a link planted there): where a
+/// download is written.
+pub fn create_private(p: &Path) -> std::io::Result<std::fs::File> {
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    open.open(p)
+}
+
 /// The lock of a file, by its path: one per file across the process, for whoever reads it,
 /// changes it and writes it back (a store's document, a trust store, `config.toml`).
 pub fn lock_of(path: &Path) -> Arc<Mutex<()>> {

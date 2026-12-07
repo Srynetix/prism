@@ -1,6 +1,9 @@
 //! French for the messages of `agents`.
 
 pub const TABLE: &[(&str, &str)] = &[
+    ("{path} is a link: nothing imported there", "{path} est un lien : rien n’y est importé"),
+    ("keeping where the page came from", "en gardant d’où vient la page"),
+    ("{block}: not a Notion block’s id", "{block} : pas l’identifiant d’un bloc Notion"),
     ("{m} is not a model name", "{m} n’est pas un nom de modèle"),
     ("{e} is not an effort level", "{e} n’est pas un niveau d’effort"),
     ("{path} is not a directory", "{path} n’est pas un dossier"),
@@ -11,6 +14,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no repository where agents create worktrees ([[repos]] path, and primary = true or worktrees = true)", "aucun dépôt où les agents créent des worktrees ([[repos]] path, et primary = true ou worktrees = true)"),
     ("this agent has not started yet: Start it", "cet agent n’a pas encore démarré : lancez-le"),
     ("this agent is not waiting for a permission", "cet agent n’attend pas d’autorisation"),
+    ("this agent is not stopped by an API error", "cet agent n’est pas arrêté par une erreur d’API"),
     ("the agent “{title}” works in it", "l’agent « {title} » y travaille"),
     ("the Claude Desktop session “{title}” uses it", "la session Claude Desktop « {title} » l’utilise"),
     ("stop the agent first", "arrêtez d’abord l’agent"),
@@ -72,7 +76,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no HTML block on this Notion page (at its first level): copy the block's link (⋯ › Copy link to block)", "aucun bloc HTML sur cette page Notion (à son premier niveau) : copiez le lien du bloc (⋯ › Copier le lien vers le bloc)"),
     ("{url}: a Notion link Prism does not read: copy the HTML block's link (⋯ › Copy link to block)", "{url} : un lien Notion que Prism ne lit pas : copiez le lien du bloc HTML (⋯ › Copier le lien vers le bloc)"),
     ("{n} HTML blocks on this Notion page: copy the link of the one to comment (⋯ › Copy link to block)", "{n} blocs HTML sur cette page Notion : copiez le lien de celui à commenter (⋯ › Copier le lien vers le bloc)"),
-    ("this page did not come from a Notion HTML block", "cette page ne vient pas d’un bloc HTML Notion"),
+    ("Prism has no Notion HTML block recorded for this page: import it again from its block’s link (Import…)", "Prism n’a enregistré aucun bloc HTML Notion pour cette page : importez-la à nouveau depuis le lien de son bloc (Importer…)"),
     ("no Notion token: add a personal access token (notion.so/developers/tokens) or an integration's, in Import… or with prism token notion", "pas de jeton Notion : ajoutez un jeton personnel (notion.so/developers/tokens) ou celui d’une intégration, dans Importer… ou avec prism token notion"),
     ("Notion: {msg} (can the token open this page? A personal token: your access; an integration's: the page shared with it)", "Notion : {msg} (le jeton peut-il ouvrir cette page ? Un jeton personnel : vos accès ; celui d’une intégration : la page partagée avec elle)"),
     ("{url} is not an HTML page", "{url} n’est pas une page HTML"),
@@ -117,6 +121,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("{n} uncommitted changes", "{n} modifications non commitées"),
     ("{n} unpushed commit", "{n} commit non poussé"),
     ("{n} unpushed commits", "{n} commits non poussés"),
+    ("{n} commit its merged MR does not have", "{n} commit absent de sa MR mergée"),
+    ("{n} commits its merged MR does not have", "{n} commits absents de sa MR mergée"),
+    ("{n} unpushed commit, its merged MR’s head unknown here", "{n} commit non poussé, tête de sa MR mergée inconnue ici"),
+    ("{n} unpushed commits, its merged MR’s head unknown here", "{n} commits non poussés, tête de sa MR mergée inconnue ici"),
     // chains
     ("this chain waits for no go", "cette chaîne n’attend aucun feu vert"),
     ("Chain finished: {agent}", "Chaîne terminée : {agent}"),
@@ -201,6 +209,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ("the exploration failed: {why}", "l’exploration a échoué : {why}"),
     ("Command Code cannot explore a repository on its own: pick another CLI for the assistant ([agents.assistant] provider)", "Command Code ne sait pas explorer un dépôt seul : choisissez une autre CLI pour l’assistant ([agents.assistant] provider)"),
     ("Antigravity CLI cannot explore a repository read-only for sure: pick another CLI for the assistant ([agents.assistant] provider)", "Antigravity CLI ne garantit pas d’explorer un dépôt en lecture seule : choisissez une autre CLI pour l’assistant ([agents.assistant] provider)"),
+    // A pod's names (pod_shells.rs), for its shells and its files.
+    ("no kube context", "aucun contexte kube"),
+    ("{name}: not a Kubernetes name", "{name} : pas un nom Kubernetes"),
     // Projects › Branches
     ("a protected branch", "une branche protégée"),
     ("the clone is on it", "le clone est dessus"),
@@ -210,4 +221,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("gone from origin", "disparue d’origin"),
     ("already in {base}", "déjà dans {base}"),
     ("{branch} is kept: {why}", "{branch} est gardée : {why}"),
+    ("{branch} is checked out in a worktree: remove it with its worktree", "{branch} est extraite dans un worktree : supprimez-la avec son worktree"),
 ];

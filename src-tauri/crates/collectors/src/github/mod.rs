@@ -22,7 +22,7 @@ use crate::forge::cli::{Cli, Graphql};
 use crate::forge::poll;
 use crate::{
     config::{ForgeConfig, PipelineRepo},
-    state::{Hub, JobLink, ManualJob, MergeRequest, MrSize, Pipeline, PipelineStatus, PlayedJob, Stage},
+    state::{Hub, JobLink, ManualJob, MergeRequest, MrBlocker, MrSize, Pipeline, PipelineStatus, PlayedJob, Stage},
     ticket,
 };
 
@@ -195,8 +195,8 @@ impl Actions {
         actions::set_auto_merge(self.project_of(repo)?, hub, repo, number, enable).await
     }
 
-    pub async fn approve_mr(&self, hub: &Hub, repo: Option<&str>, number: u64, on: bool) -> Result<()> {
-        actions::approve(self.project_of(repo)?, hub, repo, number, on).await
+    pub async fn approve_mr(&self, hub: &Hub, repo: Option<&str>, number: u64, on: bool, head: Option<&str>) -> Result<()> {
+        actions::approve(self.project_of(repo)?, hub, repo, number, on, head).await
     }
 
     pub async fn request_changes(&self, hub: &Hub, repo: Option<&str>, number: u64, on: bool, body: &str) -> Result<()> {
@@ -246,7 +246,7 @@ pub async fn run(cfg: ForgeConfig, repos: Repos, pipeline_repos: Vec<PipelineRep
     let every = Duration::from_secs(cfg.poll_seconds.max(5));
     let mut wait = Duration::ZERO;
     let mut refs = poll::Refs::default();
-    let mut followed: Vec<Followed> = repos.iter().map(|(repo, project)| Followed { repo: repo.clone(), project: project.clone(), merged: None, open: Vec::new() }).collect();
+    let mut followed: Vec<Followed> = repos.iter().map(|(repo, project)| Followed { repo: repo.clone(), project: project.clone(), ..Default::default() }).collect();
     let mut me = Identity::default();
     let mut changes = hub.forge_changes();
     loop {
@@ -290,7 +290,7 @@ pub async fn run(cfg: ForgeConfig, repos: Repos, pipeline_repos: Vec<PipelineRep
 pub async fn run_elsewhere(cfg: ForgeConfig, repos: Vec<(String, String)>, hub: Hub) {
     let every = Duration::from_secs(cfg.poll_seconds.max(5));
     let mut wait = Duration::ZERO;
-    let mut followed: Vec<Followed> = repos.into_iter().map(|(repo, project)| Followed { repo: Some(repo), project, merged: None, open: Vec::new() }).collect();
+    let mut followed: Vec<Followed> = repos.into_iter().map(|(repo, project)| Followed { repo: Some(repo), project, ..Default::default() }).collect();
     let mut me = Identity::default();
     let mut changes = hub.forge_changes();
     loop {
@@ -341,6 +341,7 @@ const MERGED_EVERY: Duration = Duration::from_secs(300);
 const TEAMS_EVERY: Duration = Duration::from_secs(3600);
 
 /// A repository whose pull requests Prism follows, and what is kept from one cycle to the next.
+#[derive(Default)]
 struct Followed {
     repo: Option<String>,
     project: String,
@@ -348,6 +349,10 @@ struct Followed {
     merged: Option<(std::time::Instant, Vec<MergeRequest>)>,
     /// Numbers of the open ones last time: one gone was merged or closed.
     open: Vec<u64>,
+    /// What each open one's description declares it waits for (`mr_deps::declared`), as of its
+    /// `updatedAt`: a description is read again only once its pull request changed, not at each
+    /// cycle (up to 100 of them, every 15 s).
+    declared: HashMap<u64, (DateTime<Utc>, Vec<MrBlocker>)>,
 }
 
 /// What a cycle reads of a repository.
@@ -375,6 +380,15 @@ impl Followed {
             self.merged = Some((std::time::Instant::now(), merged));
         }
         self.open = numbers;
+        let unread = self.unread(&open);
+        if !unread.is_empty() {
+            // Not read: those kept are shown as they were, and read again next cycle.
+            match bodies(owner, name, &unread).await {
+                Ok(read) => self.note_bodies(&open, &read),
+                Err(e) => tracing::warn!("github: {}: descriptions unread (their « Depends on » lines): {e:#}", self.project),
+            }
+        }
+        self.declared.retain(|n, _| self.open.contains(n));
         let mut pending = Vec::new();
         let mut mrs: Vec<MergeRequest> = open
             .into_iter()
@@ -383,12 +397,29 @@ impl Followed {
                     pending.extend(queued(&c.commit, &self.repo, &format!("#{}", p.number)));
                 }
                 me.answer_for_teams(&mut p);
-                self.own(p)
+                let mut m = self.own(p);
+                m.blocked_by = self.declared.get(&m.iid).map(|(_, links)| links.clone()).unwrap_or_default();
+                m
             })
             .collect();
         let merged = self.merged.as_ref().map(|(_, m)| m.as_slice()).unwrap_or_default();
         mrs.extend(merged.iter().filter(|m| m.merged_at.is_some_and(|at| at >= since)).cloned());
         Ok(Read { mrs, pending, quota })
+    }
+
+    /// The open pull requests whose description is to be read: new, or changed since.
+    fn unread(&self, open: &[GqlPr]) -> Vec<u64> {
+        open.iter().filter(|p| self.declared.get(&p.number).is_none_or(|(at, _)| *at != p.updated_at)).map(|p| p.number).collect()
+    }
+
+    /// The descriptions read (`bodies`), each as of its pull request's `updatedAt`; one GitHub
+    /// did not give (gone meanwhile), as declaring nothing.
+    fn note_bodies(&mut self, open: &[GqlPr], read: &HashMap<u64, String>) {
+        let unread = self.unread(open);
+        for p in open.iter().filter(|p| unread.contains(&p.number)) {
+            let links = read.get(&p.number).map(|b| prism_core::mr_deps::declared(b)).unwrap_or_default();
+            self.declared.insert(p.number, (p.updated_at, links));
+        }
     }
 
     /// As on GitLab: the primary repository's carry neither repository nor project.
@@ -422,6 +453,41 @@ async fn pages(owner: &str, name: &str, state: &'static str, since: DateTime<Utc
         }
     }
     Ok((prs, quota))
+}
+
+/// Descriptions per query: as many as the open pull requests read (`PAGES` × `PAGE`).
+const BODIES: usize = 100;
+
+/// The descriptions of pull requests `numbers`, by number: one query for them all, an alias each.
+/// As GitLab's MR dependencies, read with the MRs, are not: GitHub has none, only these lines.
+async fn bodies(owner: &str, name: &str, numbers: &[u64]) -> Result<HashMap<u64, String>> {
+    let mut out = HashMap::new();
+    for some in numbers.chunks(BODIES) {
+        let data: BodiesData = graphql(&bodies_query(some), &[("owner", owner.into()), ("name", name.into())]).await?;
+        out.extend(read_bodies(data));
+    }
+    Ok(out)
+}
+
+/// `p12: pullRequest(number: 12) { body }`, for each one.
+fn bodies_query(numbers: &[u64]) -> String {
+    let fields: String = numbers.iter().map(|n| format!(" p{n}: pullRequest(number: {n}) {{ body }}")).collect();
+    format!("query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{fields} }} }}")
+}
+
+#[derive(Deserialize)]
+struct BodiesData {
+    repository: Option<HashMap<String, Option<BodyOf>>>,
+}
+
+#[derive(Deserialize)]
+struct BodyOf {
+    body: Option<String>,
+}
+
+/// By number, the descriptions an answer of `bodies_query` gives.
+fn read_bodies(data: BodiesData) -> impl Iterator<Item = (u64, String)> {
+    data.repository.unwrap_or_default().into_iter().filter_map(|(alias, pr)| Some((alias.strip_prefix('p')?.parse().ok()?, pr?.body.unwrap_or_default())))
 }
 
 /// Who `gh` answers for, and the teams they belong to (`org/team`): a review asked of one of
@@ -786,15 +852,14 @@ struct GqlPr {
     is_draft: bool,
     url: String,
     head_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: Option<String>,
     base_ref_name: String,
     #[serde(default)]
     created_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
     merged_at: Option<DateTime<Utc>>,
     state: String,
-    /// Its description (open PRs only): the PRs it declares it waits for.
-    #[serde(default)]
-    body: Option<String>,
     author: Option<Actor>,
     assignees: Nodes<Login>,
     review_requests: Nodes<ReviewRequest>,
@@ -943,7 +1008,9 @@ impl From<GqlPr> for MergeRequest {
             created_at: p.created_at,
             updated_at: p.updated_at,
             merged_at: p.merged_at,
-            blocked_by: p.body.as_deref().map(prism_core::mr_deps::declared).unwrap_or_default(),
+            head_sha: p.head_ref_oid,
+            // Its description's « Depends on » lines, read apart (`Followed::declared`).
+            blocked_by: Vec::new(),
         }
     }
 }
@@ -1258,6 +1325,30 @@ mod tests {
         assert_eq!(p.stages.iter().map(|s| (s.name.as_str(), s.status.name(), s.jobs, s.finished)).collect::<Vec<_>>(), [("CI", "failed", 2, 1), ("statuses", "success", 1, 1)]);
     }
 
+    /// A pull request's description is read when it is new or changed (its `updatedAt`), not at
+    /// each cycle; its « Depends on » lines kept meanwhile; GitHub's answer read by alias.
+    #[test]
+    fn descriptions_are_read_once_per_change() {
+        let pr = |n: u64, at: &str| serde_json::from_str::<GqlPr>(&PR.replace(r#""number": 7"#, &format!(r#""number": {n}"#)).replace("2026-10-09T10:00:00Z", at)).unwrap();
+        let mut f = Followed::default();
+        let open = [pr(7, "2026-10-09T10:00:00Z"), pr(8, "2026-10-09T10:00:00Z")];
+        assert_eq!(f.unread(&open), [7, 8]);
+        assert_eq!(bodies_query(&[7, 8]), "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { p7: pullRequest(number: 7) { body } p8: pullRequest(number: 8) { body } } }");
+        let answer: BodiesData = serde_json::from_str(r#"{ "repository": { "p7": { "body": "Adds it.\n\nDepends on #8, o/web#3" }, "p8": { "body": null }, "p9": null } }"#).unwrap();
+        let read: HashMap<u64, String> = read_bodies(answer).collect();
+        assert_eq!(read.len(), 2, "one gone is not there");
+        f.note_bodies(&open, &read);
+        let declared = |f: &Followed, n: u64| f.declared[&n].1.iter().map(|l| (l.project.clone(), l.iid)).collect::<Vec<_>>();
+        assert_eq!(declared(&f, 7), [(String::new(), 8), ("o/web".into(), 3)]);
+        assert!(declared(&f, 8).is_empty());
+        assert!(f.unread(&open).is_empty(), "unchanged: not read again");
+        // #8 changed (its description edited): only it is read again; the others keep theirs.
+        let open = [pr(7, "2026-10-09T10:00:00Z"), pr(8, "2026-10-09T11:00:00Z")];
+        assert_eq!(f.unread(&open), [8]);
+        f.note_bodies(&open, &HashMap::from([(8, "Blocked by #7".to_string())]));
+        assert_eq!((declared(&f, 7).len(), declared(&f, 8)), (2, vec![(String::new(), 7)]));
+    }
+
     /// Against GitHub itself: a list of followed branches, a name, a pattern and the default
     /// branch in one query; a missing name reported.
     #[tokio::test]
@@ -1278,7 +1369,7 @@ mod tests {
     async fn reads_a_public_repository() {
         let mut me = Identity::default();
         me.refresh().await;
-        let mut followed = Followed { repo: None, project: "cli/cli".into(), merged: None, open: Vec::new() };
+        let mut followed = Followed { project: "cli/cli".into(), ..Default::default() };
         let read = followed.read(Utc::now() - chrono::Duration::days(7), &me).await.unwrap();
         let mrs = read.mrs;
         assert!(me.login.is_some() && mrs.iter().any(|m| m.state == MrState::Opened) && mrs.iter().any(|m| m.state == MrState::Merged));

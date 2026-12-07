@@ -9,16 +9,23 @@
 //! - **Events** (`translate`): `SessionStart`, `PreInvocation` / `PostInvocation` (each model
 //!   call), `PreToolUse` / `PostToolUse`, `Stop`; in camelCase (`conversationId`, `toolCall`),
 //!   put here in Claude Code's words for `prism hook`. No event says a permission is asked nor
-//!   that Esc interrupted the turn: both are read off its screen (`screen`, `apply_screens`) and
+//!   that Esc interrupted the turn: both are read off its screen (`screen`, `Watch`) and
 //!   written to its log as a hook would.
 //! - **Answers**: an empty output leaves agy to decide (`{}` refuses the tool).
-//! - **Status line**: its `statusLine` command is handed, at each refresh, its context window
-//!   and its plan's quota, which no hook nor file of its tells. Prism gives its agents its own
-//!   (`--settings`, `settings_json`) — `prism hook` again, which tells it by its words (`is_status`)
-//!   and writes the context to the agent's log and the quota to the usage cache (`status_line`).
-//!   It replaces, in Prism's agents only, a status line of your own.
+//! - **Status line**: its `statusLine` command is handed, at each refresh (many times a second
+//!   while it works), its context window and its plan's quota, which no hook nor file of its
+//!   tells. Prism gives its agents its own (`--settings`, `settings_json`): a small script
+//!   (`STATUS_SCRIPT`) that leaves what it is told in the agent's events folder and shows the
+//!   text Prism last made of it, without starting Prism. Prism reads it at its next refresh
+//!   (`read_status`): the context to the agent's log, the quota to the usage cache, the text for
+//!   the script. It replaces, in Prism's agents only, a status line of your own.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant, SystemTime},
+};
 
 use serde_json::{json, Value};
 
@@ -149,7 +156,7 @@ pub fn transcript_of(conversation: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The kind of API error (`hook::ERROR_KINDS`) that ended its turn: only when its reason says an
+/// The kind of API error (`prism_core::state::ERROR_KINDS`) that ended its turn: only when its reason says an
 /// error did (`error`, `ERROR`), not a turn cancelled or ended with a message; from its message,
 /// status codes matched as whole words. `None`: it ended well.
 fn failure(reason: Option<&str>, error: Option<&str>) -> Option<&'static str> {
@@ -234,10 +241,67 @@ pub fn write_plugin(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Its status line's script (`<work>/bin/agy-status`, `write_status_script`), run by agy at each
+/// refresh: it leaves what agy tells it in the agent's events folder, whole (written beside, then
+/// renamed), for Prism's next refresh (`read_status`), and shows the text Prism last made of it.
+/// No Prism started for it. Prism's Antigravity CLI agents only (`PRISM_CLI`), their id checked
+/// as Prism checks it (`valid_agent`): it names the files.
+pub const STATUS_SCRIPT: &str = r#"#!/bin/sh
+# Prism: the status line of the Antigravity CLI agents Prism launched. What agy tells it is left
+# for Prism to read; the text Prism made of it is shown.
+[ "$PRISM_CLI" = antigravity ] && [ -n "$PRISM_EVENTS" ] || exit 0
+case $PRISM_AGENT in ''|*[!0-9a-fA-F-]*) exit 0 ;; esac
+umask 077
+mkdir -p "$PRISM_EVENTS" || exit 0
+t="$PRISM_EVENTS/.$PRISM_AGENT.agy-status.$$"
+if cat > "$t"; then mv -f "$t" "$PRISM_EVENTS/$PRISM_AGENT.agy-status"; else rm -f "$t"; fi
+cat "$PRISM_EVENTS/$PRISM_AGENT.agy-line" 2>/dev/null
+exit 0
+"#;
+
+/// The agent's id names its files: a UUID's characters only (as `hook` checks a session's).
+fn valid_agent(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// The agent `id`'s status line files in the events folder: what agy told it (`STATUS_SCRIPT`),
+/// the text Prism made of it for the script to show.
+fn status_files(events: &Path, id: &str) -> (PathBuf, PathBuf) {
+    (events.join(format!("{id}.agy-status")), events.join(format!("{id}.agy-line")))
+}
+
+/// Writes its status line's script into the data folder `work` when it differs (owner-only,
+/// beside it first: an agent running it meanwhile never reads half of it). Its path.
+pub(crate) fn write_status_script(work: &Path) -> std::io::Result<PathBuf> {
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+    let dir = work.join("bin");
+    let script = dir.join("agy-status");
+    if std::fs::read_to_string(&script).is_ok_and(|t| t == STATUS_SCRIPT) {
+        return Ok(script);
+    }
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join(format!("agy-status.{}.{}.tmp", std::process::id(), NEXT_TMP.fetch_add(1, Ordering::Relaxed)));
+    let written = std::fs::write(&tmp, STATUS_SCRIPT).and_then(|()| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+        }
+        std::fs::rename(&tmp, &script)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map(|()| script)
+}
+
 /// The settings Prism's agents are launched with (`--settings <file>`, for their session only):
-/// its status line, through `command` (`prism hook`, as Codex's hooks).
-pub fn settings_json(command: &str) -> Value {
-    json!({ "statusLine": { "type": "command", "command": command } })
+/// its status line, through its script (`STATUS_SCRIPT`, written into `work`); without a POSIX
+/// shell (Windows), through `prism hook` (`hook`, its command), which hands it over the same way
+/// (`hand_over`).
+pub fn settings_json(work: &Path, hook: &str) -> std::io::Result<Value> {
+    let command = if cfg!(windows) { hook.to_string() } else { crate::hook::quote(&write_status_script(work)?.display().to_string()) };
+    Ok(json!({ "statusLine": { "type": "command", "command": command } }))
 }
 
 /// The JSON is its status line's (`statusLine`), not a hook's event.
@@ -262,28 +326,91 @@ fn status_text(v: &Value) -> String {
     [model.map(String::from), context, five].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-/// Its status line `v`, for the agent `agent` of the data folder `work`: its context written to
-/// the agent's log when it changed (a `Context` line, as Command Code's mod writes), its quota to
-/// the usage cache; the text to show.
-pub fn status_line(work: &Path, agent: Option<&str>, v: &Value) -> String {
-    if let Some(agent) = agent.filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-        && let Some(context) = context_of(v)
-    {
-        let events = work.join("events");
-        // The last one written: its status line refreshes many times a second while it works.
-        let seen = events.join(format!("{agent}.agy-context"));
-        if std::fs::read_to_string(&seen).ok().and_then(|s| s.trim().parse::<u64>().ok()) != Some(context.used) {
-            let model = v.pointer("/model/id").and_then(Value::as_str).map(String::from);
-            let line = crate::hook::Line { t: chrono::Utc::now().timestamp_millis(), event: "Context".into(), context: Some(context), model, ..Default::default() };
-            if crate::hook::append(&events, agent, &line).is_ok() {
-                let _ = std::fs::write(&seen, context.used.to_string());
-            }
+/// Its status line `raw` (`v`, read) handed to Prism by `prism hook`, where its script does not run
+/// (`settings_json`, a settings file written before it): left as the script leaves it, for the
+/// agent `agent` of the events folder `events`; the text to show, made at once.
+pub fn hand_over(events: &Path, agent: Option<&str>, raw: &str, v: &Value) -> String {
+    if let Some(agent) = agent.filter(|a| valid_agent(a)) {
+        // Not left: its context waits for the next one, its text is shown all the same.
+        let _ = std::fs::create_dir_all(events).and_then(|()| prism_base::files::write_private(&status_files(events, agent).0, raw));
+    }
+    status_text(v)
+}
+
+/// A status line's file read at most: its JSON is a few KB.
+const STATUS_MAX: u64 = 1 << 20;
+
+/// What Prism keeps of an agent's status line between two refreshes (`read_status`).
+#[derive(Default)]
+struct StatusSeen {
+    /// Its file as last read: when it was written, its length.
+    stamp: Option<(Option<SystemTime>, u64)>,
+    /// The context last written to its log (`None`: not read yet since Prism started, its log
+    /// asked first, `logged_context`).
+    context: Option<u64>,
+    /// The text last left for its script.
+    text: Option<String>,
+}
+
+/// The agent `id`'s status line, as its script left it, when it changed since last read (`seen`):
+/// its context written to its log when it changed (a `Context` line, as Command Code's mod
+/// writes), its quota to the usage cache, the text to show left for the script (`STATUS_SCRIPT`).
+fn read_status(events: &Path, id: &str, seen: &mut StatusSeen) {
+    let (status, line) = status_files(events, id);
+    let Ok(meta) = std::fs::metadata(&status) else { return };
+    let stamp = (meta.modified().ok(), meta.len());
+    if seen.stamp == Some(stamp) {
+        return;
+    }
+    seen.stamp = Some(stamp);
+    let mut raw = Vec::new();
+    let read = std::fs::File::open(&status).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, STATUS_MAX), &mut raw));
+    let Some(v) = read.ok().and_then(|_| serde_json::from_slice::<Value>(&raw).ok()).filter(is_status) else { return };
+    if seen.context.is_none() {
+        seen.context = logged_context(events, id);
+    }
+    if let Some(context) = context_of(&v).filter(|c| seen.context != Some(c.used)) {
+        let model = v.pointer("/model/id").and_then(Value::as_str).map(String::from);
+        let line = crate::hook::Line { t: chrono::Utc::now().timestamp_millis(), event: "Context".into(), context: Some(context), model, ..Default::default() };
+        match crate::hook::append(events, id, &line) {
+            Ok(()) => seen.context = Some(context.used),
+            Err(e) => tracing::warn!("agents: {id}: its context not logged: {e}"),
         }
     }
     if let Some(quota) = v.get("quota").filter(|q| q.is_object()) {
         prism_collectors::usage::antigravity::save(quota);
     }
-    status_text(v)
+    let text = status_text(&v);
+    if seen.text.as_deref() != Some(text.as_str()) {
+        match prism_base::files::write_private(&line, format!("{text}\n")) {
+            Ok(()) => seen.text = Some(text),
+            Err(e) => tracing::warn!("agents: {id}: its status line's text not written: {e}"),
+        }
+    }
+}
+
+/// The log's end read for its last `Context` line: at most this much.
+const LOG_TAIL: u64 = 64 << 10;
+
+/// The context the agent `id`'s log last says (its last `Context` line, near its end): written
+/// before Prism restarted, not written again.
+fn logged_context(events: &Path, id: &str) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(events.join(format!("{id}.jsonl"))).ok()?;
+    let start = f.metadata().ok()?.len().saturating_sub(LOG_TAIL);
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    tail.split(|b| *b == b'\n').rev().filter_map(|l| serde_json::from_slice::<crate::hook::Line>(l).ok()).find(|l| l.event == "Context").and_then(|l| l.context).map(|c| c.used)
+}
+
+/// The agent `id` closed: its status line's files removed (and the context's mark Prism kept
+/// before them, `.agy-context`).
+pub(crate) fn forget(events: &Path, id: &str) {
+    let (status, line) = status_files(events, id);
+    for file in [status, line, events.join(format!("{id}.agy-context"))] {
+        let _ = std::fs::remove_file(file);
+    }
 }
 
 /// What agy shows on its screen that its hooks do not say.
@@ -341,81 +468,99 @@ pub fn screen(text: &str) -> Screen {
 
 /// Its screen is read while it works, waits on a permission read there, or works in the background
 /// (it may go on, and ask, with no event).
-pub fn watched(a: &crate::state::Agent) -> bool {
+fn watched(a: &crate::state::Agent) -> bool {
     use crate::state::{AgentState, SessionStatus};
     a.provider == crate::provider::Provider::Antigravity && a.state == AgentState::Running && matches!(a.status, SessionStatus::Running | SessionStatus::WaitingTool | SessionStatus::Background)
 }
 
 /// How long its prompt is seen back, its hooks saying nothing, before its turn is taken for over:
 /// its `Stop` comes within moments of a turn's end, none after Esc.
-const IDLE_FOR: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Since when each agent's prompt is seen back while its log says it works.
-static IDLE_SINCE: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
+const IDLE_FOR: Duration = Duration::from_secs(3);
 
 /// How long its menu, seen again after Prism answered it, is taken for the one answered: agy may
 /// not have redrawn its screen yet.
-const ANSWER_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+const ANSWER_SHOWN_FOR: Duration = Duration::from_secs(2);
 
-/// When Prism last answered each agent's permission (`answered`).
-static ANSWERED: std::sync::Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
-
-/// Prism just answered the agent `id`'s permission (Allow, a key typed from its terminal view):
-/// its menu, still on the screen for a moment, is no new request.
-pub fn answered(id: &str) {
-    ANSWERED.lock().unwrap().get_or_insert_default().insert(id.to_string(), std::time::Instant::now());
+/// What Prism keeps of each of its Antigravity CLI agents between two refreshes (`CliWatch`,
+/// owned by the agents' state).
+#[derive(Default)]
+pub(crate) struct Watch {
+    /// Since when its prompt is seen back while its log says it works.
+    idle_since: HashMap<String, Instant>,
+    /// When Prism last answered its permission (`answered`).
+    answered: HashMap<String, Instant>,
+    /// Its status line as last read (`read_status`).
+    status: HashMap<String, StatusSeen>,
 }
 
-/// What the screens of Antigravity CLI's agents (`screens`, those read) say that their hooks do
-/// not, written to their logs as Claude Code's hooks would (where it stays, and the rest follows:
-/// Allow, its alerts): a permission asked (`PermissionRequest`), then answered in its terminal
-/// (`PermissionReplied`: its menu gone, working again or its prompt back); its turn ended by Esc, its
-/// prompt back for a while (`Interrupt`, as Codex's) — not in the background, where its prompt is
-/// back too. Its menu seen again just after Prism answered it is the one answered (`answered`).
-pub fn apply_screens(events: &Path, list: &mut [crate::state::Agent], screens: &std::collections::HashMap<String, String>) {
-    use crate::state::SessionStatus;
-    let mut since = IDLE_SINCE.lock().unwrap();
-    let since = since.get_or_insert_default();
-    since.retain(|id, _| list.iter().any(|a| a.id == *id && watched(a)));
-    let log = |id: &str, line: crate::hook::Line| {
-        if let Err(e) = crate::hook::append(events, id, &line) {
-            tracing::warn!("agents: {id}: {} not logged: {e}", line.event);
+impl crate::status::CliWatch for Watch {
+    fn watched(&self, a: &crate::state::Agent) -> bool {
+        watched(a)
+    }
+
+    /// Its agents' status lines, each one's as its script last left it (`read_status`).
+    fn before_logs(&mut self, events: &Path, records: &[crate::registry::Record]) {
+        let mine = |r: &&crate::registry::Record| r.provider == crate::provider::Provider::Antigravity;
+        self.status.retain(|id, _| records.iter().filter(mine).any(|r| r.id == *id));
+        for r in records.iter().filter(mine) {
+            read_status(events, &r.id, self.status.entry(r.id.clone()).or_default());
         }
-    };
-    let mut answered = ANSWERED.lock().unwrap();
-    let answered = answered.get_or_insert_default();
-    answered.retain(|_, at| at.elapsed() < ANSWER_SHOWN_FOR);
-    for a in list.iter_mut().filter(|a| watched(a)) {
-        let Some(text) = screens.get(&a.id) else { continue };
-        if answered.contains_key(&a.id) && matches!(screen(text), Screen::Permission { .. }) {
-            continue;
-        }
-        if let Some(line) = apply_screen(text, &mut a.status, &mut a.needs_action, since.get(&a.id).copied()) {
-            log(&a.id, line);
-        }
-        match screen(text) {
-            Screen::Idle if a.status == SessionStatus::Running => {
-                since.entry(a.id.clone()).or_insert_with(std::time::Instant::now);
-            }
-            _ => {
-                since.remove(&a.id);
+    }
+
+    /// What the screens of its agents say that their hooks do not, written to their logs as Claude
+    /// Code's hooks would (where it stays, and the rest follows: Allow, its alerts): a permission
+    /// asked (`PermissionRequest`), then answered in its terminal (`PermissionReplied`: its menu
+    /// gone, working again or its prompt back); its turn ended by Esc, its prompt back for a while
+    /// (`Interrupt`, as Codex's) — not in the background, where its prompt is back too.
+    fn apply(&mut self, events: &Path, list: &mut [crate::state::Agent], screens: &HashMap<String, String>) {
+        self.idle_since.retain(|id, _| list.iter().any(|a| a.id == *id && watched(a)));
+        self.answered.retain(|_, at| at.elapsed() < ANSWER_SHOWN_FOR);
+        for a in list.iter_mut().filter(|a| watched(a)) {
+            let Some(text) = screens.get(&a.id) else { continue };
+            if let Some(line) = self.apply_one(&a.id, text, &mut a.status, &mut a.needs_action)
+                && let Err(e) = crate::hook::append(events, &a.id, &line)
+            {
+                tracing::warn!("agents: {}: {} not logged: {e}", a.id, line.event);
             }
         }
+    }
+
+    /// Its menu, still on the screen for a moment, is no new request.
+    fn answered(&mut self, id: &str) {
+        self.answered.insert(id.to_string(), Instant::now());
+    }
+}
+
+impl Watch {
+    /// One agent's screen `text` applied to its `status` and `needs_action` (`apply_screen`), what
+    /// Prism keeps of it brought up to date. Its menu seen again just after Prism answered it is
+    /// the one answered. The line to write to its log, if any.
+    fn apply_one(&mut self, id: &str, text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>) -> Option<crate::hook::Line> {
+        let seen = screen(text);
+        let permission = matches!(seen, Screen::Permission { .. });
+        if permission && self.answered.get(id).is_some_and(|at| at.elapsed() < ANSWER_SHOWN_FOR) {
+            return None;
+        }
+        let line = apply_screen(text, status, needs_action, self.idle_since.get(id).copied());
+        if seen == Screen::Idle && *status == crate::state::SessionStatus::Running {
+            self.idle_since.entry(id.to_string()).or_insert_with(Instant::now);
+        } else {
+            self.idle_since.remove(id);
+        }
+        line
     }
 }
 
 /// One agent's screen `text` applied to its `status` and `needs_action`; `idle_since`: since when
 /// its prompt is seen back. The line to write to its log, if any.
-fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>, idle_since: Option<std::time::Instant>) -> Option<crate::hook::Line> {
+fn apply_screen(text: &str, status: &mut crate::state::SessionStatus, needs_action: &mut Option<String>, idle_since: Option<Instant>) -> Option<crate::hook::Line> {
     use crate::state::SessionStatus;
     let t = chrono::Utc::now().timestamp_millis();
     match screen(text) {
+        // Shown at once as its log line will say it (`PermissionRequest`, `status.rs`).
         Screen::Permission { what } if *status != SessionStatus::WaitingTool => {
             let tool = if text.contains("Run this command?") { "Bash" } else { "a tool" };
-            *needs_action = Some(match &what {
-                Some(w) => format!("Allow {tool}: {w}"),
-                None => format!("Allow {tool}"),
-            });
+            *needs_action = Some(crate::status::allow_text(Some(tool), what.as_deref()));
             *status = SessionStatus::WaitingTool;
             Some(crate::hook::Line { t, event: "PermissionRequest".into(), tool: Some(tool.into()), what, ..Default::default() })
         }
@@ -548,6 +693,26 @@ mod tests {
         assert_eq!(status, SessionStatus::NeedsYou);
     }
 
+    /// What Prism keeps of each agent: its menu seen again just after Prism answered it is the one
+    /// answered; its prompt back is counted from when it was first seen.
+    #[test]
+    fn keeps_what_it_saw_of_each_agent() {
+        use crate::{state::SessionStatus, status::CliWatch};
+        let mut watch = Watch::default();
+        let (mut status, mut needs) = (SessionStatus::Running, None);
+        watch.answered("a1");
+        assert!(watch.apply_one("a1", PERMISSION, &mut status, &mut needs).is_none(), "the menu just answered");
+        assert_eq!((status, needs.as_deref()), (SessionStatus::Running, None));
+        assert_eq!(watch.apply_one("a2", PERMISSION, &mut status, &mut needs).unwrap().event, "PermissionRequest", "another agent's");
+        assert_eq!(needs.as_deref(), Some("Allow Bash: mkdir -p sub && mv hello.txt sub/"));
+        let (mut status, mut needs) = (SessionStatus::Running, None);
+        assert!(watch.apply_one("a3", IDLE, &mut status, &mut needs).is_none());
+        assert!(watch.idle_since.contains_key("a3"), "its prompt back, noted");
+        watch.idle_since.insert("a3".into(), Instant::now() - IDLE_FOR);
+        assert_eq!(watch.apply_one("a3", IDLE, &mut status, &mut needs).unwrap().event, "Interrupt");
+        assert!(!watch.idle_since.contains_key("a3"), "no longer working: forgotten");
+    }
+
     fn status(used_percentage: f64) -> Value {
         json!({
             "product": "antigravity", "agent_state": "idle",
@@ -557,22 +722,55 @@ mod tests {
         })
     }
 
+    /// Its status line, many times a second: its script leaves what agy tells it for Prism and
+    /// shows the text Prism made of it; Prism's refresh logs its context when it changed.
+    #[cfg(unix)]
     #[test]
-    fn its_status_line_tells_its_context_once() {
+    fn its_status_line_goes_through_a_file() {
+        use std::io::Write as _;
         assert!(is_status(&status(1.0)) && !is_status(&json!({ "hookEventName": "Stop", "conversationId": "c" })));
         let work = std::env::temp_dir().join(format!("prism-agy-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let script = write_status_script(&work).unwrap();
+        assert_eq!(write_status_script(&work).unwrap(), script);
+        assert_eq!(settings_json(&work, "prism hook").unwrap()["statusLine"]["command"], crate::hook::quote(&script.display().to_string()));
+        let events = work.join("events");
+        let run = |agent: &str, cli: &str, v: &Value| -> String {
+            let pipe = std::process::Stdio::piped;
+            let mut child = std::process::Command::new(&script).env("PRISM_CLI", cli).env("PRISM_AGENT", agent).env("PRISM_EVENTS", &events).stdin(pipe()).stdout(pipe()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(v.to_string().as_bytes()).unwrap();
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
         let agent = "1baa9fd3-0223";
-        assert_eq!(status_line(&work, Some(agent), &status(1.3149261474609375)), "Gemini 4 Neon (High) · 1% context");
-        status_line(&work, Some(agent), &status(1.3149261474609375));
-        status_line(&work, Some(agent), &status(2.0));
-        status_line(&work, Some("../x"), &status(3.0));
-        let log = std::fs::read_to_string(work.join("events").join(format!("{agent}.jsonl"))).unwrap();
+        assert_eq!(run(agent, CLI, &status(1.3149261474609375)), "", "nothing made of it yet");
+        let mut seen = StatusSeen::default();
+        read_status(&events, agent, &mut seen);
+        read_status(&events, agent, &mut seen);
+        assert_eq!(run(agent, CLI, &status(2.0)), "Gemini 4 Neon (High) · 1% context\n");
+        read_status(&events, agent, &mut seen);
+        assert_eq!(run(agent, CLI, &status(2.0)), "Gemini 4 Neon (High) · 2% context\n");
+        read_status(&events, agent, &mut seen);
+        let log = std::fs::read_to_string(events.join(format!("{agent}.jsonl"))).unwrap();
         let lines: Vec<crate::hook::Line> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines.len(), 2, "written when it changed only: {log}");
+        // Prism restarted: what its log last says is not written again.
+        read_status(&events, agent, &mut StatusSeen::default());
+        assert_eq!(std::fs::read_to_string(events.join(format!("{agent}.jsonl"))).unwrap(), log, "not again after a restart");
         assert_eq!(lines[0].event, "Context");
         assert_eq!(lines[0].context, Some(crate::context::ContextUse { used: 13788, size: Some(1_048_576) }));
         assert_eq!(lines[0].model.as_deref(), Some("Gemini 4 Neon (High)"));
         assert!(!log.contains("secret"));
+        // Not one of Prism's Antigravity CLI agents, or an id that is no id: nothing left.
+        assert_eq!(run("../x", CLI, &status(3.0)), "");
+        assert_eq!(run("2c0ffee0-0001", "claude", &status(3.0)), "");
+        assert!(!work.join("x.agy-status").exists() && !events.join("2c0ffee0-0001.agy-status").exists());
+        // `prism hook`'s way, where the script does not run: the same file, its text at once.
+        let other = "5e1f-0002";
+        assert_eq!(hand_over(&events, Some(other), &status(3.0).to_string(), &status(3.0)), "Gemini 4 Neon (High) · 3% context");
+        read_status(&events, other, &mut StatusSeen::default());
+        assert_eq!(std::fs::read_to_string(events.join(format!("{other}.agy-line"))).unwrap(), "Gemini 4 Neon (High) · 3% context\n");
+        forget(&events, agent);
+        assert!(!events.join(format!("{agent}.agy-status")).exists() && !events.join(format!("{agent}.agy-line")).exists());
         let _ = std::fs::remove_dir_all(&work);
     }
 

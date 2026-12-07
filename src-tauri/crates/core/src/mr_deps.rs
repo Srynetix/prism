@@ -125,14 +125,30 @@ pub fn compute(s: &Snapshot) -> Vec<MrDep> {
             }
         }
     }
+    let naming = naming(&mrs);
     for m in &open {
         for id in &m.tickets {
             let Some(t) = tickets.get(&id.to_lowercase()) else { continue };
             for d in t.waiting_on.iter().filter(|d| !d.id.is_empty()) {
-                let wanted = d.id.to_lowercase();
-                for o in mrs.iter().filter(|o| o.tickets.iter().any(|x| x.to_lowercase() == wanted) && !o.tickets.iter().any(|x| x.eq_ignore_ascii_case(id))) {
+                for o in naming.get(&d.id.to_lowercase()).into_iter().flatten().filter(|o| !o.tickets.iter().any(|x| x.eq_ignore_ascii_case(id))) {
                     add(m, o, DepVia::Ticket, &mut out);
                 }
+            }
+        }
+    }
+    out
+}
+
+/// The MRs naming each ticket (its id in lower case), each once, in their order: read once, not
+/// for every blocker of every open MR.
+fn naming<'a>(mrs: &[&'a MergeRequest]) -> HashMap<String, Vec<&'a MergeRequest>> {
+    let mut out: HashMap<String, Vec<&MergeRequest>> = HashMap::new();
+    for &o in mrs {
+        for x in &o.tickets {
+            let list = out.entry(x.to_lowercase()).or_default();
+            // The same ticket named twice (`ABC-1`, `abc-1`): the MR once.
+            if !list.last().is_some_and(|p| std::ptr::eq(*p, o)) {
+                list.push(o);
             }
         }
     }
@@ -211,5 +227,13 @@ mod tests {
         s.outside_sprint.tickets = vec![ticket("ABC-3", "ABC-1"), ticket("ABC-2", "ABC-9")];
         assert_eq!(pairs(&compute(&s)), [(412, 410, DepVia::Stacked, false), (88, 412, DepVia::Declared, false), (91, 405, DepVia::Ticket, true)]);
         assert!(compute(&s)[0].blocks() && !compute(&s)[2].blocks());
+        // The blocker named by two more MRs, one of them twice and in another case, one also
+        // naming the waiting ticket (the same work): each other one once, in their order.
+        let more = MergeRequest { tickets: vec!["abc-1".into(), "ABC-1".into()], ..mr(None, 420, "feat/auth-2", "main") };
+        let same = MergeRequest { tickets: vec!["ABC-1".into(), "abc-3".into()], ..mr(None, 421, "feat/both", "main") };
+        let last = MergeRequest { tickets: vec!["Abc-1".into()], ..mr(None, 422, "feat/auth-3", "main") };
+        s.merge_requests.extend([more, same, last]);
+        let tickets: Vec<_> = compute(&s).into_iter().filter(|d| d.via == DepVia::Ticket).map(|d| (d.iid, d.on_iid)).collect();
+        assert_eq!(tickets, [(91, 405), (91, 420), (91, 422), (421, 405), (421, 420), (421, 422)]);
     }
 }

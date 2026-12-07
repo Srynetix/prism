@@ -23,6 +23,9 @@ interface Entry<T> {
   loading: boolean
   /** The MR's `updated_at` at read time: re-read if the MR has moved since. */
   at: string
+  /** The MR's head when its data was read (the snapshot's): the commits a diff shows, which its
+   * drawer's Approve is for. Kept with its data while a newer one is read. */
+  head?: string | null
 }
 
 /** Per MR (`mrKey`). */
@@ -35,21 +38,22 @@ export const review = $state({
 /** The browser preview has no access to GitLab. */
 export const canReview = hasCore
 
-async function load<T>(store: Record<string, Entry<T>>, command: string, mr: MrRef, at: string, force: boolean) {
+async function load<T>(store: Record<string, Entry<T>>, command: string, mr: MrRef, at: string, force: boolean, head: string | null = null) {
   const key = mrKey(mr)
   const cur = store[key]
   if (!canReview() || cur?.loading || (!force && cur && cur.at === at && !cur.error)) return
-  store[key] = { data: cur?.data ?? null, error: null, loading: true, at }
+  store[key] = { data: cur?.data ?? null, error: null, loading: true, at, head: cur?.head }
   try {
     const data = await invoke<T>(command, mrArgs(mr))
-    store[key] = { data, error: null, loading: false, at }
+    store[key] = { data, error: null, loading: false, at, head }
   } catch (e) {
-    store[key] = { data: cur?.data ?? null, error: String(e), loading: false, at }
+    store[key] = { data: cur?.data ?? null, error: String(e), loading: false, at, head: cur?.head }
   }
 }
 
 export const loadDetail = (mr: MrRef, at: string, force = false) => load(review.detail, 'mr_detail', mr, at, force)
-export const loadDiff = (mr: MrRef, at: string, force = false) => load(review.diff, 'mr_diff', mr, at, force)
+/** Its diff; `head`, the MR's head now (the snapshot's), what the diff is said to show. */
+export const loadDiff = (mr: MrRef, at: string, force = false, head: string | null = null) => load(review.diff, 'mr_diff', mr, at, force, head)
 /** Its commits, newest first. */
 export const loadCommits = (mr: MrRef, at: string, force = false) => load(review.commits, 'mr_commits', mr, at, force)
 /** A file of the MR, whole, on its source branch: the Markdown preview of the diff. */
@@ -63,13 +67,15 @@ const approving = new Set<string>()
 /**
  * Approve, or withdraw my approval, from its drawer or its ⋯ menu; the snapshot follows on the Rust
  * side, the detail is re-read (the drawer's button reads it). Ignored while one is under way.
+ * `head`: the commit the approval is for, the diff its drawer showed (pushed since, the forge
+ * refuses it); none, the head Prism displays.
  */
-export async function approve(mr: MrRef, on: boolean, at: string) {
+export async function approve(mr: MrRef, on: boolean, at: string, head: string | null = null) {
   const key = mrKey(mr)
   if (approving.has(key)) return
   approving.add(key)
   try {
-    await invoke<void>('approve_mr', { ...mrArgs(mr), approve: on })
+    await invoke<void>('approve_mr', { ...mrArgs(mr), approve: on, head })
     await loadDetail(mr, at, true)
   } finally {
     approving.delete(key)

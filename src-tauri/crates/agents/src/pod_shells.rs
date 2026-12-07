@@ -26,23 +26,33 @@ impl PodRef {
         pod_owner(&self.context, &self.namespace, &self.pod, self.container.as_deref())
     }
 
-    /// `kubectl exec -it` into the pod. Names of Kubernetes objects only (no option slipped in);
-    /// the context as `--context=`, whatever its name.
-    fn argv(&self) -> Result<Vec<String>> {
-        let name = |what: &str, s: &str| {
-            let ok = !s.is_empty() && s.len() <= 253 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') && s.as_bytes()[0].is_ascii_alphanumeric();
-            if ok { Ok(()) } else { Err(anyhow::anyhow!("not a {what} name: {s}")) }
-        };
-        name("namespace", &self.namespace)?;
-        name("pod", &self.pod)?;
-        ensure!(!self.context.is_empty(), "no kube context");
-        let mut argv: Vec<String> = ["sh", "-c", WRAPPER, "kubectl"].map(String::from).into();
-        argv.extend([format!("--context={}", self.context), format!("--namespace={}", self.namespace), "exec".into(), "-it".into(), self.pod.clone()]);
-        if let Some(c) = &self.container {
-            name("container", c)?;
-            argv.push(format!("--container={c}"));
+    /// Its names, before they reach `kubectl` (its shells, its files): Kubernetes names only, no
+    /// option slipped in (`platform::kube_name`); the context any, given as `--context=`.
+    pub fn check(&self) -> Result<()> {
+        ensure!(!self.context.is_empty(), tr("no kube context"));
+        for name in [Some(&self.namespace), Some(&self.pod), self.container.as_ref()].into_iter().flatten() {
+            ensure!(platform::kube_name(name), tr!("{name}: not a Kubernetes name", name = name));
         }
-        argv.extend(["--".into(), "sh".into(), "-c".into(), IN_POD.into()]);
+        Ok(())
+    }
+
+    /// `kubectl`'s arguments that run a command in its container, up to `--` (the command follows);
+    /// `flags`: `-i` (its input open), `-it` (a terminal). Its names checked first (`check`).
+    pub fn kubectl_exec(&self, flags: Option<&str>) -> Vec<String> {
+        let mut args = vec![format!("--context={}", self.context), format!("--namespace={}", self.namespace), "exec".into()];
+        args.extend(flags.map(String::from));
+        args.push(self.pod.clone());
+        args.extend(self.container.as_ref().map(|c| format!("--container={c}")));
+        args.push("--".into());
+        args
+    }
+
+    /// `kubectl exec -it` into the pod, run by sh (`WRAPPER`).
+    fn argv(&self) -> Result<Vec<String>> {
+        self.check()?;
+        let mut argv: Vec<String> = ["sh", "-c", WRAPPER, "kubectl"].map(String::from).into();
+        argv.extend(self.kubectl_exec(Some("-it")));
+        argv.extend(["sh".into(), "-c".into(), IN_POD.into()]);
         Ok(argv)
     }
 

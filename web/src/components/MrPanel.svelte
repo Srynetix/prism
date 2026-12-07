@@ -124,12 +124,13 @@
     if (!m) return
     const ref = { iid: m.iid, repo: m.repo }
     const updated_at = m.updated_at
+    const head = m.head_sha ?? null
     const withDiff = tab === 'changes'
     const withCommits = tab === 'commits'
     // Loading reads and writes the store: untracked, otherwise an error would retrigger the read in a loop.
     untrack(() => {
       loadDetail(ref, updated_at)
-      if (withDiff) loadDiff(ref, updated_at)
+      if (withDiff) loadDiff(ref, updated_at, false, head)
       if (withCommits) loadCommits(ref, updated_at)
     })
   })
@@ -165,7 +166,8 @@
     approving = true
     approveError = null
     try {
-      await approve(m, !detail.data.user_has_approved, m.updated_at)
+      // For the diff it showed, when read: its head, not one pushed since.
+      await approve(m, !detail.data.user_has_approved, m.updated_at, diff?.data ? (diff.head ?? null) : null)
     } catch (e) {
       approveError = String(e)
     } finally {
@@ -238,7 +240,7 @@
   }
   const ref = $derived(mrView.ref)
   const size = $derived(phone ? 'full' : tab === 'changes' ? (full ? 'full' : 'xl') : 'm')
-  const retry = (load: typeof loadDetail) => () => m && load({ iid: m.iid, repo: m.repo }, m.updated_at, true)
+  const retry = (load: typeof loadDiff) => () => m && load({ iid: m.iid, repo: m.repo }, m.updated_at, true, m.head_sha ?? null)
   const TONE: Record<string, string> = { success: 'ok', failed: 'ko', running: 'run', pending: 'run', created: 'run' }
 
   /* ---------- The phone's action bar and sheet ---------- */

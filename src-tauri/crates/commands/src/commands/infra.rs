@@ -31,8 +31,15 @@ pub async fn pod_log(state: State<'_, AppState>, context: String, namespace: Str
 
 /// A pod Prism shows, in the Pods block or in an environment's namespace (the logs pane of either).
 fn pod_shown(state: &AppState, context: &str, namespace: &str, pod: &str) -> Result<(), String> {
-    let shown = state.hub.subscribe().borrow().pods.iter().any(|p| p.context == context && p.namespace == namespace && p.name == pod);
-    if !shown && !state.pod_logs().covers(context, namespace) {
+    let covered = state.pod_logs().covers(context, namespace);
+    pod_shown_in(&state.hub.subscribe().borrow(), covered, context, namespace, pod)
+}
+
+/// `pod_shown`, on a snapshot: one of its Pods block's, or in a namespace an environment covers
+/// (`covered`).
+fn pod_shown_in(snap: &crate::state::Snapshot, covered: bool, context: &str, namespace: &str, pod: &str) -> Result<(), String> {
+    let shown = snap.pods.iter().any(|p| p.context == context && p.namespace == namespace && p.name == pod);
+    if !shown && !covered {
         return Err(tr!("{context} / {namespace} is neither a followed pod nor an environment", context = context, namespace = namespace));
     }
     Ok(())
@@ -98,18 +105,26 @@ use prism_core::config::FileAccess;
 /// A container whose files may be reached: one Prism shows (the Docker block's, a pod of the Pods
 /// block or of an environment), its block's `files` letting it (`write`: files sent into it).
 fn files_container(state: &AppState, target: &ContainerRef, write: bool) -> Result<Container, String> {
+    let pod_files = state.hub.subscribe().borrow().pod_files;
+    let docker = |id: &str| crate::blocks::docker::files_target(id).map(|(context, _, access)| (context, access));
+    files_gate(target, write, docker, pod_files, |p| pod_shown(state, &p.context, &p.namespace, &p.pod))
+}
+
+/// What `files_container` decides, apart from where it reads it: `docker`, the Docker block's
+/// answer for a container (its context and `[docker] files`; refused when off or not one it
+/// shows); `pod_files`, `[clusters] files`; `pod_shown`, whether Prism shows the pod.
+fn files_gate(target: &ContainerRef, write: bool, docker: impl FnOnce(&str) -> anyhow::Result<(String, FileAccess)>, pod_files: FileAccess, pod_shown: impl FnOnce(&crate::agents::PodRef) -> Result<(), String>) -> Result<Container, String> {
     let (container, access) = match target {
         ContainerRef::Docker { id } => {
-            let (context, _, access) = crate::blocks::docker::files_target(id).map_err(|e| e.to_string())?;
+            let (context, access) = docker(id).map_err(|e| e.to_string())?;
             (Container::docker(&context, id).map_err(|e| e.to_string())?, access)
         }
-        ContainerRef::Pod { context, namespace, pod, container } => {
-            let access = state.hub.subscribe().borrow().pod_files;
-            if access == FileAccess::Off {
+        ContainerRef::Pod(pod) => {
+            if pod_files == FileAccess::Off {
                 return Err(tr("a pod's files are off ([clusters] files)").into());
             }
-            pod_shown(state, context, namespace, pod)?;
-            (Container::pod(context, namespace, pod, container.as_deref()).map_err(|e| e.to_string())?, access)
+            pod_shown(pod)?;
+            (Container::pod(pod.clone()).map_err(|e| e.to_string())?, pod_files)
         }
     };
     if write && access != FileAccess::Write {
@@ -156,7 +171,7 @@ pub async fn container_files_download(state: State<'_, AppState>, target: Contai
     static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let _turn = ONE.acquire().await.map_err(|e| e.to_string())?;
     let dest = state.agents.download_slot()?;
-    c.save(&path, dir, &dest, crate::agents::files::MAX_DOWNLOAD, crate::agents::files::create_private).await?;
+    c.save(&path, dir, &dest, crate::agents::files::MAX_DOWNLOAD, prism_base::files::create_private).await?;
     let base = path.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("root");
     let name = if dir { format!("{base}.tar.gz") } else { base.to_string() };
     Ok(crate::agents::files::Prepared { name, path: dest.display().to_string() })
@@ -226,4 +241,59 @@ pub fn vulnerabilities_rescan_image(project: String) {
         return;
     }
     crate::collectors::vulnerabilities::rescan_image(&project);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::PodRef;
+
+    /// A pod's files: `[clusters] files` off, read (its default) or write, and a pod Prism shows only.
+    #[test]
+    fn a_pod_s_files_follow_clusters_files() {
+        let hub = crate::state::Hub::new();
+        crate::demo::fill(&hub, chrono::Utc::now());
+        let snap = hub.subscribe().borrow().clone();
+        let p = &snap.pods[0];
+        let shown = PodRef { context: p.context.clone(), namespace: p.namespace.clone(), pod: p.name.clone(), container: None };
+        let gate = |target: &ContainerRef, write: bool, files: FileAccess| files_gate(target, write, |_| anyhow::bail!("not Docker"), files, |p| pod_shown_in(&snap, false, &p.context, &p.namespace, &p.pod));
+        let target = ContainerRef::Pod(shown.clone());
+        // Read: listed, shown, downloaded; nothing sent into it nor edited (upload, put, save).
+        assert_eq!(gate(&target, false, FileAccess::Read), Ok(Container::Pod(shown.clone())));
+        assert!(gate(&target, true, FileAccess::Read).unwrap_err().contains("[clusters] files"));
+        assert!(gate(&target, true, FileAccess::Write).is_ok());
+        assert!(gate(&target, false, FileAccess::Off).unwrap_err().contains("[clusters] files"));
+        // A pod Prism does not show, whatever `files`; one of a namespace an environment covers is.
+        let hidden = ContainerRef::Pod(PodRef { pod: "vault-0".into(), ..shown.clone() });
+        assert!(gate(&hidden, false, FileAccess::Write).unwrap_err().contains("neither a followed pod"));
+        assert!(pod_shown_in(&snap, true, &p.context, &p.namespace, "vault-0").is_ok());
+        // Shown, its names still checked before they reach kubectl.
+        assert!(files_gate(&ContainerRef::Pod(PodRef { container: Some("--all".into()), ..shown }), false, |_| anyhow::bail!("not Docker"), FileAccess::Write, |_| Ok(())).is_err());
+    }
+
+    /// A Docker container's files: what the Docker block says of it (`[docker] files`, a container
+    /// it shows), never `[clusters] files`.
+    #[test]
+    fn a_docker_container_s_files_follow_docker_files() {
+        let target = ContainerRef::Docker { id: "c1".into() };
+        let gate = |write: bool, block: anyhow::Result<FileAccess>| files_gate(&target, write, move |_| block.map(|a| ("orbstack".to_string(), a)), FileAccess::Write, |_| Err("not a pod".into()));
+        assert_eq!(gate(false, Ok(FileAccess::Read)), Ok(Container::docker("orbstack", "c1").unwrap()));
+        assert!(gate(true, Ok(FileAccess::Read)).unwrap_err().contains("[docker] files"));
+        assert!(gate(true, Ok(FileAccess::Write)).is_ok());
+        assert_eq!(gate(false, Err(anyhow::anyhow!("container c1 is not one Prism displays"))), Err("container c1 is not one Prism displays".to_string()));
+        let bad = ContainerRef::Docker { id: "-v".into() };
+        assert!(files_gate(&bad, false, |_| Ok((String::new(), FileAccess::Write)), FileAccess::Write, |_| Ok(())).is_err());
+    }
+
+    /// The commands that send files into a container or edit one ask the gate for writing; the
+    /// others, for reading.
+    #[test]
+    fn the_commands_that_write_ask_for_it() {
+        let code = include_str!("infra.rs");
+        let commands = [("container_files", false), ("container_file_text", false), ("container_files_export", false), ("container_files_download", false), ("container_files_upload", true), ("container_files_put", true), ("container_file_save", true)];
+        for (command, write) in commands {
+            let body = code.split(&format!("pub async fn {command}(")).nth(1).and_then(|b| b.split("\n}\n").next()).unwrap_or_default();
+            assert!(body.contains(&format!("files_container(&state, &target, {write})")), "{command}");
+        }
+    }
 }

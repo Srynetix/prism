@@ -81,8 +81,11 @@ export class ScrollAnchor<E> {
   }
 }
 
-/** The first of `items` (in order down the page) whose bottom is past `edge`: by halves. */
-export function firstBelow<T>(items: readonly T[], bottomOf: (t: T) => number, edge: number): T | null {
+/**
+ * The first of `items` (in order down the page) whose bottom is past `edge`: by halves. A live
+ * list (a table's `rows`) as well: read where it is, never copied.
+ */
+export function firstBelow<T>(items: ArrayLike<T>, bottomOf: (t: T) => number, edge: number): T | null {
   let lo = 0
   let hi = items.length
   while (lo < hi) {
@@ -94,21 +97,69 @@ export function firstBelow<T>(items: readonly T[], bottomOf: (t: T) => number, e
 }
 
 /**
+ * What `find` finds from a key (a file's table body from its section), kept: found again only once
+ * `valid` says it no longer holds (gone from the page) or it was dropped (the file resized).
+ */
+export function keptBy<K extends object, V>(find: (key: K) => V | null, valid: (value: V) => boolean) {
+  const kept = new WeakMap<K, V>()
+  return {
+    get(key: K): V | null {
+      const was = kept.get(key)
+      if (was !== undefined && valid(was)) return was
+      const now = find(key)
+      if (now === null) kept.delete(key)
+      else kept.set(key, now)
+      return now
+    },
+    drop: (key: K) => kept.delete(key),
+  }
+}
+
+/**
+ * `f`, run at most once per frame however often it is asked (`frame`: the next animation frame),
+ * or at once (`now`); `cancel` drops the one asked.
+ */
+export function perFrame(f: () => void, frame: (run: () => void) => number = requestAnimationFrame, drop: (id: number) => void = cancelAnimationFrame) {
+  let asked = 0
+  const run = () => {
+    asked = 0
+    f()
+  }
+  return {
+    ask() {
+      if (!asked) asked = frame(run)
+    },
+    now() {
+      this.cancel()
+      f()
+    },
+    cancel() {
+      if (asked) drop(asked)
+      asked = 0
+    },
+  }
+}
+
+/**
  * Holds `area`'s scroll (a scrolling element, or the page's) over the blocks observed: notes at
  * each scroll, holds at each change of their size. Always by hand, the engine's own anchoring
  * (`overflow-anchor`) turned off in the area: WebKit has one now, but over sticky headers (a diff's
  * file headers) it picks one stuck at the top as its anchor, and any layout below moves the scroll
  * by that header's offset: a scroll up pulled back down at each file drawn.
+ * A scroll is noted once per frame, before the frame's layout and its observer (scroll events,
+ * then animation frames, then resize observers): one note for the many scroll events of a frame.
+ * `above`, when the blocks' order is known (an index), spares a walk of the page for each one.
  */
-export function holdScroll(area: HTMLElement, hooks: Omit<AnchorHooks<HTMLElement>, 'above' | 'alive'>, onresize?: (entries: ResizeObserverEntry[]) => void) {
+export function holdScroll(area: HTMLElement, hooks: Omit<AnchorHooks<HTMLElement>, 'above' | 'alive'> & Partial<Pick<AnchorHooks<HTMLElement>, 'above'>>, onresize?: (entries: ResizeObserverEntry[]) => void) {
   const page = area === document.scrollingElement
   const anchor = new ScrollAnchor<HTMLElement>(area, {
+    above: (a, b) => a.isConnected && b.isConnected && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && !a.contains(b),
     ...hooks,
     alive: (el) => el.isConnected,
-    above: (a, b) => a.isConnected && b.isConnected && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && !a.contains(b),
   })
   const target: EventTarget = page ? window : area
-  const onscroll = () => anchor.note()
+  const noting = perFrame(() => anchor.note())
+  const onscroll = () => noting.ask()
   target.addEventListener('scroll', onscroll, { passive: true })
   const anchoring = area.style.overflowAnchor
   area.style.overflowAnchor = 'none'
@@ -123,8 +174,9 @@ export function holdScroll(area: HTMLElement, hooks: Omit<AnchorHooks<HTMLElemen
       sizes.unobserve(el)
       anchor.forget(el)
     },
-    note: () => anchor.note(),
+    note: () => noting.now(),
     destroy() {
+      noting.cancel()
       sizes.disconnect()
       target.removeEventListener('scroll', onscroll)
       area.style.overflowAnchor = anchoring

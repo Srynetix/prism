@@ -330,6 +330,39 @@ pub async fn machine_export(state: State<'_, Arc<Machines>>, window: WebviewWind
     Ok(machine(&state, &window)?.download(token, std::path::Path::new(&dest)).await?)
 }
 
+/// A container's file or folder (`dir`, as a `.tar.gz`) seen in the window's machine, saved where
+/// this computer's dialog said (`dest`): prepared there, then fetched once, as an agent's files.
+#[tauri::command]
+pub async fn machine_container_export(state: State<'_, Arc<Machines>>, window: WebviewWindow, target: Value, path: String, dir: bool, dest: String) -> Cmd {
+    let offered = call_confirmed(&state, &window, "container_files_download", serde_json::json!({ "target": target, "path": path, "dir": dir })).await?;
+    let token = offered["token"].as_str().ok_or("the machine offered no download")?;
+    Ok(machine(&state, &window)?.download(token, std::path::Path::new(&dest)).await?)
+}
+
+/// The most of a file of this computer sent into a container of the window's machine: its bytes go
+/// in one message of its socket (4 MB, base64 a third larger).
+const MACHINE_PUT_MAX: u64 = 2 << 20;
+
+/// Files of this computer (`sources`, from its dialog) sent into a container's folder `dir` of the
+/// window's machine, each under its own name (`container_files_put` there): how many.
+#[tauri::command]
+pub async fn machine_container_upload(state: State<'_, Arc<Machines>>, window: WebviewWindow, target: Value, dir: String, sources: Vec<String>) -> Cmd<usize> {
+    use base64::Engine;
+    for source in &sources {
+        let size = std::fs::metadata(source).map_err(|e| format!("{source}: {e}"))?.len();
+        if size > MACHINE_PUT_MAX {
+            return Err(prism_base::tr!("{name} is over {size} MB: from another computer’s window, send it from that computer", name = source, size = MACHINE_PUT_MAX >> 20).into());
+        }
+    }
+    for source in &sources {
+        let name = std::path::Path::new(source).file_name().and_then(|n| n.to_str()).ok_or("a file without a name")?.to_string();
+        let bytes = tokio::fs::read(source).await.map_err(|e| format!("{source}: {e}"))?;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        call_confirmed(&state, &window, "container_files_put", serde_json::json!({ "target": target, "dir": dir, "name": name, "data": data })).await?;
+    }
+    Ok(sources.len())
+}
+
 /// What macOS's sheet says Prism wants to do: the command and what it acts on.
 fn describe(command: &str, args: &Value) -> String {
     let what = command.replace('_', " ");

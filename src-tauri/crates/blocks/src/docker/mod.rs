@@ -13,6 +13,7 @@ use prism_core::{config::FileAccess, remote::Class as RemoteClass};
 
 mod collector;
 pub use collector::files_target;
+pub(crate) use collector::command;
 mod demo;
 
 pub struct Docker;

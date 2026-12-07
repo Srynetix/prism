@@ -33,7 +33,7 @@
   import ShellButton from './ShellButton.svelte'
   import Worktrees from './Worktrees.svelte'
   import ProjectBranches from './ProjectBranches.svelte'
-  import { branchesOf, loadBranches, prepareTidy, safe } from '../project-branches.svelte'
+  import { branchesOf, ensureEvery, prepareTidy } from '../project-branches.svelte'
 
   /**
    * The Projects page: on the left every project (a repository), grouped by working folder, with
@@ -55,10 +55,11 @@
   const current = $derived(projects.find((p) => p.name === projectsView.repo) ?? projects.find((p) => p.waiting) ?? projects.find((p) => !p.resting) ?? projects[0])
   const cleanupCount = $derived(projects.reduce((n, p) => n + p.workstreams.filter((w) => w.stage === 'cleanup').length, 0))
 
-  // The Cleanup tab counts every clone's safe branches: read when it opens.
+  // The Cleanup tab counts every clone's safe branches: read when it opens, a few at a time, a
+  // list read less than a minute ago as it is.
   $effect(() => {
     if (projectsView.tab !== 'cleanup') return
-    for (const p of untrack(() => projects.filter((x) => x.repo))) if (!branchesOf(p.name).list && !branchesOf(p.name).loading && !branchesOf(p.name).error) void loadBranches(p.name)
+    void ensureEvery(untrack(() => projects.filter((x) => x.repo).map((x) => x.name)))
   })
 
   let sort = $state<'stage' | 'activity'>('stage')
@@ -211,11 +212,11 @@
         <b>{t('Branches')}</b>
         {#each clones as p (p.name)}
           {@const list = branchesOf(p.name).list}
-          {@const n = list?.filter(safe).length ?? 0}
+          {@const n = list?.filter((b) => b.safe).length ?? 0}
           {#if n}<span class="tidy-one">{p.name} <span class="muted">{tn(n, '{n} branch safe to delete', '{n} branches safe to delete')}</span><button class="btn sm" onclick={() => { pick(p); void prepareTidy(p.name) }}><Icon name="trash" size={10} />{t('Tidy up')}</button></span>{/if}
         {/each}
         {#each clones.filter((p) => branchesOf(p.name).error) as p (p.name)}<span class="tidy-one ko" title={branchesOf(p.name).error}>{p.name} <span class="muted">{t('branches unreadable')}</span></span>{/each}
-        {#if clones.some((p) => branchesOf(p.name).loading || (!branchesOf(p.name).list && !branchesOf(p.name).error))}<span class="muted">{t('Reading the branches…')}</span>{:else if !clones.some((p) => branchesOf(p.name).list?.some(safe))}<span class="muted">{t('No branch to delete.')}</span>{/if}
+        {#if clones.some((p) => branchesOf(p.name).loading || (!branchesOf(p.name).list && !branchesOf(p.name).error))}<span class="muted">{t('Reading the branches…')}</span>{:else if !clones.some((p) => branchesOf(p.name).list?.some((b) => b.safe))}<span class="muted">{t('No branch to delete.')}</span>{/if}
       </div>
       <Worktrees {snap} />
     {:else if current && snap}

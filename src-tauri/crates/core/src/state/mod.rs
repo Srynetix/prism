@@ -161,12 +161,6 @@ impl Snapshot {
         }
     }
 
-    /// When the worktree's branch was delivered: its MRs' last merge, none while one is still open.
-    /// Its commits from before count as delivered (squash) when removing it.
-    pub fn merged_at(&self, w: &Worktree) -> Option<DateTime<Utc>> {
-        let mrs: Vec<_> = self.merge_requests.iter().filter(|m| self.mr_in_repo(m, &w.repo) && Some(m.source_branch.as_str()) == w.branch.as_deref()).collect();
-        if mrs.iter().any(|m| m.state == MrState::Opened) { None } else { mrs.iter().filter_map(|m| m.merged_at).max() }
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -319,6 +313,9 @@ pub struct Snapshot {
     pub pickup: Pickup,
     /// Tickets in progress outside the sprint, for the Sprint block.
     pub outside_sprint: OutsideSprint,
+    /// The tickets waiting on blockers now all done, by `task_id`: the status each one can move
+    /// to, its list's spelling (`alerts::unblocked`, the Sync alert's rule). Computed with the alerts.
+    pub unblocked: BTreeMap<String, String>,
     /// Absent until the Calendar has been read (or if the agenda is disabled).
     pub agenda: Option<Agenda>,
     pub time: TimeTracking,

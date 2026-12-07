@@ -55,6 +55,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::machines::machine_resize,
         crate::machines::machine_detach,
         crate::machines::machine_export,
+        crate::machines::machine_container_export,
+        crate::machines::machine_container_upload,
         crate::dictation::dictation_start,
         crate::dictation::dictation_stop,
         crate::dictation::dictation_cancel,
@@ -227,6 +229,10 @@ pub async fn feedback_capture(state: State<'_, Arc<AppState>>, window: tauri::We
 #[tauri::command]
 pub async fn web_capture(state: State<'_, Arc<AppState>>, window: tauri::WebviewWindow, rect: [f64; 4]) -> Cmd<String> {
     use base64::Engine;
+    // What is on the screen over the frame: the window's own only while it is in front.
+    if !window.is_focused().unwrap_or(false) {
+        return Err(prism_base::i18n::tr("the window is not in front: its picture would show another one").into());
+    }
     let path = crate::feedback::capture_path(&state.store).with_file_name(format!("element-{}-{}.png", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()));
     let png = crate::feedback::capture_region(&window, rect, &path).await?;
     Ok(base64::engine::general_purpose::STANDARD.encode(png))

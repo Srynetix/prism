@@ -55,6 +55,8 @@ commands! {
         machine_resize: Never,
         machine_detach: Never,
         machine_export: Never,
+        machine_container_export: Never,
+        machine_container_upload: Never,
         // Dictation (`[dictation]`): the computer's microphone, transcribed on it; its models.
         dictation_start: Never,
         dictation_stop: Never,
@@ -319,7 +321,7 @@ commands! {
     tracker::update_time: Act [phone: state, id: String, entry: crate::collectors::time::NewEntry],
     tracker::delete_time: Act [phone: state, id: String],
     // MRs and CI.
-    forge::approve_mr: Act [phone: state, repo: Option<String>, iid: u64, approve: bool],
+    forge::approve_mr: Act [phone: state, repo: Option<String>, iid: u64, approve: bool, head: Option<String>],
     forge::request_changes_mr: Act [phone: state, repo: Option<String>, iid: u64, on: bool, body: String],
     forge::comment_mr: Act [phone: state, repo: Option<String>, iid: u64, discussion: Option<String>, body: String],
     forge::comment_line: Act [phone: state, repo: Option<String>, iid: u64, line: crate::forge::LineRef, body: String],

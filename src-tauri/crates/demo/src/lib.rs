@@ -257,6 +257,7 @@ impl Demo {
             created_at: Some(self.ago(minutes + 3 * 24 * 60)),
             updated_at: self.ago(minutes),
             merged_at: None,
+            head_sha: None,
             blocked_by: Vec::new(),
         }
     }

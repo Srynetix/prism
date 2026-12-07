@@ -25,7 +25,7 @@ Où en est mon travail ? La page **Projets** montre chaque dépôt comme un pro
 - **Le dépôt** : son clone, **Tirer** (en avance rapide seulement), et un lien vers ses réglages.
 
 ## Branches
-Sous les chantiers, **Branches** liste les branches locales du clone, les plus récentes d’abord : dernier commit, worktree, MR, ↑↓ par rapport à sa branche d’origin, +/− par rapport à la base, et un verdict. **Sûre** (en vert) : terminée, sans rien à perdre : sa MR mergée (en squash aussi), disparue d’origin ou déjà dans la base, sans commit absent de toute branche distante ni changement dans son worktree. Une branche protégée, celle du clone ou celle où travaille un agent n’est jamais supprimée.
+Sous les chantiers, **Branches** liste les branches locales du clone, les plus récentes d’abord : dernier commit, worktree, MR, ↑↓ par rapport à sa branche d’origin, +/− par rapport à la base, et un verdict. **Sûre** (en vert) : terminée, sans rien à perdre : sa MR mergée (en squash aussi), disparue d’origin ou déjà dans la base, sans commit absent de toute branche distante (hors ceux que contient le dernier commit de sa MR mergée, rebasés par la forge compris) ni changement dans son worktree. Une branche protégée, celle du clone ou celle où travaille un agent n’est jamais supprimée. Une liste lue il y a moins d’une minute s’affiche telle quelle ; ↻ la relit.
 
 Sur l’ordinateur, chaque branche propose **Worktree** (un worktree à côté du clone, sans agent), **Basculer le clone**, **Agent ici** dans son worktree, et **Supprimer** au second clic, son worktree avec elle. Ce qui perdrait des commits ou des changements ne part que par **Forcer**, qui dit ce qui est perdu. Rien n’est supprimé sur la forge.
 

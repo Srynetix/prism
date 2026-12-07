@@ -26,6 +26,7 @@ packages built from another system.
 | `just test` | vitest and `cargo test` of every crate |
 | `just build` | the release bundle of this system |
 | `just first-launch` | Prism as on a new machine (empty home, no config), your setup untouched |
+| `just overlaps` | the browser preview at 390, 720, 960 and 1 440 px, the interactive elements that cover one another or leave the window listed: before a pull request that touches the interface |
 | `just deploy` | macOS: release build, replaces `/Applications/Prism.app` and relaunches it |
 | `just dmg` / `just linux` | packages to install elsewhere (below) |
 | `just changelog` / `just release` | the notes since the last release, and publishing one (below) |
@@ -91,8 +92,10 @@ The window's interface keeps one grammar, set in `web/src/app.css` and `web/src/
   "?" overlay and Help list; App, the grid and the Agents view match chords with `hit(id, e)`
   (a test checks both sides agree).
 - **Style lint** (`web/scripts/lint-style.mjs`, run by `pnpm check`): refuses a `font-size` or a
-  radius in px, a `z-index` of 10 or more, and a primitive defined outside `app.css`. Drawings
-  with measures of their own (the boot, the pet, a theme's scene) are listed in its `FREE`.
+  radius in px, a `z-index` of 10 or more, a primitive defined outside `app.css`, and a media query
+  on another width than the interface's scale (`max-width: 719.98px` or `1199.98px`; a component
+  that follows its own width uses `@container`). Drawings with measures of their own (the boot,
+  the pet, a theme's scene) are listed in its `FREE`.
 
 ### Browser preview
 

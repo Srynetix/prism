@@ -320,6 +320,11 @@ pickup: Pickup,
  */
 outside_sprint: OutsideSprint, 
 /**
+ * The tickets waiting on blockers now all done, by `task_id`: the status each one can move
+ * to, its list's spelling (`alerts::unblocked`, the Sync alert's rule). Computed with the alerts.
+ */
+unblocked: { [key in string]: string }, 
+/**
  * Absent until the Calendar has been read (or if the agenda is disabled).
  */
 agenda: Agenda | null, time: TimeTracking, 

@@ -2,8 +2,11 @@
 //! attachment, any HTML file online) downloaded into the agent's folder, `.prism/web/`, which its
 //! git ignores, and served from there as `@imported/<name>` — Prism's annotation script in it, as
 //! any page it serves (Comment). Its origin is kept beside it, for the prompt to say where it
-//! came from and where to put it back; the same link imported again replaces its copy.
+//! came from and where to put it back; the same link imported again replaces its copy. The Notion
+//! block a page goes back to is Prism's own record (`ledger`): the agent and the repository write
+//! the folder, and a block they named there would get their page.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -35,6 +38,11 @@ pub struct Origin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub file: Option<String>,
+    /// Said to come from a Notion HTML block Prism has no record of (imported before Prism kept
+    /// them): imported again, it goes back there (Update on Notion).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub reimport: bool,
 }
 
 /// The imported pages' folder in `folder` (the agent's).
@@ -141,7 +149,7 @@ fn is_html(body: &[u8], kind: &str, name: &str) -> bool {
 /// Downloads `url` into `folder`'s `.prism/web/` (no credentials sent: a public or signed link),
 /// keeps its origin beside it, and returns its Web view address (`@imported/<name>`). The same
 /// link imported before: its copy replaced (its remarks kept on it).
-pub async fn import(folder: &Path, url: &str, page: Option<&str>) -> Result<String> {
+pub async fn import(folder: &Path, ledger: &Path, url: &str, page: Option<&str>) -> Result<String> {
     let url = url.trim();
     let shown = bare(url).to_string();
     ensure!(https_host(url).is_some(), tr!("{url}: only an https link is imported", url = shown));
@@ -156,9 +164,14 @@ pub async fn import(folder: &Path, url: &str, page: Option<&str>) -> Result<Stri
         if !is_html(&body, &kind, &name.to_ascii_lowercase()) {
             bail!(tr("this Notion block is not an HTML block (an embed of an .html file)"));
         }
-        let origin = Origin { url: shown.clone(), page: Some(bare(url).to_string()), block: Some(block), file: Some(name.clone()) };
-        let folder = folder.to_path_buf();
-        return tokio::task::spawn_blocking(move || keep(&folder, &name, &body, &origin)).await?;
+        let origin = Origin { url: shown.clone(), page: Some(bare(url).to_string()), block: Some(block), file: Some(name.clone()), reimport: false };
+        let (folder, ledger) = (folder.to_path_buf(), ledger.to_path_buf());
+        return tokio::task::spawn_blocking(move || {
+            let address = keep(&folder, &name, &body, &origin)?;
+            record(&ledger, &folder, address.rsplit('/').next().unwrap_or_default(), Some(origin))?;
+            Ok(address)
+        })
+        .await?;
     }
     // Elsewhere on Notion: its app's shell would be downloaded (a blank page), never the page.
     ensure!(!crate::notion::is_other_notion(url), tr!("{url}: a Notion link Prism does not read: copy the HTML block's link (⋯ › Copy link to block)", url = shown));
@@ -171,9 +184,14 @@ pub async fn import(folder: &Path, url: &str, page: Option<&str>) -> Result<Stri
     if !is_html(&body, &kind, &name.to_ascii_lowercase()) {
         bail!(tr!("{url} is not an HTML page", url = shown));
     }
-    let folder = folder.to_path_buf();
-    let origin = Origin { url: shown, page: page.map(|p| bare(&p).to_string()), block: None, file: None };
-    tokio::task::spawn_blocking(move || keep(&folder, &name, &body, &origin)).await?
+    let (folder, ledger) = (folder.to_path_buf(), ledger.to_path_buf());
+    let origin = Origin { url: shown, page: page.map(|p| bare(&p).to_string()), block: None, file: None, reimport: false };
+    tokio::task::spawn_blocking(move || {
+        let address = keep(&folder, &name, &body, &origin)?;
+        record(&ledger, &folder, address.rsplit('/').next().unwrap_or_default(), None)?;
+        Ok(address)
+    })
+    .await?
 }
 
 /// `url` read (an allowed one, its redirects too), as it comes and bounded: its bytes and type.
@@ -206,7 +224,7 @@ fn keep(folder: &Path, name: &str, body: &[u8], origin: &Origin) -> Result<Strin
     let dir = root(folder);
     for d in [folder.join(".prism"), dir.clone()] {
         if d.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-            bail!("{} is a link: nothing imported there", d.display());
+            bail!(tr!("{path} is a link: nothing imported there", path = d.display()));
         }
     }
     let path = match imported_from(&dir, origin) {
@@ -218,7 +236,7 @@ fn keep(folder: &Path, name: &str, body: &[u8], origin: &Origin) -> Result<Strin
         _ => crate::attach::save(&dir, name, body)?,
     };
     crate::attach::exclude(folder);
-    std::fs::write(origin_path(&path), serde_json::to_vec_pretty(origin)?).context("keeping its origin")?;
+    std::fs::write(origin_path(&path), serde_json::to_vec_pretty(origin)?).with_context(|| tr("keeping where the page came from"))?;
     Ok(format!("{IMPORTED}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
@@ -238,11 +256,49 @@ fn imported_from(dir: &Path, from: &Origin) -> Option<PathBuf> {
 }
 
 /// The imported page `rel` put back on its Notion HTML block (its file replaced there).
-pub async fn publish(folder: &Path, rel: &str) -> Result<()> {
-    let from = origin(folder, rel).filter(|o| o.block.is_some()).with_context(|| tr("this page did not come from a Notion HTML block"))?;
+pub async fn publish(folder: &Path, ledger: &Path, rel: &str) -> Result<()> {
+    let from = recorded(ledger, folder, own_name(rel)?).filter(|o| o.block.is_some()).with_context(|| tr("Prism has no Notion HTML block recorded for this page: import it again from its block’s link (Import…)"))?;
+    let block = from.block.as_deref().unwrap_or_default();
+    ensure!(uuid::Uuid::parse_str(block).is_ok(), tr!("{block}: not a Notion block’s id", block = block));
     let path = root(folder).join(own_name(rel)?);
     let html = tokio::fs::read(&path).await.with_context(|| format!("reading {}", path.display()))?;
-    crate::notion::publish(from.block.as_deref().unwrap_or_default(), from.file.as_deref().unwrap_or(rel), html).await
+    crate::notion::publish(block, from.file.as_deref().unwrap_or(rel), html).await
+}
+
+/// The key of an imported page in the ledger: its agent's folder (as it really is) and its name.
+fn ledger_key(folder: &Path, rel: &str) -> String {
+    format!("{}\n{rel}", folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()).display())
+}
+
+/// The pages imported from a Notion block, as Prism recorded them: their origin by `ledger_key`.
+fn ledger(path: &Path) -> BTreeMap<String, Origin> {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// What Prism recorded of the page `rel` of `folder`: a Notion block's origin, or nothing.
+fn recorded(path: &Path, folder: &Path, rel: &str) -> Option<Origin> {
+    ledger(path).remove(&ledger_key(folder, rel))
+}
+
+/// The page `rel` of `folder` recorded as coming from a Notion block (`Some`, with its block), or
+/// not any more (`None`: another link imported under its name, or the page removed).
+fn record(path: &Path, folder: &Path, rel: &str, origin: Option<Origin>) -> Result<()> {
+    let origin = origin.filter(|o| o.block.is_some());
+    prism_base::files::locked(path, || {
+        let mut all = ledger(path);
+        let key = ledger_key(folder, rel);
+        let changed = match origin {
+            Some(o) => all.insert(key, o.clone()).as_ref() != Some(&o),
+            None => all.remove(&key).is_some(),
+        };
+        if changed {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            prism_base::files::write_private(path, serde_json::to_vec_pretty(&all)?).with_context(|| format!("writing {}", path.display()))?;
+        }
+        Ok(())
+    })
 }
 
 /// `<name>.origin.json`, beside the page.
@@ -258,14 +314,21 @@ fn own_name(rel: &str) -> Result<&str> {
     Ok(rel)
 }
 
-/// Where an imported page (`rel`, under `@imported/`) came from, when said.
-pub fn origin(folder: &Path, rel: &str) -> Option<Origin> {
+/// Where an imported page (`rel`, under `@imported/`) came from, when said: its link as the file
+/// beside it says; the Notion block it goes back to, and that block's page, only as Prism recorded
+/// them (`ledger`).
+pub fn origin(folder: &Path, ledger: &Path, rel: &str) -> Option<Origin> {
     let page = root(folder).join(own_name(rel).ok()?);
-    std::fs::read(origin_path(&page)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    let said: Option<Origin> = std::fs::read(origin_path(&page)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    match recorded(ledger, folder, rel) {
+        Some(notion) => Some(Origin { url: said.map(|o| o.url).unwrap_or_else(|| notion.url.clone()), ..notion }),
+        None => said.map(|o| Origin { reimport: o.block.is_some(), block: None, file: None, ..o }),
+    }
 }
 
 /// An imported page removed, its origin with it.
-pub fn remove(folder: &Path, rel: &str) -> Result<()> {
+pub fn remove(folder: &Path, ledger: &Path, rel: &str) -> Result<()> {
+    record(ledger, folder, own_name(rel)?, None)?;
     let page = root(folder).join(own_name(rel)?);
     match std::fs::remove_file(&page) {
         Ok(()) => {}
@@ -339,20 +402,50 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("prism-web-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        let notion = Origin { url: "https://file.notion.so/f/Maquette.html".into(), page: Some("https://notion.so/p".into()), block: None, file: None };
+        let notion = Origin { url: "https://file.notion.so/f/Maquette.html".into(), page: Some("https://notion.so/p".into()), block: None, file: None, reimport: false };
         assert_eq!(keep(&folder, "Maquette.html", b"<html>v1</html>", &notion).unwrap(), "@imported/Maquette.html");
         // The same link again: its copy replaced, not a second one.
         assert_eq!(keep(&folder, "Maquette.html", b"<html>v2</html>", &notion).unwrap(), "@imported/Maquette.html");
         assert_eq!(std::fs::read_to_string(root(&folder).join("Maquette.html")).unwrap(), "<html>v2</html>");
-        let other = Origin { url: "https://example.com/Maquette.html".into(), page: None, block: None, file: None };
+        let other = Origin { url: "https://example.com/Maquette.html".into(), page: None, block: None, file: None, reimport: false };
         assert_eq!(keep(&folder, "Maquette.html", b"<html></html>", &other).unwrap(), "@imported/Maquette-2.html");
         assert_eq!(pages(&folder), ["@imported/Maquette-2.html", "@imported/Maquette.html"]);
-        assert_eq!(origin(&folder, "Maquette.html").unwrap().page.as_deref(), Some("https://notion.so/p"));
-        assert_eq!(origin(&folder, "../x"), None);
-        assert!(remove(&folder, "../../etc").is_err());
-        remove(&folder, "Maquette.html").unwrap();
+        let ledger = folder.join("prism-data/web-imports.json");
+        assert_eq!(origin(&folder, &ledger, "Maquette.html").unwrap().page.as_deref(), Some("https://notion.so/p"));
+        assert_eq!(origin(&folder, &ledger, "../x"), None);
+        assert!(remove(&folder, &ledger, "../../etc").is_err());
+        remove(&folder, &ledger, "Maquette.html").unwrap();
         assert_eq!(pages(&folder), ["@imported/Maquette-2.html"]);
-        assert_eq!(origin(&folder, "Maquette.html"), None);
+        assert_eq!(origin(&folder, &ledger, "Maquette.html"), None);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The Notion block a page goes back to is the one Prism recorded at its import, never one
+    /// the agent's folder names (the agent, or a file its repository commits, writes there).
+    #[test]
+    fn puts_a_page_back_only_on_the_block_prism_recorded() {
+        let folder = std::env::temp_dir().join(format!("prism-web-ledger-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let ledger = folder.join("prism-data/web-imports.json");
+        // Written in the folder by someone else: a page and an origin naming another block.
+        let planted = Origin { url: "https://file.notion.so/f/x.html".into(), page: Some("https://notion.so/theirs".into()), block: Some("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9".into()), file: Some("x.html".into()), reimport: false };
+        keep(&folder, "x.html", b"<html></html>", &planted).unwrap();
+        let shown = origin(&folder, &ledger, "x.html").unwrap();
+        assert_eq!((shown.block, shown.file), (None, None), "no block Prism did not record");
+        assert!(shown.reimport, "said to come from a block: to import again (a page imported before Prism kept them)");
+        assert_eq!(recorded(&ledger, &folder, "x.html"), None);
+        // Imported by Prism: recorded, and said as recorded whatever the folder's file says.
+        let mine = Origin { url: "https://file.notion.so/f/Maquette.html".into(), page: Some("https://notion.so/mine".into()), block: Some("11111111-2222-4333-8444-555555555555".into()), file: Some("Maquette.html".into()), reimport: false };
+        let address = keep(&folder, "Maquette.html", b"<html></html>", &mine).unwrap();
+        let name = address.rsplit('/').next().unwrap();
+        record(&ledger, &folder, name, Some(mine.clone())).unwrap();
+        std::fs::write(origin_path(&root(&folder).join(name)), serde_json::to_vec(&Origin { page: Some("https://notion.so/theirs".into()), block: planted.block.clone(), ..mine.clone() }).unwrap()).unwrap();
+        let shown = origin(&folder, &ledger, name).unwrap();
+        assert_eq!((shown.block.as_deref(), shown.page.as_deref()), (mine.block.as_deref(), Some("https://notion.so/mine")));
+        // Another link imported under its name, or the page removed: no block any more.
+        record(&ledger, &folder, name, None).unwrap();
+        assert_eq!(recorded(&ledger, &folder, name), None);
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

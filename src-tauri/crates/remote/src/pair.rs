@@ -128,7 +128,7 @@ impl Local {
 
     async fn call(&self, method: reqwest::Method, path: &str, body: Value) -> Result<Option<Pairing>> {
         let url = format!("http://127.0.0.1:{}/relay/pair{path}", self.0.port);
-        let res = relay::client().request(method, url).header(relay::SECRET, &self.0.secret).json(&body).timeout(Duration::from_secs(10)).send().await.context(tr("the remote is off or does not answer"))?;
+        let res = crate::proxy::client().request(method, url).header(relay::SECRET, &self.0.secret).json(&body).timeout(Duration::from_secs(10)).send().await.context(tr("the remote is off or does not answer"))?;
         let ok = res.status().is_success();
         let body: Value = res.json().await.unwrap_or_default();
         if !ok {
@@ -158,7 +158,7 @@ impl Local {
 
     async fn peer(&self, method: reqwest::Method, path: &str, body: Value) -> Result<Option<PeerPairing>> {
         let url = format!("http://127.0.0.1:{}/relay/peer{path}", self.0.port);
-        let res = relay::client().request(method, url).header(relay::SECRET, &self.0.secret).json(&body).timeout(Duration::from_secs(10)).send().await.context(tr("the remote is off or does not answer"))?;
+        let res = crate::proxy::client().request(method, url).header(relay::SECRET, &self.0.secret).json(&body).timeout(Duration::from_secs(10)).send().await.context(tr("the remote is off or does not answer"))?;
         let ok = res.status().is_success();
         let body: Value = res.json().await.unwrap_or_default();
         if !ok {

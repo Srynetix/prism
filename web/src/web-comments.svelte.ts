@@ -50,7 +50,7 @@ export const captures = new Map<string, string>()
 export const noteId = () => Math.random().toString(36).slice(2, 10)
 
 /** How the agent is told where the page is: an artifact by its name in its scratchpad, an imported page in its folder. */
-export const pageName = (page: string) =>
+const pageName = (page: string) =>
   page.startsWith('@scratchpad/')
     ? `${page.slice('@scratchpad/'.length)} (the artifact in your session's scratchpad)`
     : page.startsWith(`${IMPORTED}/`)

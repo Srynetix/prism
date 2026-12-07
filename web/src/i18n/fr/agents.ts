@@ -1297,6 +1297,7 @@ export default {
   'Remove this imported page from the agent’s folder': 'Retirer cette page importée du dossier de l’agent',
   'Updated on Notion': 'Mis à jour sur Notion',
   'Put this version back on its Notion HTML block ({page})': 'Remettre cette version sur son bloc HTML Notion ({page})',
+  'Imported before Prism kept where its pages go back: import it again from its block’s link (Import…), then Update on Notion': 'Importée avant que Prism garde où ses pages retournent : importez-la à nouveau depuis le lien de son bloc (Importer…), puis Mettre à jour sur Notion',
   'Update on Notion': 'Mettre à jour sur Notion',
   'A Notion HTML block’s link (⋯ › Copy link to block), or an HTML page online': 'Le lien d’un bloc HTML Notion (⋯ › Copier le lien vers le bloc), ou une page HTML en ligne',
   'The page it belongs to (optional): said to the agent': 'La page d’où il vient (facultatif) : dite à l’agent',

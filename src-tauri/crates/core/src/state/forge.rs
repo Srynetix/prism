@@ -240,6 +240,10 @@ pub struct MergeRequest {
     pub created_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
     pub merged_at: Option<DateTime<Utc>>,
+    /// Its head commit, as the forge last said (GitLab's `diffHeadSha`, GitHub's `headRefOid`), open
+    /// or merged: a merged MR's says what it delivered (Projects › Branches, a worktree's removal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
     /// The MRs it waits for, as declared on the forge: GitLab's MR dependencies, GitHub's
     /// « Depends on #12 » / « Blocked by #12 » lines of its description. `crate::mr_deps` adds
     /// the stacked branches and the tickets' blockers.

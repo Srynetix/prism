@@ -601,6 +601,12 @@ pub fn quote(s: &str) -> String {
     quote_for(s, cfg!(windows))
 }
 
+/// A Kubernetes object's name (DNS-1123: a namespace's, a pod's, a container's): given to
+/// `kubectl`, it is never an option nor a path.
+pub fn kube_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 253 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') && s.as_bytes()[0].is_ascii_alphanumeric()
+}
+
 /// `quote`, for Windows' shells or not.
 pub fn quote_for(s: &str, windows: bool) -> String {
     if windows {

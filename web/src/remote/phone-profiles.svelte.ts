@@ -1,4 +1,5 @@
 import type { InvokeArgs } from '@tauri-apps/api/core'
+import type { PhoneProfile } from '../bindings/PhoneProfile'
 import type { Transport } from '../bridge'
 import type { Snapshot } from '../types'
 import { api, get } from './passkey'
@@ -14,28 +15,9 @@ import { NO_BOOT } from './switched'
  *
  * Another computer this one is paired with (`[[machines]]`, `prism_remote::machine_hub`) lists its
  * profiles too, under its name, served by the hub at `/m/<machine>/` (`base`): its Prism answers,
- * the hub checks the phone.
+ * the hub checks the phone. A profile as the hub lists it: `PhoneProfile` (`prism_remote::relay`).
  */
-export interface PhoneProfile {
-  id: string
-  name: string
-  /** A color of the app or a CSS color (`profileColor`). */
-  color: string
-  /** The profile whose remote has the tunnel: this page's. */
-  hub: boolean
-  /** Its Prism runs on the computer. */
-  open: boolean
-  /** Its Prism answers here (tunnel relay). */
-  reachable: boolean
-  agents: number
-  waiting: number
-  /** Another computer's (`[[machines]]` on the computer): its name. */
-  machine?: string
-  /** Where the hub serves it: `/m/<machine>`, `/m/<machine>/p/<profile>`. */
-  base?: string
-  /** That computer's Prism answers, too old to serve the phone: to update there. */
-  outdated?: boolean
-}
+export type { PhoneProfile }
 
 /** Where a profile other than the hub's is served: its own path, or `/p/<id>`. */
 export const baseOf = (p: PhoneProfile) => p.base ?? `/p/${p.id}`
