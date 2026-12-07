@@ -44,12 +44,14 @@ export const openBlockers = (t: Ticket) => (t.waiting_on ?? []).filter((d) => !d
 
 /**
  * A ticket waiting on its blockers whose blockers are all done: the status it can move to, as the
- * core says (`Snapshot.unblocked`: the Sync alert's rule, in Rust, its list's spelling), when
- * `statuses` (its list, where it is offered) has it and it is not there already; null otherwise.
+ * core says (`Snapshot.unblocked`: the Sync alert's rule, in Rust), when `statuses` (its list,
+ * where it is offered) has it, whatever its case, and it is not there already; spelt as `statuses`
+ * spells it (the core's is the first list's that shows the ticket); null otherwise.
  */
 export function unblockedTo(t: Ticket, statuses: StatusOption[]): string | null {
   const to = live.snapshot?.unblocked?.[t.task_id]
-  return to && t.status !== to && statuses.some((s) => s.status === to) ? to : null
+  const listed = to ? statuses.find((s) => same(s.status, to)) : undefined
+  return listed && !same(t.status, listed.status) ? listed.status : null
 }
 
 /** Waiting on at least one unfinished ticket. */

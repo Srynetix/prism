@@ -24,6 +24,12 @@ describe('unblockedTo', () => {
     expect(unblockedTo(ticket('ready'), lanes)).toBe('To Do')
   })
 
+  it('finds it in a list that spells it otherwise, and says it as that list does', () => {
+    said({ t1: 'to do' })
+    expect(unblockedTo(ticket('ready'), lanes)).toBe('To Do')
+    expect(unblockedTo(ticket('TO DO'), lanes)).toBeNull()
+  })
+
   it('says nothing of a ticket the core does not name, nor one already there', () => {
     said({ t2: 'To Do' })
     expect(unblockedTo(ticket('ready'), lanes)).toBeNull()
