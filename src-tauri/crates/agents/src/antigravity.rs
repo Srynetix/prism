@@ -345,7 +345,8 @@ const STATUS_MAX: u64 = 1 << 20;
 struct StatusSeen {
     /// Its file as last read: when it was written, its length.
     stamp: Option<(Option<SystemTime>, u64)>,
-    /// The context last written to its log.
+    /// The context last written to its log (`None`: not read yet since Prism started, its log
+    /// asked first, `logged_context`).
     context: Option<u64>,
     /// The text last left for its script.
     text: Option<String>,
@@ -365,6 +366,9 @@ fn read_status(events: &Path, id: &str, seen: &mut StatusSeen) {
     let mut raw = Vec::new();
     let read = std::fs::File::open(&status).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, STATUS_MAX), &mut raw));
     let Some(v) = read.ok().and_then(|_| serde_json::from_slice::<Value>(&raw).ok()).filter(is_status) else { return };
+    if seen.context.is_none() {
+        seen.context = logged_context(events, id);
+    }
     if let Some(context) = context_of(&v).filter(|c| seen.context != Some(c.used)) {
         let model = v.pointer("/model/id").and_then(Value::as_str).map(String::from);
         let line = crate::hook::Line { t: chrono::Utc::now().timestamp_millis(), event: "Context".into(), context: Some(context), model, ..Default::default() };
@@ -383,6 +387,21 @@ fn read_status(events: &Path, id: &str, seen: &mut StatusSeen) {
             Err(e) => tracing::warn!("agents: {id}: its status line's text not written: {e}"),
         }
     }
+}
+
+/// The log's end read for its last `Context` line: at most this much.
+const LOG_TAIL: u64 = 64 << 10;
+
+/// The context the agent `id`'s log last says (its last `Context` line, near its end): written
+/// before Prism restarted, not written again.
+fn logged_context(events: &Path, id: &str) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(events.join(format!("{id}.jsonl"))).ok()?;
+    let start = f.metadata().ok()?.len().saturating_sub(LOG_TAIL);
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    tail.split(|b| *b == b'\n').rev().filter_map(|l| serde_json::from_slice::<crate::hook::Line>(l).ok()).find(|l| l.event == "Context").and_then(|l| l.context).map(|c| c.used)
 }
 
 /// The agent `id` closed: its status line's files removed (and the context's mark Prism kept
@@ -734,6 +753,9 @@ mod tests {
         let log = std::fs::read_to_string(events.join(format!("{agent}.jsonl"))).unwrap();
         let lines: Vec<crate::hook::Line> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines.len(), 2, "written when it changed only: {log}");
+        // Prism restarted: what its log last says is not written again.
+        read_status(&events, agent, &mut StatusSeen::default());
+        assert_eq!(std::fs::read_to_string(events.join(format!("{agent}.jsonl"))).unwrap(), log, "not again after a restart");
         assert_eq!(lines[0].event, "Context");
         assert_eq!(lines[0].context, Some(crate::context::ContextUse { used: 13788, size: Some(1_048_576) }));
         assert_eq!(lines[0].model.as_deref(), Some("Gemini 4 Neon (High)"));
