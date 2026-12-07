@@ -481,7 +481,7 @@ where
                     }
                     _ => continue,
                 };
-                let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
                 if v["t"] == "result" {
                     let Some(tx) = v["id"].as_u64().and_then(|id| pending.lock().unwrap().remove(&id)) else { continue };
                     let answer = match (v.get("error"), v["stepUp"]["purpose"].as_str()) {
@@ -491,6 +491,8 @@ where
                     };
                     let _ = tx.send(answer);
                 } else {
+                    // An older machine's agents' errors, as this window reads them.
+                    crate::snapshot::sort_older_failures(&mut v);
                     on_message(v);
                 }
             }

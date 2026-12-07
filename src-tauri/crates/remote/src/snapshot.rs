@@ -1,6 +1,7 @@
 //! The snapshot as a phone (and the window) gets it: filtered on the computer for a phone (what it may
 //! not see is never sent), then as changes to the last one sent.
 
+use prism_core::state::ErrorCategory;
 use serde_json::{Map, Value};
 
 /// The snapshot's JSON without what stays on the computer: the remote's own state (its pairing token),
@@ -109,6 +110,78 @@ fn objects(path: &mut Vec<String>, a: &Map<String, Value>, b: &Map<String, Value
     }
 }
 
+/// Where an agent's API error sits in the snapshot: `agents[*].failure`.
+const FAILURE: [&str; 3] = ["agents", "*", "failure"];
+
+/// An older machine's agents' API errors (its Prism from before `AgentFailure.category`) sorted here
+/// as this Prism sorts them (`ErrorCategory::of` their kind): its window reads their category and
+/// `resumable` (Resume, the error's words), not their kind. In its whole snapshot and in its
+/// changes; an error that has them is left as it came.
+pub fn sort_older_failures(msg: &mut Value) {
+    match msg.get("t").and_then(Value::as_str) {
+        Some("snapshot") => {
+            if let Some(snap) = msg.get_mut("value") {
+                failures_under(&[], snap);
+            }
+        }
+        Some("changes") => {
+            let Some(changes) = msg.get_mut("changes").and_then(Value::as_array_mut) else { return };
+            let path_of = |c: &Value| -> Vec<String> { c.get("path").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect() };
+            let mut more = Vec::new();
+            for c in changes.iter() {
+                // Its kind alone changed: an older machine says nothing of its category.
+                let path = path_of(c);
+                let Some(kind) = c.get("value").and_then(Value::as_str).filter(|_| path.len() == 4 && path[3] == "kind" && under(&path[..3])) else { continue };
+                let sibling = |key: &str| [&path[..3], &[key.to_string()]].concat();
+                if changes.iter().any(|o| path_of(o) == sibling("category")) {
+                    continue;
+                }
+                let category = ErrorCategory::of(kind);
+                more.push(serde_json::json!({ "path": sibling("category"), "value": category }));
+                more.push(serde_json::json!({ "path": sibling("resumable"), "value": category.resumable() }));
+            }
+            for c in changes.iter_mut() {
+                let path = path_of(c);
+                if let Some(v) = c.get_mut("value") {
+                    failures_under(&path, v);
+                }
+            }
+            changes.extend(more);
+        }
+        _ => {}
+    }
+}
+
+/// `path` on the way to an agent's API error, or at it (`FAILURE`).
+fn under(path: &[String]) -> bool {
+    path.len() <= FAILURE.len() && path.iter().zip(FAILURE).all(|(p, at)| at == "*" || p == at)
+}
+
+/// The API errors in `v`, the value at `path`, sorted where they have no category.
+fn failures_under(path: &[String], v: &mut Value) {
+    if under(path) {
+        sort_in(&FAILURE[path.len()..], v);
+    }
+}
+
+fn sort_in(rest: &[&str], v: &mut Value) {
+    match rest.split_first() {
+        None => {
+            if let Some(f) = v.as_object_mut().filter(|f| !f.contains_key("category")) {
+                let category = ErrorCategory::of(f.get("kind").and_then(Value::as_str).unwrap_or("unknown"));
+                f.insert("category".into(), serde_json::json!(category));
+                f.insert("resumable".into(), Value::Bool(category.resumable()));
+            }
+        }
+        Some((&"*", rest)) => v.as_array_mut().into_iter().flatten().for_each(|x| sort_in(rest, x)),
+        Some((key, rest)) => {
+            if let Some(x) = v.get_mut(*key) {
+                sort_in(rest, x);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +276,37 @@ mod tests {
     fn a_phone_gets_no_proposal_s_config() {
         let snap = json!({ "mcp": { "clients": [], "proposals": [{ "id": 1, "kind": "config", "client": "codex", "why": "w", "at": "t", "text": "[x]\ntoken = 1", "diff": [], "test": { "stderr": "s" }, "warnings": [] }] } });
         assert_eq!(filter(snap, false)["mcp"]["proposals"][0], json!({ "id": 1, "kind": "config", "client": "codex", "why": "w", "at": "t" }));
+    }
+
+    #[test]
+    fn an_older_machine_s_api_errors_are_sorted_here() {
+        let failure = |kind: &str| json!({ "kind": kind, "text": null, "at": "t", "resume_at": null });
+        let mut whole = json!({ "t": "snapshot", "value": { "agents": [{ "id": "a", "failure": failure("overloaded") }, { "id": "b", "failure": null }] } });
+        sort_older_failures(&mut whole);
+        assert_eq!(whole["value"]["agents"][0]["failure"]["category"], "passing");
+        assert_eq!(whole["value"]["agents"][0]["failure"]["resumable"], true);
+        assert_eq!(whole["value"]["agents"][1]["failure"], Value::Null, "no error, nothing made up");
+
+        let mut changes = json!({ "t": "changes", "changes": [
+            { "path": ["agents", "0", "failure"], "value": failure("rate_limit") },
+            { "path": ["agents", "1"], "value": { "id": "b", "failure": failure("authentication_failed") } },
+            { "path": ["agents", "2", "failure", "kind"], "value": "model_not_found" },
+            { "path": ["agents", "3", "title"], "value": "kind" },
+        ] });
+        sort_older_failures(&mut changes);
+        let c = &changes["changes"];
+        assert_eq!((c[0]["value"]["category"].as_str(), c[0]["value"]["resumable"].as_bool()), (Some("limit"), Some(false)));
+        assert_eq!(c[1]["value"]["failure"]["category"], "login");
+        assert_eq!(c[4], json!({ "path": ["agents", "2", "failure", "category"], "value": "model" }), "its kind alone changed");
+        assert_eq!(c[5], json!({ "path": ["agents", "2", "failure", "resumable"], "value": false }));
+        assert_eq!(c.as_array().unwrap().len(), 6, "an agent's title is no error");
+
+        // A machine as new as this one: its words kept.
+        let mut new = json!({ "t": "snapshot", "value": { "agents": [{ "failure": { "kind": "overloaded", "category": "unknown", "resumable": false } }] } });
+        sort_older_failures(&mut new);
+        assert_eq!(new["value"]["agents"][0]["failure"]["category"], "unknown");
+        let mut both = json!({ "t": "changes", "changes": [{ "path": ["agents", "0", "failure", "kind"], "value": "overloaded" }, { "path": ["agents", "0", "failure", "category"], "value": "unknown" }] });
+        sort_older_failures(&mut both);
+        assert_eq!(both["changes"].as_array().unwrap().len(), 2);
     }
 }
