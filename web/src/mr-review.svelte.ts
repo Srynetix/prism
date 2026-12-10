@@ -38,17 +38,56 @@ export const review = $state({
 /** The browser preview has no access to GitLab. */
 export const canReview = hasCore
 
-async function load<T>(store: Record<string, Entry<T>>, command: string, mr: MrRef, at: string, force: boolean, head: string | null = null) {
+/** A read under way, per store and MR: what it was asked for, and its end. */
+interface Run {
+  at: string
+  head: string | null
+  done: Promise<void>
+}
+const running = new Map<string, Run>()
+/** The read asked while another was under way, forced or for a newer MR: run once that one ends
+ * (one per store and MR, the latest ask's `at` and `head`). */
+const queued = new Map<string, { at: string; head: string | null; done: Promise<void> }>()
+
+function load<T>(store: Record<string, Entry<T>>, command: string, mr: MrRef, at: string, force: boolean, head: string | null = null): Promise<void> {
   const key = mrKey(mr)
+  const id = `${command} ${key}`
   const cur = store[key]
-  if (!canReview() || cur?.loading || (!force && cur && cur.at === at && !cur.error)) return
-  store[key] = { data: cur?.data ?? null, error: null, loading: true, at, head: cur?.head }
-  try {
-    const data = await invoke<T>(command, mrArgs(mr))
-    store[key] = { data, error: null, loading: false, at, head }
-  } catch (e) {
-    store[key] = { data: cur?.data ?? null, error: String(e), loading: false, at, head: cur?.head }
+  if (!canReview()) return Promise.resolve()
+  const run = running.get(id)
+  if (run) {
+    // The one under way answers it: same MR, same head, not forced.
+    if (!force && run.at === at && (head === null || run.head === head)) return run.done
+    // Otherwise read again once it ends: begun before a push or a refresh, it may not show them.
+    const next = queued.get(id)
+    if (next) {
+      next.at = at
+      next.head = head
+      return next.done
+    }
+    const ask = { at, head, done: Promise.resolve() }
+    ask.done = run.done.then(() => {
+      queued.delete(id)
+      return load(store, command, mr, ask.at, true, ask.head)
+    })
+    queued.set(id, ask)
+    return ask.done
   }
+  // A diff is read again for a new head too: a push the MR's `updated_at` did not show.
+  if (!force && cur && cur.at === at && (head === null || cur.head === head) && !cur.error) return Promise.resolve()
+  store[key] = { data: cur?.data ?? null, error: null, loading: true, at, head: cur?.head }
+  const done = (async () => {
+    try {
+      const data = await invoke<T>(command, mrArgs(mr))
+      store[key] = { data, error: null, loading: false, at, head }
+    } catch (e) {
+      store[key] = { data: cur?.data ?? null, error: String(e), loading: false, at, head: cur?.head }
+    } finally {
+      running.delete(id)
+    }
+  })()
+  running.set(id, { at, head, done })
+  return done
 }
 
 export const loadDetail = (mr: MrRef, at: string, force = false) => load(review.detail, 'mr_detail', mr, at, force)
@@ -60,6 +99,21 @@ export const loadCommits = (mr: MrRef, at: string, force = false) => load(review
 export const mrFile = (mr: MrRef, path: string) => invoke<string>('mr_file', { ...mrArgs(mr), path })
 /** An image of the MR's diff as a `data:` URL: on its source branch, or (`old`) on its target branch. */
 export const mrImage = (mr: MrRef, path: string, old: boolean) => invoke<string>('mr_image', { ...mrArgs(mr), path, old })
+
+/**
+ * Refresh of its drawer, not waiting for the next poll: the forge read again and waited for (the
+ * MR's head and pipeline in the snapshot; within seconds of another, or the GitHub quota low, not
+ * read), then its detail, and the diff and commits already read, for the MR as the snapshot has it
+ * now (`now`: its `updated_at` and head). Throws the first read's error.
+ */
+export async function refreshMr(mr: MrRef, now: () => { at: string; head: string | null }) {
+  const key = mrKey(mr)
+  await invoke<boolean>('refresh_forge')
+  const { at, head } = now()
+  await Promise.all([loadDetail(mr, at, true), review.diff[key] ? loadDiff(mr, at, true, head) : null, review.commits[key] ? loadCommits(mr, at, true) : null])
+  const error = review.detail[key]?.error ?? review.diff[key]?.error ?? review.commits[key]?.error
+  if (error) throw new Error(error)
+}
 
 /** Approvals under way, per MR: a second one (its drawer, its ⋯ menu, the palette) waits for the first. */
 const approving = new Set<string>()
