@@ -128,7 +128,8 @@ export function dismissable(close: () => void, { trigger, resize = false, escape
     const opened = performance.now()
     const click = (e: MouseEvent) => {
       const t = e.target as Node | null
-      if (e.timeStamp <= opened || !t?.isConnected || el.contains(t) || trigger?.()?.contains(t)) return
+      // A field's suggestions are drawn on the body, above the popup they belong to.
+      if (e.timeStamp <= opened || !t?.isConnected || el.contains(t) || trigger?.()?.contains(t) || (t instanceof Element && t.closest('.suggest'))) return
       close()
     }
     window.addEventListener('click', click)

@@ -231,11 +231,12 @@
   /**
    * A press outside the button and the popup closes it; the ticket and description in
    * progress stay in `timeDraft`. A row's "Log time" menu, which opens it, is not
-   * affected: the popup is only opened after that press.
+   * affected: the popup is only opened after that press. The ticket field's suggestions,
+   * drawn on the body above the dialogs, are part of the popup.
    */
   function onOutside(e: PointerEvent) {
     const target = e.target as Element | null
-    if (!timeDraft.open || !target?.isConnected || root?.contains(target)) return
+    if (!timeDraft.open || !target?.isConnected || root?.contains(target) || target.closest('.suggest')) return
     timeDraft.open = false
   }
 </script>
