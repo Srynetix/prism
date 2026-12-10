@@ -17,6 +17,12 @@ pub struct Hub {
     /// An action from Prism changed the forge (merge, approval, comment, retry…): its reads come
     /// again at once rather than at their pace.
     forge: std::sync::Arc<watch::Sender<()>>,
+    /// When the last forge read that went through began (`forge_read`): what a manual refresh waits for.
+    forge_read: std::sync::Arc<watch::Sender<Option<std::time::Instant>>>,
+    /// The GitHub quota runs low and slows its reads down (`set_forge_paced`): no manual refresh then.
+    forge_paced: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The last manual refresh of the forge (`refresh_forge`): at most one every `MANUAL_EVERY`.
+    manual: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// What the alerts read of the stores the window and the phones share (`prefs`).
     prefs: std::sync::Arc<std::sync::RwLock<std::sync::Arc<crate::alerts::Prefs>>>,
     /// The snapshot changed: the alerts are computed again (`crate::alerts::run`).
@@ -28,6 +34,10 @@ pub struct Hub {
 /// Minimum collection pace when the window is hidden.
 const HIDDEN_MIN: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// At most one manual refresh of the forge this often, whoever asks (the window, a phone): each one
+/// reads every followed repository again, caches set aside.
+const MANUAL_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl Default for Hub {
     fn default() -> Self {
         Self::new()
@@ -37,7 +47,7 @@ impl Default for Hub {
 impl Hub {
     pub fn new() -> Self {
         let (tx, _) = watch::channel(Snapshot::default());
-        Self { tx, visible: Default::default(), watching: Default::default(), shown: Default::default(), forge: std::sync::Arc::new(watch::channel(()).0), prefs: Default::default(), alerts_wake: Default::default(), refreshing: Default::default() }.with_visible(true)
+        Self { tx, visible: Default::default(), watching: Default::default(), shown: Default::default(), forge: std::sync::Arc::new(watch::channel(()).0), forge_read: std::sync::Arc::new(watch::channel(None).0), forge_paced: Default::default(), manual: Default::default(), prefs: Default::default(), alerts_wake: Default::default(), refreshing: Default::default() }.with_visible(true)
     }
 
     fn with_visible(self, v: bool) -> Self {
@@ -112,6 +122,44 @@ impl Hub {
     /// The forge was changed from Prism: its reads waiting in `pause_forge` come again now.
     pub fn forge_changed(&self) {
         self.forge.send_replace(());
+    }
+
+    /// A forge read that began at `began` went through: the manual refreshes asked before it are done.
+    pub fn forge_read(&self, began: std::time::Instant) {
+        self.forge_read.send_if_modified(|last| {
+            let later = last.is_none_or(|t| t < began);
+            if later {
+                *last = Some(began);
+            }
+            later
+        });
+    }
+
+    /// The GitHub quota slows the forge's reads down (`true`), or no longer does.
+    pub fn set_forge_paced(&self, paced: bool) {
+        self.forge_paced.store(paced, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// A manual refresh (an MR drawer's Refresh): the forge read again now, waited for until a read
+    /// begun after the ask went through, at most `timeout`. `false`, nothing woken: one was asked
+    /// less than `MANUAL_EVERY` ago, or the GitHub quota slows the reads down.
+    pub async fn refresh_forge(&self, timeout: std::time::Duration) -> bool {
+        let asked = std::time::Instant::now();
+        {
+            let mut last = self.manual.lock().unwrap_or_else(|e| e.into_inner());
+            if self.forge_paced.load(std::sync::atomic::Ordering::Relaxed) || last.is_some_and(|t| asked.duration_since(t) < MANUAL_EVERY) {
+                return false;
+            }
+            *last = Some(asked);
+        }
+        let mut read = self.forge_read.subscribe();
+        // No forge read went through yet (none configured, or the first one under way): not waited for.
+        let waits = read.borrow_and_update().is_some();
+        self.forge_changed();
+        if waits {
+            let _ = tokio::time::timeout(timeout, read.wait_for(|t| t.is_some_and(|t| t >= asked))).await;
+        }
+        true
     }
 
     /// What a forge read waits on in `pause_forge`, taken before its first read.
@@ -250,6 +298,38 @@ pub async fn new_day(day: chrono::NaiveDate) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A manual refresh wakes the forge and waits for a read begun after it; a second one within
+    /// `MANUAL_EVERY`, or one while the GitHub quota slows the reads, wakes nothing.
+    #[tokio::test]
+    async fn a_manual_refresh_waits_for_a_new_read() {
+        let hub = Hub::new();
+        let mut changes = hub.forge_changes();
+        // Nothing read yet: woken, not waited for.
+        assert!(hub.refresh_forge(Duration::from_secs(5)).await);
+        assert!(changes.has_changed().unwrap());
+        changes.mark_unchanged();
+        // Again at once: refused.
+        assert!(!hub.refresh_forge(Duration::from_secs(5)).await);
+        assert!(!changes.has_changed().unwrap());
+
+        let hub = Hub::new();
+        hub.forge_read(std::time::Instant::now());
+        let loop_hub = hub.clone();
+        // Taken before the ask, as a forge loop does before its first read.
+        let mut changes = hub.forge_changes();
+        let read = tokio::spawn(async move {
+            changes.changed().await.unwrap();
+            // A read begun after the ask: the refresh is over once it went through.
+            loop_hub.forge_read(std::time::Instant::now());
+        });
+        tokio::time::timeout(Duration::from_secs(5), hub.refresh_forge(Duration::from_secs(5))).await.expect("waited for the new read");
+        read.await.unwrap();
+
+        let hub = Hub::new();
+        hub.set_forge_paced(true);
+        assert!(!hub.refresh_forge(Duration::from_secs(5)).await);
+    }
 
     #[test]
     fn update_notifies_only_on_change() {

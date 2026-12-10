@@ -153,14 +153,19 @@ pub async fn mr_image(state: State<'_, AppState>, repo: Option<String>, iid: u64
 }
 
 /// Reads the forge again at once, its caches set aside (open MRs, their heads and pipelines),
-/// without waiting for the next poll: an MR drawer's Refresh. The snapshot follows when it is done.
+/// without waiting for the next poll: an MR drawer's Refresh. Replies once the snapshot has it (at
+/// most `REFRESH_WAIT`); `false`, nothing read: one was asked a few seconds ago, or the GitHub quota
+/// slows the reads down (`Hub::refresh_forge`).
 #[prism_macros::command]
-pub async fn refresh_forge(state: State<'_, AppState>) -> Cmd {
-    if !crate::demo::active() {
-        state.hub.forge_changed();
+pub async fn refresh_forge(state: State<'_, AppState>) -> Cmd<bool> {
+    if crate::demo::active() {
+        return Ok(false);
     }
-    Ok(())
+    Ok(state.hub.refresh_forge(REFRESH_WAIT).await)
 }
+
+/// The longest a manual refresh waits for the forge's read (several repositories, slow forge).
+const REFRESH_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Approve an MR, or remove my approval; `head`, the commit of the diff its drawer showed (the
 /// approval is for it: pushed since, refused).

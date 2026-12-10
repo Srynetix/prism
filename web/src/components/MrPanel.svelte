@@ -166,9 +166,15 @@
     refreshing = true
     refreshError = null
     try {
-      await refreshMr(m, m.updated_at)
+      const ref = { iid: m.iid, repo: m.repo }
+      // The MR as the snapshot has it once the forge was read again: its new head, its diff's.
+      const was = m
+      await refreshMr(ref, () => {
+        const now = m && sameMr(m, ref) ? m : was
+        return { at: now.updated_at, head: now.head_sha ?? null }
+      })
     } catch (e) {
-      refreshError = String(e)
+      refreshError = e instanceof Error ? e.message : String(e)
     } finally {
       refreshing = false
     }

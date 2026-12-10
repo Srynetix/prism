@@ -253,6 +253,7 @@ pub async fn run(cfg: ForgeConfig, repos: Repos, pipeline_repos: Vec<PipelineRep
         if !wait.is_zero() && hub.pause_forge(wait, &mut changes).await {
             followed.iter_mut().for_each(Followed::forget);
         }
+        let began = std::time::Instant::now();
         me.refresh().await;
         let since = Utc::now() - chrono::Duration::days(cfg.merged_days.into());
         let prs = futures::future::join_all(followed.iter_mut().map(|f| {
@@ -262,9 +263,11 @@ pub async fn run(cfg: ForgeConfig, repos: Repos, pipeline_repos: Vec<PipelineRep
         let pipelines = poll::pipelines(&pipeline_repos, &mut refs, protected_refs, |r, b| async move { branch_pipelines(r, &b).await });
         let (prs, pipelines) = tokio::join!(prs, pipelines);
         hub.update(|s| poll::merge(s, me.login.clone(), prs.iter().map(|(r, got)| (r, got.as_ref().ok().map(|g| (&g.mrs[..], &g.pending[..])))), &pipelines));
+        hub.forge_read(began);
         // After the data: whoever sees the source as answered also sees what it brought.
         let quota = prs.iter().filter_map(|(_, got)| got.as_ref().ok()?.quota).min_by_key(|q| q.0);
         wait = pace(every, quota, Utc::now());
+        hub.set_forge_paced(wait > every);
         let errors = |primary: bool| -> Vec<String> {
             let mut list = poll::errors(prs.iter().map(|(r, got)| (r, got.as_ref().err())), &pipelines, primary);
             if primary && wait > every {
@@ -297,6 +300,7 @@ pub async fn run_elsewhere(cfg: ForgeConfig, repos: Vec<(String, String)>, hub: 
         if !wait.is_zero() && hub.pause_forge(wait, &mut changes).await {
             followed.iter_mut().for_each(Followed::forget);
         }
+        let began = std::time::Instant::now();
         me.refresh().await;
         let since = Utc::now() - chrono::Duration::days(cfg.merged_days.into());
         let read = futures::future::join_all(followed.iter_mut().map(|f| {
@@ -306,11 +310,13 @@ pub async fn run_elsewhere(cfg: ForgeConfig, repos: Vec<(String, String)>, hub: 
         .await;
         let quota = read.iter().filter_map(|(_, got)| got.as_ref().ok()?.quota).min_by_key(|q| q.0);
         wait = pace(every, quota, Utc::now());
+        hub.set_forge_paced(wait > every);
         let mut errors: Vec<String> = read.iter().filter_map(|(repo, got)| Some(format!("{repo}: {:#}", got.as_ref().err()?))).collect();
         if wait > every {
             errors.push(format!("GitHub API quota nearly used ({} points left): next read in {} min", quota.map(|q| q.0).unwrap_or(0), wait.as_secs().div_ceil(60)));
         }
         crate::forge::elsewhere::set(&hub, crate::forge::Provider::Github, me.login.clone(), read.into_iter().map(|(repo, got)| (repo, got.ok().map(|r| r.mrs))).collect());
+        hub.forge_read(began);
         for e in &errors {
             tracing::warn!("github repos: {e}");
         }

@@ -52,10 +52,12 @@ pub async fn run(cfg: GitlabConfig, forge: crate::config::ForgeConfig, mr_repos:
         if !std::mem::take(&mut first) && hub.pause_forge(every, &mut changes).await {
             merged.forget();
         }
+        let began = std::time::Instant::now();
         let c = collect(&cfg, forge.merged_days, &mr_repos, &pipeline_repos, &mut refs, &merged).await;
         // The user GitLab answered for: the primary repository's read, failing that another's.
         let me = c.mrs.iter().find_map(|(_, got)| got.as_ref().ok()?.me.clone());
         hub.update(|s| poll::merge(s, me, c.mrs.iter().map(|(r, got)| (r, got.as_ref().ok().map(|g| (&g.mrs[..], &[][..])))), &c.pipelines));
+        hub.forge_read(began);
         // After the data: whoever sees the source as answered also sees what it brought.
         let primary = poll::errors(c.mrs.iter().map(|(r, got)| (r, got.as_ref().err())), &c.pipelines, true);
         let others = poll::errors(c.mrs.iter().map(|(r, got)| (r, got.as_ref().err())), &c.pipelines, false);
@@ -218,11 +220,13 @@ pub async fn run_elsewhere(forge: crate::config::ForgeConfig, repos: Vec<(String
         if !std::mem::take(&mut first) && hub.pause_forge(every, &mut changes).await {
             merged.forget();
         }
+        let began = std::time::Instant::now();
         let since = (Utc::now() - chrono::Duration::days(forge.merged_days.into())).to_rfc3339();
         let read = futures::future::join_all(repos.iter().map(|(name, project)| repo_mrs(Some(name), project, &since, &merged).map(move |r| (name.clone(), r)))).await;
         let errors: Vec<String> = read.iter().filter_map(|(name, r)| Some(format!("{name}: {:#}", r.as_ref().err()?))).collect();
         let me = read.iter().find_map(|(_, r)| r.as_ref().ok()?.me.clone());
         crate::forge::elsewhere::set(&hub, crate::forge::Provider::Gitlab, me, read.into_iter().map(|(name, r)| (name, r.ok().map(|r| r.mrs))).collect());
+        hub.forge_read(began);
         for e in &errors {
             tracing::warn!("gitlab repos: {e}");
         }
