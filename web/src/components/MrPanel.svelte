@@ -44,7 +44,7 @@
   import { labelPick, pickLabels } from '../mr-labels.svelte'
   import { peoplePick, pickPeople, setMrPeople, type PeopleKind } from '../mr-people.svelte'
   import { hasCore } from '../bridge'
-  import { approve, canReview, comment, commentLine, loadCommits, loadDetail, loadDiff, mrFile, mrImage, projectWeb, requestChanges, resolveThread, review } from '../mr-review.svelte'
+  import { approve, canReview, comment, refreshMr, commentLine, loadCommits, loadDetail, loadDiff, mrFile, mrImage, projectWeb, requestChanges, resolveThread, review } from '../mr-review.svelte'
   import { mrKey, sameMr, type MrRef } from '../mr-ref'
   import { isLarge, lines } from '../mr-size'
   import { alertSettings, mrTickets } from '../conventions'
@@ -159,6 +159,21 @@
     }
   }
 
+  let refreshing = $state(false)
+  let refreshError = $state<string | null>(null)
+  async function refresh() {
+    if (!m || refreshing) return
+    refreshing = true
+    refreshError = null
+    try {
+      await refreshMr(m, m.updated_at)
+    } catch (e) {
+      refreshError = String(e)
+    } finally {
+      refreshing = false
+    }
+  }
+
   let approving = $state(false)
   let approveError = $state<string | null>(null)
   async function toggleApproval() {
@@ -170,6 +185,8 @@
       await approve(m, !detail.data.user_has_approved, m.updated_at, diff?.data ? (diff.head ?? null) : null)
     } catch (e) {
       approveError = String(e)
+      // Refused, often for a head pushed since Prism last read it: read again for the next try.
+      void refresh()
     } finally {
       approving = false
     }
@@ -338,6 +355,7 @@
           title={withdrawError ? t('Failed: {error}', { error: withdrawError }) : detail.data.user_requested_changes ? (onGithub(m) ? t('You requested changes · GitHub cannot take it back: dismiss your review there') : t('You requested changes · click to take your request back')) : t('Request changes, with a comment saying which')}
         >{#if withdrawing}…{:else if detail.data.user_requested_changes}<Icon name="warning" /> {t('Changes requested')}{:else}{t('Request changes')}{/if}</button>
       {/if}
+      {#if m && hasCore()}<button class="btn sm icon ghost" class:error={!!refreshError} onclick={refresh} disabled={refreshing} title={refreshError ? t('Failed: {error}', { error: refreshError }) : t('Read this merge request again now (its last commit, approvals, pipeline)')} aria-label={t('Refresh')}><Icon name="refresh" spin={refreshing} /></button>{/if}
       {#if m && !phone}<button class="btn sm icon ghost" onclick={() => copyText(m.url, t('Link to {name} copied', { name: mrNumber(m.iid, m.forge) }))} title={t('Copy link')} aria-label={t('Copy link')}><Icon name="copy" /></button>{/if}
       {#if m}<a class="btn sm icon ghost" href={m.url} target="_blank" rel="noreferrer" title={t('Open in {forge}', { forge: forgeName(m?.forge) })} aria-label={t('Open in {forge}', { forge: forgeName(m?.forge) })}><Icon name="external" /></a>{/if}
       {#if tab === 'changes' && !phone}<button class="btn sm icon ghost" onclick={toggleFull} title={full ? t('Exit full screen (f)') : t('Full screen (f)')} aria-label={t('Full screen')} aria-pressed={full}><Icon name={full ? 'shrink' : 'expand'} /></button>{/if}

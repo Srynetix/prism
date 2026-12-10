@@ -239,6 +239,7 @@ commands! {
     // My sprint (`crate::retro`).
     tracker::retro_get: Read [phone: state, points: Option<Vec<crate::blocks::trail::retro::RetroPoint>>; sync],
     tracker::retro_keep: Act [demo: own] [phone: state, history: Option<Vec<crate::blocks::trail::retro::RetroSummary>>; sync],
+    forge::refresh_forge: Read [phone: state],
     forge::mr_detail: Read [phone: state, repo: Option<String>, iid: u64],
     forge::mr_diff: Read [phone: state, repo: Option<String>, iid: u64],
     forge::mr_commits: Read [phone: state, repo: Option<String>, iid: u64],

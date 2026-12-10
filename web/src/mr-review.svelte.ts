@@ -41,7 +41,8 @@ export const canReview = hasCore
 async function load<T>(store: Record<string, Entry<T>>, command: string, mr: MrRef, at: string, force: boolean, head: string | null = null) {
   const key = mrKey(mr)
   const cur = store[key]
-  if (!canReview() || cur?.loading || (!force && cur && cur.at === at && !cur.error)) return
+  // A diff is read again for a new head too: a push the MR's `updated_at` did not show.
+  if (!canReview() || cur?.loading || (!force && cur && cur.at === at && (head === null || cur.head === head) && !cur.error)) return
   store[key] = { data: cur?.data ?? null, error: null, loading: true, at, head: cur?.head }
   try {
     const data = await invoke<T>(command, mrArgs(mr))
@@ -60,6 +61,19 @@ export const loadCommits = (mr: MrRef, at: string, force = false) => load(review
 export const mrFile = (mr: MrRef, path: string) => invoke<string>('mr_file', { ...mrArgs(mr), path })
 /** An image of the MR's diff as a `data:` URL: on its source branch, or (`old`) on its target branch. */
 export const mrImage = (mr: MrRef, path: string, old: boolean) => invoke<string>('mr_image', { ...mrArgs(mr), path, old })
+
+/**
+ * Refresh of its drawer, not waiting for the next poll: the forge read again (the MR's head and
+ * pipeline in the snapshot; its diff follows the new head), its detail and the commits read.
+ */
+export async function refreshMr(mr: MrRef, at: string) {
+  const key = mrKey(mr)
+  await Promise.all([
+    invoke<void>('refresh_forge'),
+    loadDetail(mr, at, true),
+    review.commits[key] ? loadCommits(mr, at, true) : null,
+  ])
+}
 
 /** Approvals under way, per MR: a second one (its drawer, its ⋯ menu, the palette) waits for the first. */
 const approving = new Set<string>()

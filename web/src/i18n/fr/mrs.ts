@@ -279,6 +279,7 @@ export default {
   'You approved · GitHub cannot take it back: dismiss your review there': 'Vous avez approuvé · GitHub ne permet pas de revenir dessus : rejetez votre revue là-bas',
   'You approved · click to revoke your approval': 'Vous avez approuvé · cliquer pour retirer votre approbation',
   'Approve this merge request': 'Approuver cette merge request',
+  'Read this merge request again now (its last commit, approvals, pipeline)': 'Relire cette merge request maintenant (son dernier commit, ses approbations, son pipeline)',
   'Approved': 'Approuvée',
   'You requested changes · GitHub cannot take it back: dismiss your review there': 'Vous avez demandé des modifications · GitHub ne permet pas de revenir dessus : rejetez votre revue là-bas',
   'You requested changes · click to take your request back': 'Vous avez demandé des modifications · cliquer pour retirer votre demande',

@@ -152,6 +152,16 @@ pub async fn mr_image(state: State<'_, AppState>, repo: Option<String>, iid: u64
     state.forge().mr_image(&state.hub, repo.as_deref(), iid, &path, old).await.map_err(Into::into)
 }
 
+/// Reads the forge again at once, its caches set aside (open MRs, their heads and pipelines),
+/// without waiting for the next poll: an MR drawer's Refresh. The snapshot follows when it is done.
+#[prism_macros::command]
+pub async fn refresh_forge(state: State<'_, AppState>) -> Cmd {
+    if !crate::demo::active() {
+        state.hub.forge_changed();
+    }
+    Ok(())
+}
+
 /// Approve an MR, or remove my approval; `head`, the commit of the diff its drawer showed (the
 /// approval is for it: pushed since, refused).
 #[prism_macros::command]
