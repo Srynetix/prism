@@ -17,3 +17,11 @@ export const mrKey = (r: MrRef) => `${r.repo ?? ''}${mrNumber(r.iid, mrForge(r))
 export const sameMr = (a: MrRef, b: MrRef) => a.iid === b.iid && (a.repo ?? null) === (b.repo ?? null)
 /** The arguments of a Tauri command on an MR. */
 export const mrArgs = (r: MrRef) => ({ iid: r.iid, repo: r.repo ?? null })
+
+/**
+ * In conflict with its target: as the forge says, or as Prism's check in the local clone found it
+ * (`conflict_files`), which the forge only says once asked (GitLab: once a rebase failed).
+ */
+export const inConflict = (m: { conflicts: boolean; conflict_files?: string[] }) => m.conflicts || !!m.conflict_files?.length
+/** The files the local clone found in conflict, one per line after a first one, for a title; nothing otherwise. */
+export const conflictFiles = (m: { conflict_files?: string[] }) => (m.conflict_files?.length ? `\n${m.conflict_files.join('\n')}` : '')

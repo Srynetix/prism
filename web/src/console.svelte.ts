@@ -19,7 +19,7 @@ import { canRetry, canRunPipeline, mergeMr, rebaseMr, retryPipeline, runMrPipeli
 import { canShowLogs, openPipeline } from './logs.svelte'
 import { approve } from './mr-review.svelte'
 import { copy, toast } from './toast.svelte'
-import { mrKey } from './mr-ref'
+import { inConflict, mrKey } from './mr-ref'
 import { canMerge, mergeState, openMrs, rebaseHint } from './rules'
 import type { MergeRequest } from './types'
 import { forgeName, meOn, mrNumber } from './forge'
@@ -147,7 +147,7 @@ const COMMANDS: Record<string, Command> = {
           return ok(t('{mr} merged into {branch}', { mr: key, branch: m.target_branch }))
         case 'rebase':
           if (!ready(needsApp() ?? opened)) return
-          if (m.conflicts) return err(t('{mr} has conflicts with {branch}: rebase it by hand or with an agent', { mr: key, branch: m.target_branch }))
+          if (inConflict(m)) return err(t('{mr} has conflicts with {branch}: rebase it by hand or with an agent', { mr: key, branch: m.target_branch }))
           if (!rebaseHint(m)) return err(t('{mr} does not need a rebase', { mr: key }))
           await rebaseMr(m)
           return ok(t('{forge} rebases {mr} onto {branch}', { forge: forgeName(m.forge), mr: key, branch: m.target_branch }))

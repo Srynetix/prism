@@ -9,7 +9,7 @@ import { awaitingApproval, isApproved, isDone, nextStep, type StepTone } from '.
 import { conventions, namesTicket } from './conventions'
 import { changeStatus, setMine } from './ticket-view.svelte'
 import type { MergeRequest, Person, StatusOption, Ticket } from './types'
-import { mrKey } from './mr-ref'
+import { inConflict, mrKey } from './mr-ref'
 
 /**
  * Next step of a ticket, in plain words, with the action that unblocks it: the same idea as for
@@ -57,7 +57,7 @@ export function ticketStep(t: Ticket, me: Person | null, statuses: StatusOption[
   const mine = !!me && t.assignees.some((a) => a.id === me.id)
   const mrs = mrsOf(t.id, t.repo)
   // Of several open MRs, the most blocked one speaks for the ticket: a conflict first.
-  const open = mrs.find((m) => m.state === 'opened' && m.conflicts) ?? mrs.find((m) => m.state === 'opened')
+  const open = mrs.find((m) => m.state === 'opened' && inConflict(m)) ?? mrs.find((m) => m.state === 'opened')
   const merged = mrs.find((m) => m.state === 'merged')
 
   if (open) {

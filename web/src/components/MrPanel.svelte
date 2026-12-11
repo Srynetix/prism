@@ -45,7 +45,7 @@
   import { peoplePick, pickPeople, setMrPeople, type PeopleKind } from '../mr-people.svelte'
   import { hasCore } from '../bridge'
   import { approve, canReview, comment, refreshMr, commentLine, loadCommits, loadDetail, loadDiff, mrFile, mrImage, projectWeb, requestChanges, resolveThread, review } from '../mr-review.svelte'
-  import { mrKey, sameMr, type MrRef } from '../mr-ref'
+  import { conflictFiles, inConflict, mrKey, sameMr, type MrRef } from '../mr-ref'
   import { isLarge, lines } from '../mr-size'
   import { alertSettings, mrTickets } from '../conventions'
   import { keys } from '../platform'
@@ -537,10 +537,10 @@
             <h3>{t('Merge')}</h3>
             <div class="row">
               <!-- A conflict first: it blocks the rest (the merge queue's rebase would fail). -->
-              {#if m.conflicts}<span class="pill ko" title={t('Conflicts with {branch}: rebase it by hand, or with an agent', { branch: m.target_branch })}>{t('conflicts')}</span>{/if}
+              {#if inConflict(m)}<span class="pill ko" title={t('Conflicts with {branch}: rebase it by hand, or with an agent', { branch: m.target_branch }) + conflictFiles(m)}>{t('conflicts')}</span>{/if}
               {#if queueLabel && hasMergeQueue(m)}<MergeQueueButton mr={m} label={queueLabel} wide />{/if}
               {#if queueLabel && snap?.merge_priority_prefix && hasMergeQueue(m)}<MergePriorityPicker mr={m} prefix={snap.merge_priority_prefix} />{/if}
-              {#if !m.draft && (m.auto_merge || !m.conflicts)}<span class="am" class:on={m.auto_merge}>{#if m.auto_merge}<Icon name="automerge" /> {t('Auto-merge set')}{:else}{t('Auto-merge')}{/if} <AutoMergeButton mr={m} /></span>{/if}
+              {#if !m.draft && (m.auto_merge || !inConflict(m))}<span class="am" class:on={m.auto_merge}>{#if m.auto_merge}<Icon name="automerge" /> {t('Auto-merge set')}{:else}{t('Auto-merge')}{/if} <AutoMergeButton mr={m} /></span>{/if}
               {#if rebaseHint(m)}<span class="am">{t('Rebase onto {branch}', { branch: m.target_branch })} <RebaseButton mr={m} /></span>{/if}
               <span class="grow"></span>
               <button class="btn" class:danger={!!draftError} class:busy={draftBusy} disabled={draftBusy} onclick={toggleDraft} title={draftError ?? (m.draft ? t('Remove the Draft: prefix: the MR can be merged') : t('Add the Draft: prefix: the MR cannot be merged'))}>{draftBusy ? '…' : m.draft ? t('Mark as ready') : t('Mark as draft')}</button>

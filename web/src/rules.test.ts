@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { awaitsMyReview, canQueue, waitingAlert, isApproved, mergeState, nextStep, onlyWaitsForCi } from './rules'
-import type { MergeRequest } from './types'
+import { awaitsMyReview, canQueue, intoMainBranch, waitingAlert, isApproved, mergeState, nextStep, onlyWaitsForCi } from './rules'
+import type { MergeRequest, Snapshot } from './types'
 
 const mr = (over: Partial<MergeRequest> = {}): MergeRequest => ({
   iid: 1,
@@ -123,5 +123,27 @@ describe('waiting sessions', () => {
     expect(waitingAlert(session({ needs_action: 'Answer its question' }))).toBe(true)
     expect(waitingAlert(session({ status: 'waiting_tool' }))).toBe(true)
     expect(waitingAlert(session({ origin: 'desktop' }))).toBe(true)
+  })
+})
+
+describe('intoMainBranch', () => {
+  // The primary clone's default branch is master; helm follows env/prod's pipeline.
+  const snap = {
+    repos: [{ name: 'app', is_main: true, base: 'master' }],
+    pipelines: [{ repo: 'helm', target: 'env/prod' }],
+  } as unknown as Snapshot
+  it('says main, the clone default and the followed branches are main ones, the others not', () => {
+    expect(intoMainBranch(snap, mr({ target_branch: 'main' }))).toBe(true)
+    expect(intoMainBranch(snap, mr({ target_branch: 'master' }))).toBe(true)
+    expect(intoMainBranch(snap, mr({ repo: 'helm', target_branch: 'master' }))).toBe(false)
+    expect(intoMainBranch(snap, mr({ repo: 'helm', target_branch: 'env/prod' }))).toBe(true)
+    expect(intoMainBranch(snap, mr({ target_branch: 'feat/base' }))).toBe(false)
+  })
+})
+
+describe('local conflicts', () => {
+  it('counts the local clone conflicts as conflicts', () => {
+    expect(canQueue(mr({ conflict_files: ['a.ts'] }))).toBe(false)
+    expect(nextStep(mr({ conflict_files: ['a.ts'], merge_status: 'need_rebase' }), 'me', null).label).toBe('Conflicts')
   })
 })

@@ -22,6 +22,8 @@ pub fn set(hub: &Hub, provider: Provider, me: Option<String>, read: Vec<(String,
                 None => list.extend(kept(s).filter(|m| m.repo.as_deref() == Some(repo.as_str()))),
             }
         }
+        // The local clones' conflicts first, as `Hub::update` would put them back: only a real change counts.
+        crate::state::apply_conflicts(&mut list, &s.local_conflicts);
         let me = me.clone().or_else(|| s.me_elsewhere.clone());
         let changed = s.merge_requests != list || s.me_elsewhere != me;
         s.merge_requests = list;

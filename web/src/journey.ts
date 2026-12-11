@@ -2,7 +2,7 @@ import { t as tr, tn } from './i18n.svelte'
 import { conventions, isDone, mrTickets, namesTicket } from './conventions'
 import { awaitsMyReview, changesRequested, failedStage, nextStep, rebaseFailed, ticketIndex, waitsForYou } from './rules'
 import { meOn } from './forge'
-import { mrKey } from './mr-ref'
+import { inConflict, mrKey } from './mr-ref'
 import { hasMergeQueue, repoName } from './repositories'
 import { ticketRef } from './tracker'
 import { cliOf } from './agent-cli'
@@ -85,7 +85,7 @@ export function ticketMrs(s: Snapshot, t: Pick<Ticket, 'id' | 'repo'>): MergeReq
 /** Of several open MRs, the most blocked one speaks for the ticket: a conflict, a red CI, then the latest. */
 function speaking(mrs: MergeRequest[]): MergeRequest | undefined {
   const open = mrs.filter((m) => m.state === 'opened')
-  return open.find((m) => m.conflicts || rebaseFailed(m)) ?? open.find((m) => m.pipeline === 'failed') ?? open[0]
+  return open.find((m) => inConflict(m) || rebaseFailed(m)) ?? open.find((m) => m.pipeline === 'failed') ?? open[0]
 }
 
 /** The agents launched on the ticket (linked by hand, or named in their title or branch), oldest first. */
@@ -94,14 +94,14 @@ export const ticketAgents = (s: Snapshot, id: string): Agent[] => s.agents.filte
 /** The step an open MR holds the ticket at, and whether it failed there. */
 function mrStep(m: MergeRequest): { step: StepId; failed: boolean } {
   if (m.draft) return { step: 'mr', failed: false }
-  if (m.conflicts || rebaseFailed(m) || m.pipeline === 'failed') return { step: 'mr', failed: true }
+  if (inConflict(m) || rebaseFailed(m) || m.pipeline === 'failed') return { step: 'mr', failed: true }
   if (m.approvals_left > 0 || changesRequested(m) || m.open_threads > 0) return { step: 'review', failed: false }
   return { step: 'merged', failed: false }
 }
 
 /** Why a red MR is red, in a few words. */
 function failure(m: MergeRequest): string {
-  if (m.conflicts) return tr('Conflicts with {target}', { target: m.target_branch })
+  if (inConflict(m)) return tr('Conflicts with {target}', { target: m.target_branch })
   if (rebaseFailed(m)) return tr('Rebase failed')
   const stage = m.head_pipeline ? failedStage(m.head_pipeline) : undefined
   return stage ? tr('CI failed: {stage}', { stage }) : tr('CI failed')
@@ -239,7 +239,7 @@ export const stageLabel = (s: Stage): string => ({ refinement: tr('Refinement'),
 function ciWords(m: MergeRequest): string {
   if (m.state !== 'opened') return ''
   if (m.pipeline === 'failed') return failure(m)
-  if (m.conflicts || rebaseFailed(m)) return failure(m)
+  if (inConflict(m) || rebaseFailed(m)) return failure(m)
   if (m.pipeline === 'success') return tr('CI green')
   if (m.pipeline && ['created', 'waiting_for_resource', 'preparing', 'pending', 'running'].includes(m.pipeline)) return tr('CI running')
   return ''
@@ -277,7 +277,7 @@ export function journal(s: Snapshot, t: Ticket, j: Journey, sprint?: string | nu
   if (j.step === 'dev' && !j.agents.some((a) => a.state === 'running')) stages.development.push({ key: 'dev', text: j.why || tr('In progress'), at: null, tone: 'now' })
   for (const m of mrs) {
     const ci = ciWords(m)
-    const red = m.state === 'opened' && (m.pipeline === 'failed' || m.conflicts || rebaseFailed(m))
+    const red = m.state === 'opened' && (m.pipeline === 'failed' || inConflict(m) || rebaseFailed(m))
     stages.development.push({ key: `mr:${mrKey(m)}`, text: m.draft ? tr('{mr} opened as a draft', { mr: mrKey(m) }) : tr('{mr} opened', { mr: mrKey(m) }), detail: ci || undefined, at: m.created_at, tone: red ? 'ko' : m.draft && m.state === 'opened' ? 'now' : 'ok', mr: m })
   }
   if (!mrs.length && ahead('mr')) stages.development.push({ key: 'todo:mr', text: tr('MR'), at: null, tone: 'todo' })

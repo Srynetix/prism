@@ -10,7 +10,7 @@
   import Logo from './Logo.svelte'
   import Icon from './Icon.svelte'
   import type { MergeRequest, Snapshot, Ticket } from '../types'
-  import { awaitsMyReview, mergedOn, nextStep, openMrs, securityLabel } from '../rules'
+  import { awaitsMyReview, intoMainBranch, mergedOn, nextStep, openMrs, securityLabel } from '../rules'
   import PipelineBar from './PipelineBar.svelte'
   import CancelPipeline from './CancelPipeline.svelte'
   import RetryPipeline from './RetryPipeline.svelte'
@@ -80,7 +80,18 @@
     if (repo && !repoNames.includes(repo)) setRepo(null)
   })
   const byRepo = (m: MergeRequest) => repo === null || (m.repo ?? '') === repo
-  const shown = $derived(listed.filter(byRepo))
+  /**
+   * Target branch: only the MRs into a main branch (main, release, followed: `intoMainBranch`), or
+   * only the others (`mrs.target`). The row only appears with MRs of both kinds, or a choice made.
+   */
+  type Target = 'all' | 'main' | 'other'
+  let target = $state<Target>(pref<Target>('mrs.target', 'all'))
+  const setTarget = (v: Target) => setPref('mrs.target', (target = v))
+  const intoMain = (m: MergeRequest) => intoMainBranch(snap, m)
+  const byTarget = (m: MergeRequest) => target === 'all' || intoMain(m) === (target === 'main')
+  const inRepo = $derived(listed.filter(byRepo))
+  const intoMainCount = $derived(inRepo.filter(intoMain).length)
+  const shown = $derived(inRepo.filter(byTarget))
   /**
    * The dependencies between the MRs listed (`mr_deps`): with at least one, the list may show
    * them as chains (each MR under the one it waits for) or as a graph (`mrs.view`); the graph's
@@ -98,7 +109,7 @@
   /** Short: my open MRs and those awaiting my review, one row each. */
   const concerning = $derived(all.filter((m) => isMine(m) || awaitsMyReview(m, meOn(snap, m))))
   const day = $derived(selectedDay())
-  const merged = $derived(mergedOn(snap, day).filter((m) => (filter === 'team' || (filter === 'mine' && isMine(m))) && byAuthor(m) && byRepo(m)))
+  const merged = $derived(mergedOn(snap, day).filter((m) => (filter === 'team' || (filter === 'mine' && isMine(m))) && byAuthor(m) && byRepo(m) && byTarget(m)))
   /** Collapsible merged MRs section, state remembered. */
   let mergedOpen = $state(pref<boolean>('mrs.mergedOpen', true))
   function toggleMerged() {
@@ -175,6 +186,14 @@
         {@const n = listed.filter((m) => (m.repo ?? '') === r.key).length}
         <button class="rp" class:on={repo === r.key} class:zero={!n} style:--c={r.key ? repoColor(r.key) : 'var(--src-gitlab)'} onclick={() => setRepo(repo === r.key ? null : r.key)} title={repo === r.key ? t('Click: every repository') : t('Only the MRs of {repo}', { repo: r.name })}><i></i>{r.name} <b>{n}</b></button>
       {/each}
+    </div>
+  {/if}
+  {#if (target !== 'all' || (intoMainCount > 0 && intoMainCount < inRepo.length)) && !isShort('mrs')}
+    <div class="repos" role="group" aria-label={t('Target branch')}>
+      <span class="lab">{t('Into branch')}</span>
+      <button class="rp" class:on={target === 'all'} onclick={() => setTarget('all')}>{tc('mrs', 'All')} <b>{inRepo.length}</b></button>
+      <button class="rp" class:on={target === 'main'} class:zero={!intoMainCount} onclick={() => setTarget(target === 'main' ? 'all' : 'main')} title={target === 'main' ? t('Click: every target branch') : t('Only the MRs into a main branch: main, release, or one whose pipeline is followed')}>{t('Main branches')} <b>{intoMainCount}</b></button>
+      <button class="rp" class:on={target === 'other'} class:zero={intoMainCount === inRepo.length} onclick={() => setTarget(target === 'other' ? 'all' : 'other')} title={target === 'other' ? t('Click: every target branch') : t('Only the MRs into another branch (stacked on another MR, a long-lived branch)')}>{t('Other branches')} <b>{inRepo.length - intoMainCount}</b></button>
     </div>
   {/if}
   {#if isShort('mrs')}

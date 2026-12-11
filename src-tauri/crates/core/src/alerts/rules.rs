@@ -72,7 +72,7 @@ fn some(s: &Option<String>) -> Option<&str> {
 /// GitLab's last rebase of the MR failed, whoever asked for it: a commit in between conflicts
 /// although the branches do not as a whole. Rebased locally, by an agent, rather than retried.
 pub(super) fn rebase_failed(m: &MergeRequest) -> bool {
-    m.state == MrState::Opened && !m.conflicts && !m.rebase_in_progress && some(&m.merge_error).is_some_and(|e| e.to_lowercase().contains("rebase"))
+    m.state == MrState::Opened && !m.in_conflict() && !m.rebase_in_progress && some(&m.merge_error).is_some_and(|e| e.to_lowercase().contains("rebase"))
 }
 
 /// GitLab's reason, without its `Rebase failed:` lead.
@@ -96,12 +96,12 @@ pub(super) fn is_approved(m: &MergeRequest) -> bool {
 /// May go into the merge queue: neither a draft nor in conflict, its last rebase did not fail, no
 /// required approval missing.
 pub(super) fn can_queue(m: &MergeRequest) -> bool {
-    !m.draft && !m.conflicts && !rebase_failed(m) && m.approvals_left <= 0
+    !m.draft && !m.in_conflict() && !rebase_failed(m) && m.approvals_left <= 0
 }
 
 /// An open MR with nothing left but its running CI: the forge could merge it by itself once green.
 pub(super) fn only_waits_for_ci(m: &MergeRequest) -> bool {
-    m.state == MrState::Opened && !m.draft && !m.auto_merge && !m.conflicts && !rebase_failed(m) && !m.rebase_in_progress && !m.needs_rebase && m.merge_status != "need_rebase" && running(m.pipeline) && !changes_requested(m) && m.approvals_left <= 0 && m.open_threads == 0
+    m.state == MrState::Opened && !m.draft && !m.auto_merge && !m.in_conflict() && !rebase_failed(m) && !m.rebase_in_progress && !m.needs_rebase && m.merge_status != "need_rebase" && running(m.pipeline) && !changes_requested(m) && m.approvals_left <= 0 && m.open_threads == 0
 }
 
 /// Waits for my review: asked of me, not approved by me, no changes requested by me (the author's turn then).
@@ -693,7 +693,7 @@ impl<'a> Ctx<'a> {
                 fixes.push(Fix::Queue { iid: m.iid, repo: m.repo.clone() });
             }
             fixes.push(Self::mr_fix(m));
-            let first = if m.conflicts {
+            let first = if m.in_conflict() {
                 tr(" (conflicts first)")
             } else if rebase_failed(m) {
                 tr(" (failed rebase first)")
@@ -971,7 +971,7 @@ impl<'a> Ctx<'a> {
                 fixes
             };
             // In conflict: an agent rebases it and resolves the conflicts, where the branch has a worktree to go to.
-            if m.conflicts {
+            if m.in_conflict() {
                 out.push(mr(AlertRule::Conflicts, tr("conflicts").into(), Severity::Warn, tr!("{mr}: conflicts with {target}", mr = key, target = m.target_branch)).fixes(rebase()));
             } else if rebase_failed(m) {
                 // The forge could not rebase it: locally, by an agent, where the conflicting commit shows.

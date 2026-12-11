@@ -22,7 +22,7 @@
   import { ago } from '../time'
   import { forgeAvatar, initialsOf, personColor, repoColor } from '../people'
   import type { MergeRequest, Ticket } from '../types'
-  import { mrKey } from '../mr-ref'
+  import { conflictFiles, mrKey } from '../mr-ref'
   import { blocks, isLarge, lines, sizeTitle } from '../mr-size'
 
   /**
@@ -126,7 +126,7 @@
   </div>
   <div class="pipe"><PipelineBar pipeline={mr.head_pipeline} status={mr.pipeline} {now} /></div>
   <div class="right">
-    <span class="next" title={step.label}>{step.label}</span>
+    <span class="next" title={step.label + conflictFiles(mr)}>{step.label}</span>
     {#if primary}
       {#if 'href' in primary}
         <a class="btn sm claude" href={primary.href} title={primary.title}><Logo name="agent" size={10} />{primary.label}</a>

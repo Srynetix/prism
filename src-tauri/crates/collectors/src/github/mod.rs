@@ -1004,6 +1004,7 @@ impl From<GqlPr> for MergeRequest {
             head_pipeline,
             merge_status: merge_status(&p.merge_state_status, p.review_decision.as_deref()).into(),
             conflicts: p.mergeable == "CONFLICTING",
+            conflict_files: Vec::new(),
             needs_rebase: p.merge_state_status == "BEHIND",
             rebase_in_progress: false,
             merge_error: None,

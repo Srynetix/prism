@@ -186,7 +186,9 @@ impl Hub {
     /// computed again, shortly and away from the lock (`crate::alerts::run`; `refresh_alerts` now).
     pub fn update(&self, f: impl FnOnce(&mut Snapshot) -> bool) {
         let changed = self.tx.send_if_modified(|s| {
-            let changed = f(s);
+            let mut changed = f(s);
+            // A forge read's MRs, the local clones' conflicts on them again.
+            changed |= apply_conflicts(&mut s.merge_requests, &s.local_conflicts);
             if changed {
                 s.updated_at = Some(Utc::now());
             }
@@ -298,6 +300,36 @@ pub async fn new_day(day: chrono::NaiveDate) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// The local clones' conflicts stay on the MRs through each forge read, for their head commit
+    /// only, and leave them once no longer found.
+    #[test]
+    fn local_conflicts_survive_a_forge_read() {
+        let hub = Hub::new();
+        let mr = |sha: &str| MergeRequest { iid: 7, state: MrState::Opened, head_sha: Some(sha.into()), ..Default::default() };
+        hub.update(|s| {
+            s.local_conflicts = vec![LocalConflict { repo: None, iid: 7, head_sha: "abc".into(), files: vec!["a.rs".into()] }];
+            true
+        });
+        hub.update(|s| {
+            s.merge_requests = vec![mr("abc")];
+            true
+        });
+        let m = hub.subscribe().borrow().merge_requests[0].clone();
+        assert!(m.in_conflict() && !m.conflicts && m.conflict_files == ["a.rs"]);
+        // Pushed since: not that commit's.
+        hub.update(|s| {
+            s.merge_requests = vec![mr("def")];
+            true
+        });
+        assert!(!hub.subscribe().borrow().merge_requests[0].in_conflict());
+        hub.update(|s| {
+            s.merge_requests = vec![mr("abc")];
+            s.local_conflicts.clear();
+            true
+        });
+        assert!(!hub.subscribe().borrow().merge_requests[0].in_conflict());
+    }
 
     /// A manual refresh wakes the forge and waits for a read begun after it; a second one within
     /// `MANUAL_EVERY`, or one while the GitHub quota slows the reads, wakes nothing.

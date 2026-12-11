@@ -47,6 +47,12 @@ can_approve?: boolean | null,
  */
 pipeline: PipelineStatus | null, merge_status: string, conflicts: boolean, 
 /**
+ * The files it conflicts on with its target, as Prism's own check in the local clone finds
+ * them (`LocalConflict`): GitLab checks again only when asked, and says nothing of an MR to
+ * rebase before its rebase fails. `in_conflict` reads both.
+ */
+conflict_files?: Array<string>, 
+/**
  * Branch behind the target while the project requires a linear history:
  * to rebase before merging. Unlike `merge_status`, which only gives the first
  * blocker, true even while the MR is waiting for its review or its CI.

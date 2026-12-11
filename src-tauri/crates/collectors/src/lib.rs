@@ -6,6 +6,7 @@ pub mod argocd;
 pub mod calendar;
 pub mod ci_health;
 pub mod clickup;
+pub mod conflicts;
 pub mod mail;
 pub mod environments;
 pub mod forge;

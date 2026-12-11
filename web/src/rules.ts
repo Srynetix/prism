@@ -2,7 +2,7 @@ import type { Agent, ArchivedSession, ClaudeSession, MergeRequest, Pipeline, Pod
 import type { Alert } from './bindings/Alert'
 import { minutesSince } from './time'
 import { alertSettings, conventions, isDone, isProtected } from './conventions'
-import { mrKey } from './mr-ref'
+import { inConflict, mrKey } from './mr-ref'
 import { hasMergeQueue, repoName } from './repositories'
 import { ticketRef } from './tracker'
 import { BLOCK_DEFS } from './blocks'
@@ -65,6 +65,19 @@ export const awaitingApproval = (status: string) => conventions().review_statuse
 
 export const openMrs = (s: Snapshot) => s.merge_requests.filter((m) => m.state === 'opened')
 
+/**
+ * The MR goes into one of its repository's main branches: the main one (the configured one, or its
+ * clone's default), a release one, or one whose pipeline Prism follows (`pipeline_branches`, each
+ * repository's own main and release branches with them). Otherwise into another branch (stacked
+ * on a feature branch, a long-lived one).
+ */
+export function intoMainBranch(s: Snapshot, m: MergeRequest): boolean {
+  const target = m.target_branch
+  if (isProtected(target)) return true
+  const repo = m.repo ?? null
+  return s.pipelines.some((p) => (p.repo ?? null) === repo && p.target === target) || (s.repos ?? []).some((r) => (r.is_main ? !repo : r.name === repo) && r.base === target)
+}
+
 /** MRs merged on the given day (`YYYY-MM-DD`, local time). */
 export function mergedOn(s: Snapshot, day: string): MergeRequest[] {
   return s.merge_requests
@@ -83,7 +96,7 @@ export function mergeState(m: MergeRequest): { label: string; tone: MergeTone } 
     return { label: tr('merged {at}', { at }).trim(), tone: 'ok' }
   }
   if (m.draft) return { label: tr('draft'), tone: '' }
-  if (m.conflicts) return { label: tr('conflicts'), tone: 'ko' }
+  if (inConflict(m)) return { label: tr('conflicts'), tone: 'ko' }
   if (m.merge_status === 'need_rebase') return { label: tr('rebase'), tone: 'warn' }
   if (m.auto_merge) return { label: m.pipeline === 'success' ? tr('auto-merge') : tr('auto-merge · CI'), tone: m.pipeline === 'failed' ? 'ko' : 'info' }
   if (m.pipeline === 'failed') return { label: tr('blocked by CI'), tone: '' }
@@ -118,7 +131,7 @@ export function nextStep(m: MergeRequest, me: string | null, queueLabel?: string
   }
   const mine = !!me && m.author === me
   if (m.draft) return { label: tr('Draft'), tone: 'idle' }
-  if (m.conflicts) return { label: tr('Conflicts'), tone: 'blocked', primary: mine ? 'claude-rebase' : undefined }
+  if (inConflict(m)) return { label: tr('Conflicts'), tone: 'blocked', primary: mine ? 'claude-rebase' : undefined }
   // Before the merge queue and auto-merge: the queue's job asks GitLab for the rebase that failed.
   if (rebaseFailed(m)) return { label: tr('Rebase failed'), tone: 'blocked', primary: mine ? 'claude-rebase' : undefined }
   if (m.pipeline === 'failed') return { label: tr('CI failed'), tone: 'blocked', primary: mine ? 'claude-fix' : 'logs' }
@@ -144,7 +157,7 @@ export function nextStep(m: MergeRequest, me: string | null, queueLabel?: string
  * no auto-merge yet): the forge could merge it by itself once green. In the merge queue or not.
  */
 export const onlyWaitsForCi = (m: MergeRequest) =>
-  m.state === 'opened' && !m.draft && !m.auto_merge && !m.conflicts && !rebaseFailed(m) && !m.rebase_in_progress && !m.needs_rebase && m.merge_status !== 'need_rebase'
+  m.state === 'opened' && !m.draft && !m.auto_merge && !inConflict(m) && !rebaseFailed(m) && !m.rebase_in_progress && !m.needs_rebase && m.merge_status !== 'need_rebase'
   && !!m.pipeline && RUNNING.has(m.pipeline) && !changesRequested(m) && m.approvals_left <= 0 && m.open_threads === 0
 
 /** Security label of an MR (`security`, `type::security`, `Security fix`…), if there is one. */
@@ -163,7 +176,7 @@ export const canMerge = (m: MergeRequest) => m.state === 'opened' && !m.draft &&
  * in between conflicts although the branches do not as a whole. Whatever its merge status, which
  * GitLab does not always set back to "to rebase"; rebased locally, by an agent, rather than retried.
  */
-export const rebaseFailed = (m: MergeRequest) => m.state === 'opened' && !m.conflicts && !m.rebase_in_progress && !!m.merge_error && /rebase/i.test(m.merge_error)
+export const rebaseFailed = (m: MergeRequest) => m.state === 'opened' && !inConflict(m) && !m.rebase_in_progress && !!m.merge_error && /rebase/i.test(m.merge_error)
 
 /** GitLab's reason, without its `Rebase failed:` lead. */
 /**
@@ -171,12 +184,12 @@ export const rebaseFailed = (m: MergeRequest) => m.state === 'opened' && !m.conf
  * fail — the queue's job would only fail the same rebase again — and no required approval is
  * missing: the forge would refuse the merge.
  */
-export const canQueue = (m: MergeRequest) => !m.draft && !m.conflicts && !rebaseFailed(m) && m.approvals_left <= 0
+export const canQueue = (m: MergeRequest) => !m.draft && !inConflict(m) && !rebaseFailed(m) && m.approvals_left <= 0
 
 export const rebaseFailure = (m: MergeRequest) => (m.merge_error ?? '').replace(/^rebase failed:\s*/i, '').trim()
 
 export const rebaseHint = (m: MergeRequest) =>
-  m.state === 'opened' && (m.needs_rebase || m.merge_status === 'need_rebase') && !m.conflicts && !m.rebase_in_progress
+  m.state === 'opened' && (m.needs_rebase || m.merge_status === 'need_rebase') && !inConflict(m) && !m.rebase_in_progress
 
 export function awaitsMyReview(m: MergeRequest, me: string | null): boolean {
   // Changes requested by me: the author's turn, not mine.
