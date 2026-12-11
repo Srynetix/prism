@@ -172,27 +172,32 @@ impl Ask {
         Ok(steps)
     }
 
-    /// Its menu is on `screen` (`capture-pane -e`): a question's tab ("Enter to select") or the
-    /// review one ("Review your answers", "Submit answers", "Ready to submit", Command Code's "← to
-    /// go back and edit"; Antigravity CLI's "Write-in..." choice), with some of its own words
-    /// (`shows_its_words`). Before the keys, so they go to its menu only; after them, the answer
-    /// was not taken while it still shows.
+    /// Its menu is on `screen` (`capture-pane -e`): a question's tab (its foot: "Enter to select",
+    /// "enter to select", a multiple choice's "space to toggle", "↑/↓ to navigate" while your words
+    /// are typed) or the review one ("Review your answers", "Submit answers", "Ready to submit",
+    /// Command Code's "← to go back and edit"; Antigravity CLI's "Write-in..." choice), whatever
+    /// their case, with some of its own words (`shows_its_words`). Before the keys, so they go to
+    /// its menu only; after them, the answer was not taken while it still shows.
     pub fn on_screen(&self, screen: &str) -> bool {
         // Words alone: a question wrapped on the screen's width is the same.
         let screen = words(&screen.lines().map(crate::suggestion::visible).collect::<Vec<_>>().join("\n"));
+        // Claude Code 2.1.345 wrote its foot in lower case, a multiple choice's without "enter".
         // Antigravity CLI's: its last choice, « Write-in... », gone once answered.
-        const MENU: [&str; 6] = ["Enter to select", "Review your answers", "Submit answers", "Ready to submit", "to go back and edit", "Write-in..."];
-        MENU.iter().any(|m| screen.contains(m)) && self.shows_its_words(&screen)
+        const MENU: [&str; 8] = ["enter to select", "space to toggle", "↑/↓ to navigate", "review your answers", "submit answers", "ready to submit", "to go back and edit", "write-in..."];
+        let lower = screen.to_lowercase();
+        MENU.iter().any(|m| lower.contains(m)) && self.shows_its_words(&screen)
     }
 
     /// Some of its own words on `screen` (words alone): a question, a choice with its number, a
-    /// choice's description. A menu taller than its screen scrolls (Claude Code 2.1.337, a window
+    /// choice's description, or every question's header followed by `:` (a review tab). A menu taller than its screen scrolls (Claude Code 2.1.337, a window
     /// a few rows high): its tabs and its question go out of sight, a choice shows only the end of
     /// its description, or only its description; a part long enough to be its own counts.
     fn shows_its_words(&self, screen: &str) -> bool {
         // A choice of several: its box between its number and its label (`2. [✔] Kiwi`).
         let screen = ["[ ] ", "[✔] ", "[✓] ", "[x] ", "[X] "].iter().fold(screen.to_string(), |s, b| s.replace(b, ""));
-        self.questions.iter().any(|q| {
+        // Claude Code 2.1.345's review tab: each question by its header, `Color: Red`, not its words.
+        let headers = self.questions.iter().all(|q| !q.header.trim().is_empty() && screen.contains(&format!("{}:", words(&q.header))));
+        headers || self.questions.iter().any(|q| {
             shows(&screen, &q.question, true)
                 || q.options.iter().enumerate().any(|(n, o)| shows(&screen, &format!("{}. {}", n + 1, o.label), true) || shows(&screen, &o.description, false))
         })
@@ -311,6 +316,23 @@ mod tests {
         assert!(!a.on_screen("⏺ User answered Claude's questions:\n  ⎿  · Which color? → Red\n❯ \n  -- INSERT --"), "answered: its menu gone");
         assert!(!a.on_screen("Which pet?\n❯ 1. Cat\nEnter to select"), "another question's menu");
         assert!(!a.on_screen("Enter to select · Esc to cancel\n  Cool down the cache first"), "a short description is anyone's words");
+    }
+
+    /// Claude Code 2.1.345's menu, as seen live in tmux (140×40): its foot in lower case, a
+    /// multiple choice's without "enter to select", another while your words are typed.
+    #[test]
+    fn sees_claude_code_2_1_345s_menu() {
+        let a = ask();
+        let single = "  Ask  Color   Fruits   Submit\n  Which color?\n  ❯ 1. Red\n       Warm\n    2. Blue\n       Cool\n    3. Type something else\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel";
+        assert!(a.on_screen(single), "a single choice");
+        let multi = "  Ask  Color ✔   Fruits   Submit\n  Which fruits?\n  ❯ 1. [ ] Apple\n    2. [ ] Pear\n    3. [ ] Kiwi\n    4. [ ] Type something else\n       Next\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel";
+        assert!(a.on_screen(multi), "a multiple choice: space to toggle");
+        let typing = "  Ask  Color ✔   Fruits ✔   Submit\n  Which fruits?\n    1. [✔] Apple\n    2. [ ] Pear\n    3. [ ] Kiwi\n  ❯ 4. [✔] Mango\n       Next\n  -- INSERT -- · ↑/↓ to navigate · ctrl+g to edit in Vim";
+        assert!(a.on_screen(typing), "your words being typed");
+        let review = "  Ask  Color ✔   Fruits ✔   Submit\n  Color:  Red\n  Fruits:  Apple, Mango\n  ❯ 1. Submit answers\n    2. Cancel\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel";
+        assert!(a.on_screen(review), "its review tab");
+        let answered = "⏺ Answered Claude's questions:\n  ⎿  · Which color? → Red\n     · Which fruits? → Apple, Mango\n✢ Gusting…\n❯\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)";
+        assert!(!a.on_screen(answered), "answered: its menu gone");
     }
 
     /// Claude Code 2.1.337's menu in a window too short for it (70×12, as tried): it scrolls, its
