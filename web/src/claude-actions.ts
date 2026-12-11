@@ -2,7 +2,7 @@ import { live } from './live.svelte'
 import { isDone, ticketIndex } from './rules'
 import { conventions, mrTickets, namesTicket } from './conventions'
 import { hasWorktrees, primaryRepo, repoName, repoOf, worktreeRepos } from './repositories'
-import { mrKey } from './mr-ref'
+import { inConflict, mrKey } from './mr-ref'
 import type { MergeRequest, Pipeline, Ticket } from './types'
 import type { JobInfo } from './logs.svelte'
 import type { EventDetails } from './agenda.svelte'
@@ -442,7 +442,7 @@ export function mrActions(m: MergeRequest): ClaudeAction[] {
   const fix = prompts().fixPipeline(m.iid)
   const reviewFix = prompts().reviewFix(m.iid)
   // In conflict, or the forge's rebase failed on a commit: the agent resolves the conflicts too.
-  const conflicting = m.conflicts || (!!m.merge_error && /rebase/i.test(m.merge_error))
+  const conflicting = inConflict(m) || (!!m.merge_error && /rebase/i.test(m.merge_error))
   const rebase = (conflicting ? prompts().rebaseConflicts : prompts().rebase)(m.target_branch, m.iid)
   const validate = prompts().validateMr(m.iid)
   const review = prompts().review(m.iid)

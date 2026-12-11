@@ -93,6 +93,8 @@ pub fn merge<'a>(s: &mut Snapshot, me: Option<String>, mrs: impl IntoIterator<It
         }
     }
     merge_requests.extend(super::elsewhere::kept(s));
+    // The local clones' conflicts first, as `Hub::update` would put them back: only a real change counts.
+    crate::state::apply_conflicts(&mut merge_requests, &s.local_conflicts);
     let me = me.or_else(|| s.me.clone());
     let changed = s.me != me || s.merge_requests != merge_requests || s.pipelines != list || s.pending_jobs != pending;
     s.me = me;
@@ -143,5 +145,16 @@ mod tests {
         assert_eq!((s.pending_jobs.len(), s.pipelines.len(), s.me.as_deref()), (1, 1, Some("me")));
         assert_eq!(errors([(&api, None)], &pipelines, false), ["api: down"]);
         assert!(errors([(&api, None)], &pipelines, true).is_empty());
+    }
+
+    /// An MR the local clone found in conflict, read again as it was: nothing changed.
+    #[test]
+    fn a_local_conflict_is_no_change() {
+        let mut s = Snapshot::default();
+        let read = [MergeRequest { state: crate::state::MrState::Opened, head_sha: Some("abc".into()), ..mr(None, 1) }];
+        s.local_conflicts = vec![crate::state::LocalConflict { repo: None, iid: 1, head_sha: "abc".into(), files: vec!["a.rs".into()] }];
+        assert!(merge(&mut s, None, [(&None, Some((&read[..], &[][..])))], &[]));
+        assert_eq!(s.merge_requests[0].conflict_files, ["a.rs"]);
+        assert!(!merge(&mut s, None, [(&None, Some((&read[..], &[][..])))], &[]));
     }
 }

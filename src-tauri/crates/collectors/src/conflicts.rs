@@ -4,7 +4,11 @@
 //! queue's). Every 2 minutes, the MRs' branches fetched first; each pair of commits checked once.
 //! What it finds goes to `Snapshot::local_conflicts`, and from there to each MR's `conflict_files`.
 
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 
 use crate::{
     config::RepoConfig,
@@ -19,6 +23,8 @@ const FIRST: Duration = Duration::from_secs(15);
 pub async fn run(repos: Vec<RepoConfig>, hub: Hub) {
     // (source commit, target commit) → the files in conflict (empty: none).
     let mut checked: HashMap<(String, String), Vec<String>> = HashMap::new();
+    // Per repository, the branches origin no longer has (deleted, a fork's): left out of its fetch.
+    let mut missing: HashMap<String, HashSet<String>> = HashMap::new();
     let (mut seen_mrs, mut first) = (false, true);
     loop {
         if !first {
@@ -31,10 +37,10 @@ pub async fn run(repos: Vec<RepoConfig>, hub: Hub) {
         let mut used = HashMap::new();
         for r in &repos {
             let mine: Vec<&MergeRequest> = mrs.iter().filter(|m| m.repo.as_deref() == (!r.primary).then_some(r.name.as_str())).collect();
-            if mine.is_empty() || !prism_base::git::has_origin(r.dir()).await {
+            if mine.is_empty() || !origin_is(r.dir(), r.project.as_deref()).await {
                 continue;
             }
-            fetch(r.dir(), &mine).await;
+            fetch(r.dir(), &mine, missing.entry(r.name.clone()).or_default()).await;
             for m in mine {
                 let (Some(source), Some(target)) = (commit(r.dir(), &m.source_branch).await, commit(r.dir(), &m.target_branch).await) else { continue };
                 // Not fetched yet as the forge has it (pushed since): next time.
@@ -64,22 +70,53 @@ pub async fn run(repos: Vec<RepoConfig>, hub: Hub) {
     }
 }
 
-/// The MRs' source and target branches, all at once; one at a time if that fails (a branch
-/// deleted since the forge's read).
-async fn fetch(dir: &Path, mrs: &[&MergeRequest]) {
+/// The clone's `origin` is the repository's forge project (`project`): otherwise (a fork, another
+/// remote) its branches are not the MRs' and say nothing of their conflicts.
+async fn origin_is(dir: &Path, project: Option<&str>) -> bool {
+    let Some(project) = project.map(|p| p.trim_matches('/').to_lowercase()).filter(|p| !p.is_empty()) else { return false };
+    let Ok(url) = git(dir, &["remote", "get-url", "origin"]).await else { return false };
+    names_project(&url, &project)
+}
+
+/// `url` (https or ssh, `.git` or not) is that of `project` (`group/app`, lower case).
+fn names_project(url: &str, project: &str) -> bool {
+    let url = url.trim().trim_end_matches('/').to_lowercase();
+    let url = url.strip_suffix(".git").unwrap_or(&url);
+    url.strip_suffix(project).is_some_and(|head| head.ends_with('/') || head.ends_with(':'))
+}
+
+/// Git options of every fetch here: no FETCH_HEAD written, which a `git pull` of the user's reads.
+const FETCH: [&str; 5] = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin"];
+
+/// The MRs' source and target branches, all at once, but those `missing` names; one at a time
+/// if that fails, a branch then failing alone (while others came) added to `missing`. A lock
+/// taken by another fetch, the network down: the next round tries again.
+async fn fetch(dir: &Path, mrs: &[&MergeRequest], missing: &mut HashSet<String>) {
     let mut branches: Vec<&str> = mrs.iter().flat_map(|m| [m.source_branch.as_str(), m.target_branch.as_str()]).collect();
     branches.sort_unstable();
     branches.dedup();
+    // A branch no MR names any more is forgotten: if it comes back, it is fetched again.
+    missing.retain(|b| branches.contains(&b.as_str()));
+    branches.retain(|b| !missing.contains(*b));
+    if branches.is_empty() {
+        return;
+    }
     let spec = |b: &str| format!("+refs/heads/{b}:refs/remotes/origin/{b}");
-    let mut args = vec!["fetch".to_string(), "--quiet".into(), "--no-tags".into(), "origin".into()];
+    let mut args: Vec<String> = FETCH.iter().map(|a| a.to_string()).collect();
     args.extend(branches.iter().map(|b| spec(b)));
     if git(dir, &args.iter().map(String::as_str).collect::<Vec<_>>()).await.is_ok() {
         return;
     }
-    for b in branches {
-        if let Err(e) = git(dir, &["fetch", "--quiet", "--no-tags", "origin", &spec(b)]).await {
+    let mut failed = Vec::new();
+    for b in &branches {
+        let spec = spec(b);
+        if let Err(e) = git(dir, &[&FETCH[..], &[spec.as_str()]].concat()).await {
             tracing::debug!("conflicts: fetch {b} in {}: {e:#}", dir.display());
+            failed.push(b.to_string());
         }
+    }
+    if failed.len() < branches.len() {
+        missing.extend(failed);
     }
 }
 
@@ -149,6 +186,38 @@ mod tests {
         assert_eq!(conflicting(&dir, &main, &commit(&dir, "feat/clash").await.unwrap()).await, Some(vec!["a.txt".to_string()]));
         assert_eq!(conflicting(&dir, &main, &commit(&dir, "feat/calm").await.unwrap()).await, Some(vec![]));
         assert_eq!(commit(&dir, "feat/gone").await, None);
+        // A clone of the repository's project, whatever the way: others are not.
+        sh(&dir, &["remote", "add", "origin", "git@git.acme.io:Shop/App.git"]);
+        assert!(origin_is(&dir, Some("shop/app")).await);
+        assert!(!origin_is(&dir, Some("shop/other-app")).await && !origin_is(&dir, None).await);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_origin_names_its_project() {
+        assert!(names_project("https://gitlab.com/shop/app.git", "shop/app"));
+        assert!(names_project("https://github.com/Shop/App/", "shop/app"));
+        assert!(names_project("git@gitlab.com:shop/app.git", "shop/app"));
+        assert!(!names_project("https://gitlab.com/me/shop/app2.git", "shop/app"));
+        assert!(!names_project("https://gitlab.com/myshop/app.git", "shop/app"));
+    }
+
+    /// A branch origin no longer has is left out of the next fetches; the others come.
+    #[tokio::test]
+    async fn a_missing_branch_is_left_out() {
+        let base = std::env::temp_dir().join(format!("prism-conflicts-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (up, clone) = (base.join("up"), base.join("clone"));
+        std::fs::create_dir_all(&up).unwrap();
+        sh(&up, &["init", "-q", "-b", "main"]);
+        write(&up, "a.txt", "one\n");
+        let ok = std::process::Command::new("git").arg("clone").arg("-q").arg(&up).arg(&clone).output().unwrap();
+        assert!(ok.status.success());
+        let mr = MergeRequest { source_branch: "feat/gone".into(), target_branch: "main".into(), ..Default::default() };
+        let mut missing = HashSet::new();
+        fetch(&clone, &[&mr], &mut missing).await;
+        assert_eq!(missing, HashSet::from(["feat/gone".to_string()]));
+        assert!(commit(&clone, "main").await.is_some());
+        let _ = std::fs::remove_dir_all(base);
     }
 }
