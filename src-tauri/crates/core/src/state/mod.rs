@@ -287,6 +287,11 @@ pub struct Snapshot {
     pub merge_requests: Vec<MergeRequest>,
     /// Which open MR waits for which (`crate::mr_deps`), computed with the alerts.
     pub mr_deps: Vec<crate::mr_deps::MrDep>,
+    /// The conflicts the local clones found (`apply_conflicts`): kept here, each forge read's MRs
+    /// get them again (`Hub::update`).
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub local_conflicts: Vec<LocalConflict>,
     /// MRs held out of the merge queue until the MR they depend on is merged (`crate::queue_hold`).
     pub queue_held: Vec<crate::queue_hold::Held>,
     pub pipelines: Vec<Pipeline>,

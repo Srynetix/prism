@@ -635,6 +635,8 @@ fn start_code(cfg: &config::Config, primary: &Primary, worktree_repos: &[config:
         });
         spawn(hub, "vulnerabilities", collectors::vulnerabilities::run(scanned, vulns, images, hub.clone()));
     }
+    // The open MRs' conflicts with their target, checked in the clones (the forge's lag behind).
+    spawn(hub, "conflicts", collectors::conflicts::run(local.clone(), hub.clone()));
     spawn(hub, "repos", collectors::repos::run(local, !worktree_repos.is_empty(), hub.clone()));
 }
 

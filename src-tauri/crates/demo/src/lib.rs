@@ -245,6 +245,7 @@ impl Demo {
             pipeline: pipeline.as_ref().map(|p| p.status),
             merge_status: merge_status.into(),
             conflicts: false,
+            conflict_files: Vec::new(),
             needs_rebase: false,
             rebase_in_progress: false,
             merge_error: None,

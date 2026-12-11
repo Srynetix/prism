@@ -329,6 +329,7 @@ impl From<GqlMr> for MergeRequest {
             pipeline: m.head_pipeline.as_ref().map(|p| PipelineStatus::of(&p.status)),
             head_pipeline: m.head_pipeline.map(Pipeline::from),
             conflicts: conflicts(m.conflicts, m.detailed_merge_status.as_deref(), m.mergeability_checks.iter().find(|c| c.identifier == "CONFLICT").map(|c| c.status.as_str())),
+            conflict_files: Vec::new(),
             merge_status: m.detailed_merge_status.unwrap_or_default().to_lowercase(),
             needs_rebase: m.should_be_rebased,
             rebase_in_progress: m.rebase_in_progress,

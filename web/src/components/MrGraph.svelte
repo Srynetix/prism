@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { live } from '../live.svelte'
-  import { mrKey, sameMr, type MrRef } from '../mr-ref'
+  import { inConflict, mrKey, sameMr, type MrRef } from '../mr-ref'
   import { openMr } from '../mr-view.svelte'
   import { isApproved } from '../rules'
   import { forgeAvatar, initialsOf, personColor } from '../people'
@@ -52,7 +52,7 @@
   /** Its state, as its border says. */
   function tone(m: MergeRequest): string {
     if (m.state === 'merged') return 'merged'
-    if (m.conflicts || m.pipeline === 'failed') return 'failed'
+    if (inConflict(m) || m.pipeline === 'failed') return 'failed'
     if (snap && waitsOpen(snap, m).length) return 'blocked'
     if (isApproved(m) && m.approvals_left <= 0 && m.pipeline === 'success' && !m.draft) return 'ready'
     return ''

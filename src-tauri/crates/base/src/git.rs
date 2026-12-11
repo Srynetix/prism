@@ -82,6 +82,15 @@ pub async fn run_bytes(dir: impl AsRef<Path>, args: &[&str]) -> Result<Vec<u8>> 
     checked(out, args)
 }
 
+/// `run`, its exit code given rather than refused (`merge-tree` says 1 for conflicts): `None`
+/// when a signal ended it.
+pub async fn run_code(dir: impl AsRef<Path>, args: &[&str]) -> Result<(Option<i32>, String)> {
+    guard(dir.as_ref())?;
+    let run = crate::platform::command("git").args(SAFE).arg("-C").arg(dir.as_ref()).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(TIMEOUT, run).await.with_context(|| tr!("git {args}: no answer within {secs} s", args = args.join(" "), secs = TIMEOUT.as_secs()))?.context(tr("git not found in PATH"))?;
+    Ok((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
+}
+
 /// `run_bytes`, its output's first `lines` lines only: git stopped (killed) once they are read, or
 /// as soon as `wanted` says they no longer are (a search typed further). Whether it was cut.
 pub async fn run_head(dir: impl AsRef<Path>, args: &[&str], lines: usize, wanted: impl Fn() -> bool) -> Result<(Vec<u8>, bool)> {

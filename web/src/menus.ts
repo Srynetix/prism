@@ -12,7 +12,7 @@ import { canShowLogs, openPipeline } from './logs.svelte'
 import { timeDescription } from './mr-actions'
 import { pickPeople, setMrPeople } from './mr-people.svelte'
 import { pickLabels } from './mr-labels.svelte'
-import { mrKey, sameMr, type MrRef } from './mr-ref'
+import { inConflict, mrKey, sameMr, type MrRef } from './mr-ref'
 import { approve } from './mr-review.svelte'
 import { openMr } from './mr-view.svelte'
 import { FILE_MANAGER, keys, tildePath } from './platform'
@@ -90,7 +90,7 @@ export function mrMenu(mr: MergeRequest, queueLabel: string | null | undefined, 
           : { key: 'queue', icon: 'queue', label: tr('Add to merge queue'), hint: tr('rebase + auto-merge'), run: () => setMergeQueue(mr, true) })
       }
       if (mr.auto_merge) merge.push({ key: 'am', icon: 'automerge', label: tr('Cancel auto-merge'), run: () => setAutoMerge(mr, false) })
-      else if (!mr.draft && !mr.conflicts) merge.push({ key: 'am', icon: 'automerge', label: tr('Set auto-merge'), hint: tr('merges when green'), run: () => setAutoMerge(mr, true) })
+      else if (!mr.draft && !inConflict(mr)) merge.push({ key: 'am', icon: 'automerge', label: tr('Set auto-merge'), hint: tr('merges when green'), run: () => setAutoMerge(mr, true) })
       if (rebaseHint(mr)) merge.push({ key: 'rebase', icon: 'rebase', label: tr('Rebase onto {branch}', { branch: mr.target_branch }), run: () => rebaseMr(mr) })
       merge.push(mr.draft
         ? { key: 'draft', icon: 'edit', label: tr('Mark as ready'), hint: tr('removes Draft:'), kbd: 'D', run: () => setDraft(mr, false) }

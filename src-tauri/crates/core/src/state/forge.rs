@@ -215,6 +215,12 @@ pub struct MergeRequest {
     pub pipeline: Option<PipelineStatus>,
     pub merge_status: String,
     pub conflicts: bool,
+    /// The files it conflicts on with its target, as Prism's own check in the local clone finds
+    /// them (`LocalConflict`): GitLab checks again only when asked, and says nothing of an MR to
+    /// rebase before its rebase fails. `in_conflict` reads both.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub conflict_files: Vec<String>,
     /// Branch behind the target while the project requires a linear history:
     /// to rebase before merging. Unlike `merge_status`, which only gives the first
     /// blocker, true even while the MR is waiting for its review or its CI.
@@ -250,6 +256,41 @@ pub struct MergeRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<MrBlocker>>"))]
     pub blocked_by: Vec<MrBlocker>,
+}
+
+impl MergeRequest {
+    /// In conflict with its target, as the forge says or as the local clone found it.
+    pub fn in_conflict(&self) -> bool {
+        self.conflicts || !self.conflict_files.is_empty()
+    }
+}
+
+/// An open MR that conflicts with its target, as `git merge-tree` found it in the local clone
+/// (`prism_collectors::conflicts`), for its head commit `head_sha`: once the MR moved on, it no
+/// longer says anything of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalConflict {
+    pub repo: Option<String>,
+    pub iid: u64,
+    pub head_sha: String,
+    pub files: Vec<String>,
+}
+
+/// Each open MR's `conflict_files` as `found` says, the others' emptied: whether one changed.
+pub fn apply_conflicts(mrs: &mut [MergeRequest], found: &[LocalConflict]) -> bool {
+    let mut changed = false;
+    for m in mrs.iter_mut() {
+        let files = (m.state == MrState::Opened)
+            .then(|| found.iter().find(|c| c.repo == m.repo && c.iid == m.iid && m.head_sha.as_deref().is_none_or(|h| h == c.head_sha)))
+            .flatten()
+            .map(|c| c.files.clone())
+            .unwrap_or_default();
+        if m.conflict_files != files {
+            m.conflict_files = files;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Another MR, as the forge names it: its project's path (empty: the same project as the MR
