@@ -555,13 +555,18 @@ fn answer_in(v: &Value, depth: u8) -> Option<Value> {
     }
 }
 
-/// A proposal of Prism's assistant (`assistant_propose_ticket`…, `assistant_wait`), as each CLI
-/// names it: what it proposes (`ticket`, `launch`, `note`, `repo`, `memory`, `wait`).
+/// A proposal of Prism's assistant (`assistant_propose_ticket`…, `assistant_wait`), or a line it
+/// tells on its own (`assistant_tell`), as each CLI names it: what it proposes (`ticket`,
+/// `launch`, `note`, `repo`, `memory`, `wait`), or `tell`.
 pub(super) fn assistant_tool(name: &str) -> Option<&'static str> {
     if !name.contains("prism") && !name.starts_with("assistant_") {
         return None;
     }
-    ["ticket", "launch", "note", "repo", "memory"].into_iter().find(|a| name.ends_with(&format!("assistant_propose_{a}"))).or_else(|| name.ends_with("assistant_wait").then_some("wait"))
+    ["ticket", "launch", "note", "repo", "memory"]
+        .into_iter()
+        .find(|a| name.ends_with(&format!("assistant_propose_{a}")))
+        .or_else(|| name.ends_with("assistant_wait").then_some("wait"))
+        .or_else(|| name.ends_with("assistant_tell").then_some("tell"))
 }
 
 /// Prism's « in passing » tools, as each CLI names them (`mcp__prism__suggest_task`,

@@ -12,7 +12,7 @@ use std::sync::{
 
 use anyhow::{bail, ensure, Context, Result};
 use chrono::Utc;
-use prism_core::assistant::{self as core, AssistantProposal, Fact, FactKind, ProposalAction};
+use prism_core::assistant::{self as core, told, AssistantProposal, Fact, FactKind, ProposalAction};
 use prism_core::config::Config;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
@@ -21,6 +21,9 @@ use crate::app::AppState;
 
 /// How long a proposal's call waits for the click before it says it still waits (`assistant_wait`).
 const WAIT: std::time::Duration = std::time::Duration::from_secs(240);
+/// A card still waiting this long wakes the phone (`[remote] assistant_push`): one clicked at the
+/// desk at once never does.
+const CARD_PUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A proposal and the call waiting for its answer.
 struct Pending {
@@ -153,6 +156,16 @@ pub async fn handle(ask: Ask<'_>, method: &str, params: Value) -> Result<Value> 
             Ok(json!({ "repo": repo.name, "synthesis": answer }))
         }
         "assistant_wait" => wait(params.get("id").and_then(Value::as_u64).context("id")?).await,
+        "assistant_tell" => {
+            let level = match s("level").as_deref() {
+                None | Some("info") => told::Level::Info,
+                Some("notice") => told::Level::Notice,
+                Some(other) => bail!("level: info or notice, not {other}"),
+            };
+            let line = told::Line { at: Utc::now(), text: s("text").context("text")?, level, source: s("source"), agent: ask.agent.clone() };
+            crate::commands::assistant::tell(ask.state, cfg, line).await?;
+            Ok(json!({ "status": "told" }))
+        }
         "assistant_propose_ticket" => {
             let repo = s("repo");
             if let Some(r) = &repo {
@@ -296,10 +309,25 @@ fn proposal(ask: &Ask<'_>, action: ProposalAction, repo: Option<String>, title: 
 
 async fn propose(ask: &Ask<'_>, p: AssistantProposal) -> Result<Value> {
     let id = p.id;
+    let title = if p.title.trim().is_empty() { p.text.lines().next().unwrap_or_default().to_string() } else { p.title.clone() };
     let (tx, rx) = oneshot::channel();
     PENDING.lock().unwrap().push(Pending { view: p, client: ask.client, reply: Some(tx), answered: None });
     publish(ask.state);
+    // Still waiting in a minute: the phone is told (not clicked at the desk meanwhile).
+    let state = ask.state.clone();
+    prism_base::rt::spawn(async move {
+        tokio::time::sleep(CARD_PUSH_AFTER).await;
+        if waits(id) {
+            let text = prism_base::tr!("A card waits for your click: {title}", title = title);
+            state.remote.assistant(&text, true).await;
+        }
+    });
     await_answer(id, rx).await
+}
+
+/// The proposal still waits for its click.
+fn waits(id: u64) -> bool {
+    PENDING.lock().unwrap().iter().any(|p| p.view.id == id && p.answered.is_none())
 }
 
 async fn await_answer(id: u64, rx: oneshot::Receiver<Value>) -> Result<Value> {
@@ -408,6 +436,7 @@ pub fn tools() -> Value {
         { "name": "assistant_propose_note", "title": "Propose a note", "description": format!("Proposes a note in Prism's notes. {waits}"), "inputSchema": obj(json!({ "text": { "type": "string" }, "title": { "type": "string" }, "repo": { "type": "string" }, "why": { "type": "string" } }), &["text"]), "annotations": proposes },
         { "name": "assistant_propose_repo", "title": "Propose to add a repository", "description": format!("Proposes to add a repository Prism does not know: an existing folder, a clone (a forge project or URL) or a new project, as Settings › Code › Repositories does. Nothing is cloned without the click. Once added, carry on with the request. {waits}"), "inputSchema": obj(json!({ "source": { "type": "string", "description": "A folder (~/code/billing), a forge project (acme/billing) or a clone URL" }, "name": { "type": "string" }, "description": { "type": "string", "description": "What it is, in a sentence" }, "why": { "type": "string" } }), &["source"]), "annotations": proposes },
         { "name": "assistant_propose_memory", "title": "Propose to remember", "description": format!("Proposes to remember a fact learnt by asking the user (« the back is the server/ folder of shop »): the user keeps it, changes it or says no. {waits}"), "inputSchema": obj(json!({ "text": { "type": "string" }, "kind": { "type": "string", "enum": ["project", "convention", "decision", "you"] }, "why": { "type": "string" } }), &["text"]), "annotations": proposes },
+        { "name": "assistant_tell", "title": "Tell the user", "description": "Says one line to the user on your own — after Prism's events, at the end of a brief — with its source: it enters the thread, the phone's Home and, at its level, a push. `notice` when it is worth a look now (a review asked of them, their pipeline broken, an agent waiting for them), else `info`. Never for an answer to their own words, never twice the same thing.", "inputSchema": obj(json!({ "text": { "type": "string", "description": "One short line (« Your MR is approved, it can be merged. »)" }, "level": { "type": "string", "enum": ["info", "notice"] }, "source": { "type": "string", "description": "Where it comes from (« MR !142 · shop »)" } }), &["text"]), "annotations": proposes },
         { "name": "assistant_wait", "title": "Wait for a click", "description": "Keeps waiting for the user's answer to a proposal whose call returned status waiting.", "inputSchema": obj(json!({ "id": { "type": "integer" } }), &["id"]), "annotations": read },
     ])
 }

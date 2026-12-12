@@ -2,6 +2,7 @@
 import type { AssistantProposal } from "./AssistantProposal";
 import type { AssistantQuiet } from "./AssistantQuiet";
 import type { Thread } from "./Thread";
+import type { Told } from "./Told";
 
 /**
  * What the window shows of the assistant: its proposals waiting for a click, its main thread.
@@ -18,4 +19,8 @@ quiet?: AssistantQuiet,
 /**
  * The events held for the next batch.
  */
-held: number, };
+held: number, 
+/**
+ * What it told on its own (`assistant_tell`), and up to when the user read it.
+ */
+told: Told, };

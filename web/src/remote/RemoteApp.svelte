@@ -25,6 +25,7 @@
   import ProfileSwitch from './ProfileSwitch.svelte'
   import { ALL, phoneProfiles, several, shown, switchProfile } from './phone-profiles.svelte'
   import { profileColor } from '../profiles.svelte'
+  import { assistantEnabled, proposalsOf, unreadOf } from '../assistant.svelte'
   /**
    * An agent's or a shell's terminal (xterm and its chat), loaded the first time one opens: not
    * downloaded nor compiled by a phone that only reads its blocks.
@@ -43,6 +44,7 @@
   const lazy = {
     Alerts: once(() => import('../components/Alerts.svelte')),
     RemoteMrs: once(() => import('./RemoteMrs.svelte')),
+    RemoteAssistant: once(() => import('./RemoteAssistant.svelte')),
     RemoteAgents: once(() => import('./RemoteAgents.svelte')),
     RemoteAgentsAll: once(() => import('./RemoteAgentsAll.svelte')),
     RemoteSettings: once(() => import('./RemoteSettings.svelte')),
@@ -108,6 +110,7 @@
   const CORE: Record<string, View> = {
     home: { label: t('Home'), icon: 'activity', category: 'Overview' },
     alerts: { label: t('Alerts'), icon: 'warning', category: 'Overview' },
+    assistant: { label: t('Assistant'), icon: 'sparkles', category: 'Overview' },
     notes: { label: t('Notes'), icon: 'pin', category: 'Overview' },
     today: { label: t('Today'), icon: 'calendar', category: 'Overview' },
     mail: { label: t('Mail'), icon: 'mail', category: 'Overview' },
@@ -147,8 +150,10 @@
     // Custom blocks: offered once the computer has one.
     return (!!def?.off || id === 'custom_blocks') && stateOf(def!, full) === undefined
   }
-  const all = $derived(Object.keys(VIEWS).filter((v) => (v !== 'mail' || hello?.mail) && !blockOff(v)))
-  const tabs = $derived((hello?.tabs ?? ['home', 'mrs', 'tickets', 'agents']).filter((tab) => all.includes(tab)).slice(0, 4))
+  const all = $derived(Object.keys(VIEWS).filter((v) => (v !== 'mail' || hello?.mail) && (v !== 'assistant' || assistantEnabled()) && !blockOff(v)))
+  const tabs = $derived((hello?.tabs ?? ['home', 'assistant', 'mrs', 'agents', 'tickets']).filter((tab) => all.includes(tab)).slice(0, 4))
+  /** The assistant's tab: its lines unread and its cards waiting. */
+  const assistantDue = $derived(full ? unreadOf(full).length + proposalsOf(full).length : 0)
   const more = $derived(all.filter((v) => !tabs.includes(v)))
   /** More's groups, in the order of the "+ Block" menu, the others after them. */
   const moreGroups = $derived.by(() => {
@@ -178,9 +183,16 @@
     }
   })
   navigator.serviceWorker?.addEventListener('message', (e) => {
-    if (e.data?.t === 'view') go(e.data.view)
+    if (e.data?.t === 'view') openView(e.data)
     else if (e.data?.t === 'open') openWoken(e.data)
   })
+  /** A notification tapped with the page open, not an agent's: its view (the assistant's), in its profile. */
+  function openView(o: { view?: string; profile?: string }) {
+    const v = o.view && o.view in VIEWS ? o.view : 'agents'
+    const here = phoneProfiles.choice === ALL ? phoneProfiles.own : phoneProfiles.choice
+    if (o.profile && several() && o.profile !== here) return switchProfile(o.profile, { view: v })
+    go(v)
+  }
   /** A notification tapped with the page open: its agent, in its profile (the page goes there for another's). */
   function openWoken(o: { profile?: string; agent?: string }) {
     const here = phoneProfiles.choice === ALL ? phoneProfiles.own : phoneProfiles.choice
@@ -385,7 +397,7 @@
 </script>
 
 <!-- Several profiles: the header's line and the tab shown in the profile's color. -->
-<div class="shell" class:tinted={several()} style:--pc={several() ? profileColor(shown()?.color) : null}>
+<div class="shell" class:filled={view === 'assistant'} class:tinted={several()} style:--pc={several() ? profileColor(shown()?.color) : null}>
   <header>
     <b>{title}</b>
     <button class="search" onclick={() => openPalette()} aria-label={t('Search: go to, or do')}><Icon name="search" /></button>
@@ -449,6 +461,7 @@
       <p class="note">{settingsOn ? '' : `${t('Settings stay on the computer.')} `}{hello ? t('This phone: {device}.', { device: hello.device }) : ''}</p>
     {:else if view === 'project'}{#await lazy.RemoteProject() then { default: RemoteProject }}<RemoteProject />{/await}
     {:else if view === 'settings' || settingsPage}{#await lazy.RemoteSettings() then { default: RemoteSettings }}<RemoteSettings node={settingsPage} open={(id) => go(`settings:${id}`)} />{/await}
+    {:else if view === 'assistant'}{#await lazy.RemoteAssistant() then { default: RemoteAssistant }}<RemoteAssistant snap={full} acts={hello ? hello.classes.includes('act') : !hasCore()} />{/await}
     {:else if view === 'home'}<RemoteHome snap={full} {alerts} {go} all={allProfiles} />
     {:else if view === 'alerts'}{#await lazy.Alerts() then { default: Alerts }}<Alerts {alerts} phone />{/await}
     {:else if view === 'mrs'}{#await lazy.RemoteMrs() then { default: RemoteMrs }}<RemoteMrs snap={full} />{/await}
@@ -491,6 +504,7 @@
         <Icon name={VIEWS[tab].icon} size="20px" />
         <span>{VIEWS[tab].label}</span>
         {#if (tab === 'alerts' || tab === 'home') && alerts.length}<b class="n">{alerts.length}</b>{/if}
+        {#if tab === 'assistant' && assistantDue}<b class="n info">{assistantDue}</b>{/if}
       </button>
     {/each}
     <button class:on={view === 'more' || view === 'project' || more.includes(view as never) || view.startsWith('settings')} onclick={() => go('more')}><Icon name="more" size="20px" /><span>{t('More')}</span></button>
@@ -573,6 +587,9 @@
   }
   /* The blocks were drawn for columns: on a phone, each takes the width and its natural height. */
   main > :global(*) { min-width: 0; max-width: 100%; flex: none; }
+  /* A view that fills the screen (the assistant's thread): its Chat scrolls, the page does not. */
+  .filled { height: 100dvh; min-height: 0; }
+  .filled main { min-height: 0; overflow: hidden; }
   .note { color: var(--text-muted); text-align: center; margin: 24px 0; font-size: var(--fs-meta); }
   ul.more { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r12); overflow: hidden; background: var(--surface); }
   ul.more li + li { border-top: 1px solid var(--border); }
@@ -620,6 +637,7 @@
   nav button.on { color: var(--accent); }
   .tinted header { border-bottom: 2px solid color-mix(in srgb, var(--pc) 70%, transparent); }
   .tinted nav button.on { color: var(--pc); }
+  .n.info { background: var(--info); }
   .n { position: absolute; top: 0; left: calc(50% + 6px); min-width: 16px; padding: 0 4px; border-radius: var(--r8); background: var(--ko); color: #fff; font-size: var(--fs-micro); line-height: 16px; }
   .search { display: inline-flex; margin-left: auto; padding: 6px; border: none; background: none; color: var(--text-muted); }
   .search ~ .mac { margin-left: 0; }

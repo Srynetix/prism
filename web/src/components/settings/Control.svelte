@@ -66,7 +66,7 @@
   <select class="t" class:compact value={current} onchange={(e) => onchange(text(e.currentTarget.value))}>
     {#if optional || !current}<option value="">{placeholder ?? '—'}</option>{/if}
     {#if current && !list.includes(current)}<option value={current}>{current}</option>{/if}
-    {#each list as o (o)}<option value={o}>{o}</option>{/each}
+    {#each list as o (o)}<option value={o}>{labels?.[o] ?? o}</option>{/each}
   </select>
 {:else if kind === 'checks' && !list.length}
   <!-- Nothing to pick from (no access to its source, the browser preview): the names, typed. -->

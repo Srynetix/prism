@@ -150,6 +150,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("The system’s dictation is macOS’s only: choose whisper", "La dictée du système n’existe que sur macOS : choisissez whisper"),
     ("ask something", "demandez quelque chose"),
     ("Main thread", "Fil principal"),
+    ("A card waits for your click: {title}", "Une carte attend votre clic : {title}"),
     // A container's files (commands/infra.rs).
     ("from a phone, only the files of a pod the Pods or Environments block shows", "depuis un téléphone, seuls les fichiers d’un pod que montrent les blocs Pods ou Environnements"),
     ("from a phone, {path} is read once Prism knows where it leads: {error}", "depuis un téléphone, {path} se lit une fois que Prism sait où il mène : {error}"),

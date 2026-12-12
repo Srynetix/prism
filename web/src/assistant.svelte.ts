@@ -10,6 +10,7 @@ import type { Fact } from './bindings/Fact'
 import type { FactKind } from './bindings/FactKind'
 import type { AssistantMemory } from './bindings/AssistantMemory'
 import type { Thread } from './bindings/Thread'
+import type { ToldLine } from './bindings/ToldLine'
 
 /**
  * Prism's assistant (`[agents.assistant]`): asked in your own words from the palette (« Ask
@@ -25,7 +26,10 @@ export type AssistantTab = 'thread' | 'conversations' | 'memory'
 export const assistantView = $state({ open: false, selected: null as string | null, tab: 'thread' as AssistantTab, asking: false })
 
 /** The assistant can be asked: the app (agents run there), the agents on, the assistant on. */
-export const assistantOn = () => hasCore() && isDesktop() && agentsEnabled() && (agentsSettings().assistant?.enabled ?? true)
+export const assistantOn = () => hasCore() && isDesktop() && assistantEnabled()
+
+/** The assistant on in the computer's Prism: its tab on the phone too. */
+export const assistantEnabled = () => agentsEnabled() && (agentsSettings().assistant?.enabled ?? true)
 
 /**
  * The panel opened: on its main thread, or on `tab`; with `selected`, on that conversation (the
@@ -98,6 +102,27 @@ export const quietOf = (s: Snapshot | null | undefined): { until: Date | null } 
 
 /** The events held for the next batch. */
 export const heldOf = (s: Snapshot | null | undefined): number => s?.assistant?.held ?? 0
+
+/** What it said on its own (`assistant_tell`), the latest first. */
+export const toldOf = (s: Snapshot | null | undefined): ToldLine[] => [...(s?.assistant?.told?.lines ?? [])].reverse()
+
+/** Its lines said since the user last read them, the latest first. */
+export function unreadOf(s: Snapshot | null | undefined): ToldLine[] {
+  const seen = s?.assistant?.told?.seen
+  // As dates: the texts' fractions of a second differ in length.
+  const after = seen ? Date.parse(seen) : -Infinity
+  return toldOf(s).filter((l) => Date.parse(l.at) > after)
+}
+
+/** Its lines read up to now: the panel or the phone's tab open on them. One call at a time. */
+let seeing = false
+export function markSeen(s: Snapshot | null | undefined) {
+  if (seeing || !unreadOf(s).length) return
+  seeing = true
+  void invoke<void>('assistant_seen')
+    .catch(() => {})
+    .finally(() => (seeing = false))
+}
 
 /** The proposals waiting for a click, of one conversation or all. */
 export const proposalsOf = (s: Snapshot | null | undefined, agent?: string): AssistantProposal[] => (s?.assistant?.proposals ?? []).filter((p) => !agent || p.agent === agent)

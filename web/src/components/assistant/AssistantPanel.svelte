@@ -5,6 +5,7 @@
   import Drawer from '../ui/Drawer.svelte'
   import AssistantMemory from './AssistantMemory.svelte'
   import AssistantThread from './AssistantThread.svelte'
+  import AssistantQuiet from './AssistantQuiet.svelte'
   import { t, tn } from '../../i18n.svelte'
   import { live } from '../../live.svelte'
   import { keys } from '../../platform'
@@ -12,7 +13,7 @@
   import { interruptAgent, openAgents, resumeAgent } from '../../agents.svelte'
   import { nameOf } from '../../agent-cli'
   import { toastError } from '../../toast.svelte'
-  import { askSide, assistantView, byDay, closeAssistant, conversations, conversationState, currentSession, heldOf, loadMemory, memory, proposalsOf, quietOf, setQuiet, type QuietMode } from '../../assistant.svelte'
+  import { askSide, assistantView, byDay, closeAssistant, conversations, conversationState, currentSession, loadMemory, markSeen, memory, proposalsOf } from '../../assistant.svelte'
   import type { Agent } from '../../types'
   import { isArchived, setArchived } from '../../agent-archive.svelte'
 
@@ -60,6 +61,10 @@
   $effect(() => {
     if (!memory.loaded) void loadMemory()
   })
+  // Its thread in view: what it told on its own is read.
+  $effect(() => {
+    if (assistantView.open && assistantView.tab === 'thread') markSeen(live.snapshot)
+  })
 
   async function ask() {
     const text = draft.trim()
@@ -88,18 +93,6 @@
 
   const DOT = { wait: 'warn', run: 'ok pulse', done: 'info', idle: '' } as const
 
-  /** « Do not disturb »: what Prism tells it on its own held, a brief too, until it is lifted. */
-  const quiet = $derived(quietOf(live.snapshot))
-  const held = $derived(heldOf(live.snapshot))
-  const quietLabel = $derived(
-    !quiet ? '' : quiet.until ? t('Quiet until {time}', { time: quiet.until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }) : t('Quiet'),
-  )
-  let quietPick = $state('')
-  function pickQuiet() {
-    const mode = quietPick as QuietMode
-    quietPick = ''
-    if (mode) void setQuiet(mode)
-  }
 
   const EXAMPLES = [
     t('Create a ticket for the shop app to export orders as CSV'),
@@ -119,17 +112,7 @@
       <button role="tab" class:on={assistantView.tab === 'memory'} aria-selected={assistantView.tab === 'memory'} onclick={() => (assistantView.tab = 'memory')}>{t('Memory')}{#if memory.facts.length} · {memory.facts.length}{/if}</button>
     </div>
     <span class="grow"></span>
-    {#if quiet}
-      <span class="quiet" title={held ? tn(held, '{n} event held, told once it is lifted', '{n} events held, told once it is lifted') : t('What Prism tells it on its own waits')}><Icon name="snooze" size={12} />{quietLabel}{#if held} · {held}{/if}</span>
-      <button class="btn sm" onclick={() => setQuiet('off')}>{t('Resume')}</button>
-    {:else}
-      <select class="btn sm" bind:value={quietPick} onchange={pickQuiet} aria-label={t('Do not disturb')} title={t('Hold what Prism tells it on its own (events, briefs)')}>
-        <option value="">{t('Do not disturb')}</option>
-        <option value="hour">{t('For an hour')}</option>
-        <option value="tomorrow">{t('Until tomorrow')}</option>
-        <option value="on">{t('Until I resume')}</option>
-      </select>
-    {/if}
+    <AssistantQuiet />
     <button class="btn sm" onclick={newRequest} title={t('A conversation of its own for a big request, out of the main thread')}><Icon name="plus" size={12} />{t('Side thread')}</button>
   {/snippet}
 
@@ -201,7 +184,6 @@
   b.title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-title); color: var(--text); }
   b.title :global(svg) { color: var(--info); }
   .grow { flex: 1; }
-  .quiet { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); color: var(--text-muted); }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 230px minmax(0, 1fr); }
   .convs { overflow: auto; padding: 4px; border-right: 1px solid var(--border); background: var(--surface-muted); }
