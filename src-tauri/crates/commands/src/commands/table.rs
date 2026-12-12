@@ -73,6 +73,7 @@ commands! {
     config::mcp_installs: Never,
     // Prism's assistant: asked, its cards answered and its memory changed at the desk.
     assistant::assistant_ask: Never,
+    assistant::assistant_say: Never,
     assistant::assistant_answer: Never,
     assistant::assistant_memory: Never,
     assistant::assistant_memory_save: Never,

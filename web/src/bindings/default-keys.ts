@@ -13,6 +13,7 @@ export const DEFAULT_KEYS: string[] = [
   "agents.aside.stale_days",
   "agents.aside.statusbar",
   "agents.aside.worktree",
+  "agents.assistant.context_percent",
   "agents.assistant.enabled",
   "agents.assistant.explore_seconds",
   "agents.branch_prefix",

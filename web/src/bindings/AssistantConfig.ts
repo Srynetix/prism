@@ -31,4 +31,9 @@ dir?: string,
 /**
  * How long an exploration of a repository (its read-only subagent) may take, in seconds.
  */
-explore_seconds: number, };
+explore_seconds: number, 
+/**
+ * Its main thread goes on in a new session (the last words handed over) once the current
+ * one's context is this full, in % (10–100); a new day starts one too.
+ */
+context_percent: number, };
