@@ -36,4 +36,25 @@ explore_seconds: number,
  * Its main thread goes on in a new session (the last words handed over) once the current
  * one's context is this full, in % (10–100); a new day starts one too.
  */
-context_percent: number, };
+context_percent: number, 
+/**
+ * What it follows on its own once its main thread is started, told in batches: `agents`,
+ * `mrs`, `pipelines`, `tickets`, `meetings` (the agenda: never unless named here).
+ */
+follow: Array<string>, 
+/**
+ * Batches at most this often, in minutes (a meeting about to start goes at once).
+ */
+batch_minutes: number, 
+/**
+ * No batch nor brief in this span (local, `20:00-08:00`): held until it ends. Empty: none.
+ */
+quiet_hours: string, 
+/**
+ * The morning brief's time (`08:45`, local). Empty: none.
+ */
+brief_morning: string, 
+/**
+ * The evening wrap-up's time (`18:00`, local). Empty: none.
+ */
+brief_evening: string, };
