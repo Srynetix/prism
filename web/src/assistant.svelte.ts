@@ -9,6 +9,7 @@ import type { AssistantProposal } from './bindings/AssistantProposal'
 import type { Fact } from './bindings/Fact'
 import type { FactKind } from './bindings/FactKind'
 import type { AssistantMemory } from './bindings/AssistantMemory'
+import type { Thread } from './bindings/Thread'
 
 /**
  * Prism's assistant (`[agents.assistant]`): asked in your own words from the palette (« Ask
@@ -18,15 +19,23 @@ import type { AssistantMemory } from './bindings/AssistantMemory'
  * a fact) are cards in its Chat, applied in a click (AssistantCard.svelte).
  */
 
-export const assistantView = $state({ open: false, selected: null as string | null, tab: 'conversations' as 'conversations' | 'memory', asking: false })
+export type AssistantTab = 'thread' | 'conversations' | 'memory'
+
+/** `selected`: the side thread shown in the Side threads tab. */
+export const assistantView = $state({ open: false, selected: null as string | null, tab: 'thread' as AssistantTab, asking: false })
 
 /** The assistant can be asked: the app (agents run there), the agents on, the assistant on. */
 export const assistantOn = () => hasCore() && isDesktop() && agentsEnabled() && (agentsSettings().assistant?.enabled ?? true)
 
-export function openAssistant(selected?: string | null, tab: 'conversations' | 'memory' = 'conversations') {
+/**
+ * The panel opened: on its main thread, or on `tab`; with `selected`, on that conversation (the
+ * thread when it is one of its sessions, else the side thread).
+ */
+export function openAssistant(selected?: string | null, tab?: AssistantTab) {
   assistantView.open = true
-  assistantView.tab = tab
-  if (selected !== undefined) assistantView.selected = selected
+  const inThread = !!selected && threadOf(live.snapshot).sessions.some((x) => x.agent === selected)
+  assistantView.tab = tab ?? (selected && !inThread ? 'conversations' : 'thread')
+  if (selected !== undefined && !inThread) assistantView.selected = selected
 }
 
 export const closeAssistant = () => (assistantView.open = false)
@@ -35,21 +44,57 @@ export const toggleAssistant = () => (assistantView.open ? closeAssistant() : op
 /** A conversation of the assistant (not one of the agents of the Agents view). */
 export const isAssistant = (a: Pick<Agent, 'launch'>) => !!a.launch?.assistant
 
-/** Its conversations, the latest first. */
-export const conversations = (s: Snapshot | null | undefined): Agent[] =>
-  (s?.agents ?? []).filter(isAssistant).sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+/** Its main thread: its sessions (the last one current), its side threads. */
+export const threadOf = (s: Snapshot | null | undefined): Thread => s?.assistant?.thread ?? { sessions: [], sides: [] }
 
-/** The proposals waiting for a click, of one conversation or all. */
-export const proposalsOf = (s: Snapshot | null | undefined, agent?: string): AssistantProposal[] => (s?.assistant?.proposals ?? []).filter((p) => !agent || p.agent === agent)
+/** The thread's current session's agent, if it still exists. */
+export function currentSession(s: Snapshot | null | undefined): Agent | null {
+  const id = threadOf(s).sessions.at(-1)?.agent
+  return (id && s?.agents.find((a) => a.id === id)) || null
+}
 
-/** A new request: its conversation opens in the panel. */
+/** Its side threads (and the conversations from before the thread), the latest first: not its sessions. */
+export function conversations(s: Snapshot | null | undefined): Agent[] {
+  const sessions = new Set(threadOf(s).sessions.map((x) => x.agent))
+  return (s?.agents ?? []).filter((a) => isAssistant(a) && !sessions.has(a.id)).sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+}
+
+/**
+ * Words to the main thread: its current session, or a new one Prism starts when the current one
+ * ended, is from another day or its context is full. The id of the session that took them.
+ */
+export async function say(text: string): Promise<string> {
+  return invoke<string>('assistant_say', { text: text.trim() })
+}
+
+/** Asked from the palette (or the thread's empty box): into the main thread, the panel open on it. */
 export async function askPrism(text: string): Promise<string | null> {
   const asked = text.trim()
   if (!asked) return null
   assistantView.asking = true
   try {
+    const id = await say(asked)
+    openAssistant(null, 'thread')
+    return id
+  } catch (e) {
+    toastError(String(e))
+    return null
+  } finally {
+    assistantView.asking = false
+  }
+}
+
+/** The proposals waiting for a click, of one conversation or all. */
+export const proposalsOf = (s: Snapshot | null | undefined, agent?: string): AssistantProposal[] => (s?.assistant?.proposals ?? []).filter((p) => !agent || p.agent === agent)
+
+/** A side thread: a conversation of its own for a big request, opened in the Side threads tab. */
+export async function askSide(text: string): Promise<string | null> {
+  const asked = text.trim()
+  if (!asked) return null
+  assistantView.asking = true
+  try {
     const id = await invoke<string>('assistant_ask', { text: asked })
-    openAssistant(id)
+    openAssistant(id, 'conversations')
     return id
   } catch (e) {
     toastError(String(e))

@@ -12,7 +12,7 @@ use std::sync::{
 
 use anyhow::{bail, ensure, Context, Result};
 use chrono::Utc;
-use prism_core::assistant::{self as core, AssistantProposal, AssistantState, Fact, FactKind, ProposalAction};
+use prism_core::assistant::{self as core, AssistantProposal, Fact, FactKind, ProposalAction};
 use prism_core::config::Config;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
@@ -327,10 +327,9 @@ async fn wait(id: u64) -> Result<Value> {
 
 fn publish(state: &AppState) {
     let proposals: Vec<AssistantProposal> = PENDING.lock().unwrap().iter().filter(|p| p.answered.is_none()).map(|p| p.view.clone()).collect();
-    let next = AssistantState { proposals };
     state.hub.update(|s| {
-        let changed = s.assistant != next;
-        s.assistant = next.clone();
+        let changed = s.assistant.proposals != proposals;
+        s.assistant.proposals = proposals.clone();
         changed
     });
 }

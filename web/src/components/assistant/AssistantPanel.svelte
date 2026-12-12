@@ -4,6 +4,7 @@
   import AgentChat from '../AgentChat.svelte'
   import Drawer from '../ui/Drawer.svelte'
   import AssistantMemory from './AssistantMemory.svelte'
+  import AssistantThread from './AssistantThread.svelte'
   import { t, tn } from '../../i18n.svelte'
   import { live } from '../../live.svelte'
   import { keys } from '../../platform'
@@ -11,14 +12,16 @@
   import { interruptAgent, openAgents, resumeAgent } from '../../agents.svelte'
   import { nameOf } from '../../agent-cli'
   import { toastError } from '../../toast.svelte'
-  import { askPrism, assistantView, byDay, closeAssistant, conversations, conversationState, loadMemory, memory, proposalsOf } from '../../assistant.svelte'
+  import { askSide, assistantView, byDay, closeAssistant, conversations, conversationState, currentSession, loadMemory, memory, proposalsOf } from '../../assistant.svelte'
   import type { Agent } from '../../types'
   import { isArchived, setArchived } from '../../agent-archive.svelte'
 
   /**
-   * The Assistant panel, over the page: its conversations by day on the left (one per request,
-   * reopened in a click), the chosen one's Chat on the right (AgentChat: its proposals as cards);
-   * the Memory tab reads, changes and empties what it remembers. « New request » starts a new conversation.
+   * The Assistant panel, over the page. **Thread**: its main thread (AssistantThread), one
+   * conversation whatever the sessions behind it. **Side threads**: the conversations of their
+   * own opened for a big request (and those from before the thread), by day on the left, the
+   * chosen one's Chat on the right (AgentChat: its proposals as cards); « Side thread » starts one.
+   * The Memory tab reads, changes and empties what it remembers.
    * Its shell is Drawer's (Escape, a click outside); ⌥↵ closes it, from its question and its
    * Chat too; ⌘. interrupts the conversation shown. **Archive** takes a conversation out of the
    * list (`agents.archived`, as an agent's): **Archived · N** at its foot shows them, and one that
@@ -61,10 +64,11 @@
   async function ask() {
     const text = draft.trim()
     if (!text || assistantView.asking) return
-    const id = await askPrism(text)
+    const id = await askSide(text)
     if (id) draft = ''
   }
 
+  /** A new side thread: its box, in the Side threads tab. */
   async function newRequest() {
     assistantView.selected = null
     assistantView.tab = 'conversations'
@@ -76,9 +80,10 @@
   /** ⌘. in the panel: the conversation shown, at work, stops its turn, as in the Agents view. */
   function interrupt(e: KeyboardEvent) {
     if (!hit('interrupt', e) || !(e.target instanceof Node) || !panel?.contains(e.target)) return
-    if (assistantView.tab !== 'conversations' || shown?.state !== 'running' || shown.status !== 'running') return
+    const on = assistantView.tab === 'thread' ? currentSession(live.snapshot) : assistantView.tab === 'conversations' ? shown : null
+    if (on?.state !== 'running' || on.status !== 'running') return
     e.preventDefault()
-    interruptAgent(shown.id).catch((err) => toastError(String(err)))
+    interruptAgent(on.id).catch((err) => toastError(String(err)))
   }
 
   const DOT = { wait: 'warn', run: 'ok pulse', done: 'info', idle: '' } as const
@@ -96,15 +101,18 @@
   {#snippet head()}
     <b class="title"><Icon name="sparkles" />{t('Assistant')}</b>
     <div class="seg" role="tablist">
-      <button role="tab" class:on={assistantView.tab === 'conversations'} aria-selected={assistantView.tab === 'conversations'} onclick={() => (assistantView.tab = 'conversations')}>{t('Conversations')}</button>
+      <button role="tab" class:on={assistantView.tab === 'thread'} aria-selected={assistantView.tab === 'thread'} onclick={() => (assistantView.tab = 'thread')}>{t('Thread')}</button>
+      <button role="tab" class:on={assistantView.tab === 'conversations'} aria-selected={assistantView.tab === 'conversations'} onclick={() => (assistantView.tab = 'conversations')}>{t('Side threads')}{#if list.length} · {list.length}{/if}</button>
       <button role="tab" class:on={assistantView.tab === 'memory'} aria-selected={assistantView.tab === 'memory'} onclick={() => (assistantView.tab = 'memory')}>{t('Memory')}{#if memory.facts.length} · {memory.facts.length}{/if}</button>
     </div>
     <span class="grow"></span>
-    <button class="btn sm" onclick={newRequest} title={t('A new conversation')}><Icon name="plus" size={12} />{t('New request')}</button>
+    <button class="btn sm" onclick={newRequest} title={t('A conversation of its own for a big request, out of the main thread')}><Icon name="plus" size={12} />{t('Side thread')}</button>
   {/snippet}
 
   {#if assistantView.tab === 'memory'}
     <div class="body"><AssistantMemory /></div>
+  {:else if assistantView.tab === 'thread'}
+    <AssistantThread />
   {:else}
     <div class="app">
       <nav class="convs" aria-label={t('Conversations')}>
@@ -145,19 +153,19 @@
           {/key}
         {:else}
           <div class="ask">
-            <h2><Icon name="sparkles" />{t('Ask Prism')}</h2>
-            <p class="lead">{t('In your own words: it finds the repository, reads the tickets and the code, and proposes a ticket or an agent to launch. Nothing is created nor launched without your click.')}</p>
+            <h2><Icon name="branch" />{t('A side thread')}</h2>
+            <p class="lead">{t('A conversation of its own for a big request (« prepare the plan of the Postgres migration »): it does not crowd the main thread, which keeps a line to it.')}</p>
             <!-- svelte-ignore a11y_autofocus -->
             <textarea bind:this={box} bind:value={draft} rows="3" autofocus placeholder={t('Create a ticket for…, Implement…, Where are we on…?')}
               onkeydown={(e) => { if (hit('assistant', e)) { e.preventDefault(); closeAssistant() } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void ask() } }}></textarea>
             <div class="row">
               <button class="btn primary" style:--btn-c="var(--info)" style:--btn-on="var(--surface)" onclick={ask} disabled={!draft.trim() || assistantView.asking}>{assistantView.asking ? t('Starting…') : t('Ask')}</button>
-              <span class="hint">{keys('↵')} {t('asks')} · {keys('⇧↵')} {t('a new line')} · {t('from anywhere: the palette, then ⌥↵')}</span>
+              <span class="hint">{keys('↵')} {t('asks')} · {keys('⇧↵')} {t('a new line')}</span>
             </div>
             <div class="ex">
               {#each EXAMPLES as e (e)}<button class="chip" onclick={() => { draft = e; box?.focus() }}>{e}</button>{/each}
             </div>
-            {#if list.length}<p class="count">{tn(list.length, '{n} conversation on the left', '{n} conversations on the left')}</p>{/if}
+            {#if list.length}<p class="count">{tn(list.length, '{n} side thread on the left', '{n} side threads on the left')}</p>{/if}
           </div>
         {/if}
       </section>

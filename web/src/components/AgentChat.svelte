@@ -36,7 +36,21 @@
    * One dock under the conversation: what it does (ChatView's line), its permission as a card,
    * the box with its quick answers while it waits for you, then its context, its usage and Stop.
    */
-  let { agent, onterminal, onplan }: { agent: Agent; onterminal: () => void; onplan?: () => void } = $props()
+  let {
+    agent,
+    onterminal,
+    onplan,
+    onsend,
+  }: {
+    agent: Agent
+    onterminal: () => void
+    onplan?: () => void
+    /**
+     * Takes the words instead of the inbox (the assistant's main thread: a new session may take
+     * them), even when the agent is not running; what to say once sent.
+     */
+    onsend?: (text: string) => Promise<string>
+  } = $props()
 
   /** Its draft: kept when you leave it, until sent. */
   const text = $derived(draftOf(agent.id))
@@ -48,6 +62,8 @@
   let field = $state<HTMLTextAreaElement>()
   let slash = $state<SlashMenu>()
   const running = $derived(agent.state === 'running')
+  /** The box takes words: the agent runs, or someone else takes them (`onsend`). */
+  const writable = $derived(running || !!onsend)
   const suggested = $derived(suggestionOf(agent))
   let error = $state<string | null>(null)
   /** Words its dictation expects: its folder's, branch's, ticket's, and the files it read or wrote. */
@@ -62,13 +78,18 @@
 
   async function send() {
     const typed = text.trim()
-    if (!typed || busy || !running) return
+    if (!typed || busy || !writable) return
     busy = true
     note = null
     const id = agent.id
     setPending(id, typed)
     setDraft(id, '')
     try {
+      if (onsend) {
+        note = { ok: true, text: await onsend(typed) }
+        setTimeout(() => note?.ok && (note = null), 4000)
+        return
+      }
       const r = await sendPrompt(agent.id, typed)
       note = { ok: true, text: r === 'sent' ? (agent.status === 'running' ? t('Sent: it reads it once its turn is over') : t('Sent')) : r === 'queued' ? t('Sent once its menu is answered') : t('Already sent') }
       setTimeout(() => note?.ok && (note = null), 4000)
@@ -154,17 +175,17 @@
       <AttachStrip id={agent.id} {text} {write} />
       <div class="field">
         <SlashMenu bind:this={slash} id={agent.id} bind:text={() => text, write} {field} />
-        <textarea bind:this={field} bind:value={() => text, write} rows="2" {onkeydown} {onpaste} oninput={() => (note = null)} disabled={!running} placeholder={!running ? t('It is not running: Resume it first') : suggested ? `${suggested}   ⇥ Tab` : t('Write to {name}…', { name: agent.title })} spellcheck="true" writingsuggestions="false"></textarea>
+        <textarea bind:this={field} bind:value={() => text, write} rows="2" {onkeydown} {onpaste} oninput={() => (note = null)} disabled={!writable} placeholder={!writable ? t('It is not running: Resume it first') : !running ? t('Write to {name}…', { name: agent.title }) : suggested ? `${suggested}   ⇥ Tab` : t('Write to {name}…', { name: agent.title })} spellcheck="true" writingsuggestions="false"></textarea>
       </div>
       <DictationBar key="chat:{agent.id}" />
       <div class="foot">
         <AttachButton id={agent.id} {text} {write} disabled={!running} onerror={(e) => (error = e)} />
-        <DictateButton key="chat:{agent.id}" field={() => field} text={() => text} {write} {hints} disabled={!running} />
+        <DictateButton key="chat:{agent.id}" field={() => field} text={() => text} {write} {hints} disabled={!writable} />
         <QuickAnswers {agent} />
         <span class="grow"></span>
         <span class="hint">{asides ? t('⇧↵ a line · ⌥↵ in passing · / its commands') : t('⇧↵ a line · / its commands')}</span>
         {#if asides}<button type="button" class="pass" disabled={busy || !running || !text.trim()} onclick={() => void aside()} aria-label={t('In passing')} title={t('In passing: a subject of its own, done in this session once its current turn is over, followed in the « In passing » list (⌥Enter)')}><Icon name="aside" /></button>{/if}
-        <button type="submit" class="send" disabled={busy || !running || !text.trim()} aria-label={t('Send')} title={t('Sent at once, even while it works: it reads it once its turn is over (Enter)')}><Icon name="send" /></button>
+        <button type="submit" class="send" disabled={busy || !writable || !text.trim()} aria-label={t('Send')} title={t('Sent at once, even while it works: it reads it once its turn is over (Enter)')}><Icon name="send" /></button>
       </div>
     </form>
     <div class="meta">

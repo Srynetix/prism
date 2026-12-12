@@ -19,6 +19,7 @@ export const AGENTS_DEFAULTS: AgentsConfig = {
     "worktree": true
   },
   "assistant": {
+    "context_percent": 70,
     "enabled": true,
     "explore_seconds": 240
   },
