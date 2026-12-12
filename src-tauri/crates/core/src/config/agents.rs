@@ -203,11 +203,35 @@ pub struct AssistantConfig {
     /// Its main thread goes on in a new session (the last words handed over) once the current
     /// one's context is this full, in % (10–100); a new day starts one too.
     pub context_percent: u8,
+    /// What it follows on its own once its main thread is started, told in batches: `agents`,
+    /// `mrs`, `pipelines`, `tickets`, `meetings` (the agenda: never unless named here).
+    pub follow: Vec<String>,
+    /// Batches at most this often, in minutes (a meeting about to start goes at once).
+    pub batch_minutes: u32,
+    /// No batch nor brief in this span (local, `20:00-08:00`): held until it ends. Empty: none.
+    pub quiet_hours: String,
+    /// The morning brief's time (`08:45`, local). Empty: none.
+    pub brief_morning: String,
+    /// The evening wrap-up's time (`18:00`, local). Empty: none.
+    pub brief_evening: String,
 }
 
 impl Default for AssistantConfig {
     fn default() -> Self {
-        Self { enabled: true, provider: None, model: None, effort: None, dir: None, explore_seconds: 240, context_percent: 70 }
+        Self {
+            enabled: true,
+            provider: None,
+            model: None,
+            effort: None,
+            dir: None,
+            explore_seconds: 240,
+            context_percent: 70,
+            follow: ["agents", "mrs", "pipelines", "tickets"].map(String::from).to_vec(),
+            batch_minutes: 5,
+            quiet_hours: "20:00-08:00".into(),
+            brief_morning: "08:45".into(),
+            brief_evening: "18:00".into(),
+        }
     }
 }
 

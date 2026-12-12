@@ -19,9 +19,19 @@ export const AGENTS_DEFAULTS: AgentsConfig = {
     "worktree": true
   },
   "assistant": {
+    "batch_minutes": 5,
+    "brief_evening": "18:00",
+    "brief_morning": "08:45",
     "context_percent": 70,
     "enabled": true,
-    "explore_seconds": 240
+    "explore_seconds": 240,
+    "follow": [
+      "agents",
+      "mrs",
+      "pipelines",
+      "tickets"
+    ],
+    "quiet_hours": "20:00-08:00"
   },
   "branch_prefix": "agent/",
   "chat_font_size": 13.5,

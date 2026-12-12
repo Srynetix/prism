@@ -84,6 +84,21 @@ export async function askPrism(text: string): Promise<string | null> {
   }
 }
 
+/** « Do not disturb »: `hour`, `tomorrow` (the morning brief), `on` (until lifted), `off`. */
+export type QuietMode = 'hour' | 'tomorrow' | 'on' | 'off'
+
+/** The batches of events held (or let go again): they go once it is lifted. */
+export const setQuiet = (mode: QuietMode) => invoke<void>('assistant_quiet', { mode }).catch((e) => toastError(String(e)))
+
+/** « Do not disturb » while it holds: until when (null: until lifted); absent: off. */
+export const quietOf = (s: Snapshot | null | undefined): { until: Date | null } | null => {
+  const q = s?.assistant?.quiet
+  return q ? { until: q.until ? new Date(q.until) : null } : null
+}
+
+/** The events held for the next batch. */
+export const heldOf = (s: Snapshot | null | undefined): number => s?.assistant?.held ?? 0
+
 /** The proposals waiting for a click, of one conversation or all. */
 export const proposalsOf = (s: Snapshot | null | undefined, agent?: string): AssistantProposal[] => (s?.assistant?.proposals ?? []).filter((p) => !agent || p.agent === agent)
 
