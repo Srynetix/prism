@@ -131,7 +131,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { workspace = true, features = ["test-util"] }
 ts-rs.workspace = true
 # The window's types (`export_bindings`): the crates derive them with their `ts` feature.
-prism-core = { workspace = true, features = ["ts"] }
+# `testing` too, as prism-collectors' tests ask: `export_bindings` (just check) then builds the
+# crates with the features of `cargo test --workspace` (just test), and both share one copy.
+prism-core = { workspace = true, features = ["ts", "testing"] }
 prism-collectors = { workspace = true, features = ["ts"] }
 prism-agents = { workspace = true, features = ["ts"] }
 prism-blocks = { workspace = true, features = ["ts"] }
@@ -143,6 +145,15 @@ prism-commands = { workspace = true, features = ["tauri", "ts"] }
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+
+# Full debug info made target/debug the bulk of target/ (on macOS it also stays in the .o files
+# beside the rlibs): line tables keep file:line in panics and backtraces, the dependencies carry
+# none. Stepping through variables in lldb needs `debug = true` back, locally.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # Deploys are local and frequent: rebuilding Prism's own crates dominates (the link takes under a
 # second). Their compilation is incremental and split finely, and the crates are not optimized

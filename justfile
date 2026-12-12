@@ -132,3 +132,7 @@ open:
 clean:
     rm -rf web/dist
     cargo clean --manifest-path src-tauri/Cargo.toml
+
+# Removes the Rust build artifacts not used for 7 days (or `just sweep 3`): Cargo keeps every copy (cargo install cargo-sweep)
+sweep days="7":
+    cargo sweep --time {{days}} src-tauri
