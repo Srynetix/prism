@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, RepoConfig};
 
+pub mod events;
 pub mod thread;
 
 /// The folder it works in: `[agents.assistant] dir`, else `assistant/` in the profile's folder.
@@ -408,6 +409,12 @@ pub struct AssistantState {
     pub proposals: Vec<AssistantProposal>,
     /// Its main thread: the sessions that make it, its side threads.
     pub thread: thread::Thread,
+    /// « Do not disturb », while it holds.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<events::Quiet>,
+    /// The events held for the next batch.
+    pub held: u32,
 }
 
 /// What a proposal of the assistant does once applied.

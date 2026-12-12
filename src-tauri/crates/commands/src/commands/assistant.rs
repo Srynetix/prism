@@ -3,7 +3,7 @@
 //! emptied from the Assistant panel.
 
 use super::*;
-use prism_core::assistant::{self as core, thread, Fact};
+use prism_core::assistant::{self as core, events, thread, Fact};
 
 fn config() -> anyhow::Result<crate::config::Config> {
     crate::config::load(&crate::config_path())
@@ -88,8 +88,13 @@ pub fn load_thread(state: &AppState) {
 pub async fn assistant_say(state: State<'_, AppState>, text: String) -> Cmd<String> {
     let text = asked(&text)?;
     let cfg = config()?;
+    Ok(say(&state, &cfg, &text).await?)
+}
+
+/// `text` to the main thread (`assistant_say`), the user's words or Prism's (a batch, a brief).
+pub(crate) async fn say(state: &AppState, cfg: &crate::config::Config, text: &str) -> anyhow::Result<String> {
     let _one = SAYING.lock().await;
-    let mut th = thread::load(&cfg);
+    let mut th = thread::load(cfg);
     let (current, waiting) = {
         let snap = state.hub.subscribe();
         let s = snap.borrow();
@@ -100,7 +105,7 @@ pub async fn assistant_say(state: State<'_, AppState>, text: String) -> Cmd<Stri
     let now = chrono::Utc::now();
     let Some(reason) = thread::rotation(th.current(), current.as_ref(), now, cfg.agents.assistant.context_percent) else {
         let id = current.map(|a| a.id).unwrap_or_default();
-        state.agents.send(&id, &text).await?;
+        state.agents.send(&id, text).await?;
         return Ok(id);
     };
     let material = match th.current() {
@@ -108,19 +113,148 @@ pub async fn assistant_say(state: State<'_, AppState>, text: String) -> Cmd<Stri
         None => None,
     };
     let exchanges: Vec<thread::Exchange> = material.as_ref().map(|m| m.turns.iter().map(|t| thread::Exchange { prompt: &t.prompt, reply: &t.reply }).collect()).unwrap_or_default();
-    let prompt = thread::handoff(reason, &exchanges, &text);
+    let prompt = thread::handoff(reason, &exchanges, text);
     let day = now.with_timezone(&chrono::Local).format("%Y-%m-%d");
-    let id = launch(&state, &cfg, format!("{} · {day}", prism_base::i18n::tr("Main thread")), prompt, "Main thread").await?;
+    let id = launch(state, cfg, format!("{} · {day}", prism_base::i18n::tr("Main thread")), prompt, "Main thread").await?;
     th.sessions.push(thread::Session { agent: id.clone(), started_at: now, reason });
-    thread::save(&cfg, &th)?;
-    publish_thread(&state, &th);
+    thread::save(cfg, &th)?;
+    publish_thread(state, &th);
     // The one before: its CLI let go, unless a proposal of it still waits for a click.
-    if let Some(prev) = current.filter(|a| matches!(a.state, crate::state::AgentState::Running) && !waiting) {
-        if let Err(e) = state.agents.stop(&prev.id).await {
-            tracing::debug!("assistant: previous session {} not stopped: {e:#}", prev.id);
-        }
+    if let Some(prev) = current.filter(|a| matches!(a.state, crate::state::AgentState::Running) && !waiting)
+        && let Err(e) = state.agents.stop(&prev.id).await
+    {
+        tracing::debug!("assistant: previous session {} not stopped: {e:#}", prev.id);
     }
     Ok(id)
+}
+
+/* ---------- What it follows on its own (`events`) ---------- */
+
+/// One change of `events.json` at a time: the watch and « Do not disturb ».
+static HELD: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// What the window shows of what is held: « Do not disturb » while it holds, the events waiting.
+fn publish_held(state: &AppState, held: &events::Held) {
+    let now = chrono::Utc::now();
+    let quiet = held.quiet.clone().filter(|_| held.quiet_now(now));
+    let count = u32::try_from(held.events.len()).unwrap_or(u32::MAX);
+    state.hub.update(|s| {
+        let changed = s.assistant.quiet != quiet || s.assistant.held != count;
+        s.assistant.quiet = quiet.clone();
+        s.assistant.held = count;
+        changed
+    });
+}
+
+/// At most one look at the snapshot this often, however often it changes.
+const WATCH_GAP: std::time::Duration = std::time::Duration::from_secs(5);
+/// A look at least this often: the batches, the briefs and the meetings go by the clock.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+/// The config read again this often.
+const WATCH_CONFIG: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The assistant following Prism while it runs: the news of the snapshot (`events::facts`) held,
+/// then sent to the main thread in batches, and the briefs at their times. Nothing goes before
+/// the thread's first session: the user starts it.
+pub async fn watch(state: std::sync::Arc<AppState>) {
+    let mut rx = state.hub.subscribe();
+    let mut watcher = events::Watcher::default();
+    let mut cfg: Option<(std::time::Instant, crate::config::Config)> = None;
+    if let Ok(c) = config() {
+        publish_held(&state, &events::load(&c));
+    }
+    loop {
+        tokio::select! {
+            changed = rx.changed() => if changed.is_err() { return },
+            _ = tokio::time::sleep(WATCH_EVERY) => {}
+        }
+        tokio::time::sleep(WATCH_GAP).await;
+        if cfg.as_ref().is_none_or(|(at, _)| at.elapsed() > WATCH_CONFIG) {
+            match config() {
+                Ok(c) => cfg = Some((std::time::Instant::now(), c)),
+                Err(e) => tracing::debug!("assistant: config not read: {e:#}"),
+            }
+        }
+        let Some((_, cfg)) = cfg.as_ref() else { continue };
+        if !cfg.agents.assistant.enabled {
+            continue;
+        }
+        let now = chrono::Utc::now();
+        let (news, started, agenda) = {
+            let s = rx.borrow_and_update();
+            let facts = events::facts(&s, &events::Scope::of(cfg), now);
+            let news = watcher.step(facts, |src| events::ready(src, &s), now);
+            (news, !s.assistant.thread.sessions.is_empty(), s.agenda.clone().filter(|_| events::Scope::of(cfg).follows("meetings")))
+        };
+        if !started {
+            continue;
+        }
+        let _one = HELD.lock().await;
+        let mut held = events::load(cfg);
+        let before = held.clone();
+        held.take(news);
+        if held.quiet.is_some() && !held.quiet_now(now) {
+            held.quiet = None;
+        }
+        let local = now.with_timezone(&chrono::Local);
+        // What no longer holds (an agent answered, a meeting begun) is no news anymore.
+        let settle = |h: &mut events::Held| h.events.retain(|e| watcher.holds(&e.key));
+        if let Some(brief) = events::brief_due(&held, cfg, local) {
+            settle(&mut held);
+            match say(&state, cfg, &events::brief_prompt(brief, cfg, agenda.as_ref(), &held.events, local)).await {
+                Ok(_) => {
+                    held.briefs.insert(brief.name().into(), local.date_naive());
+                    held.events.clear();
+                    held.last_sent = Some(now);
+                }
+                Err(e) => tracing::warn!("assistant: the {} brief not sent: {e:#}", brief.name()),
+            }
+        } else if events::due(&held, cfg, now) {
+            settle(&mut held);
+            if !held.events.is_empty() {
+                match say(&state, cfg, &events::batch_prompt(&held.events)).await {
+                    Ok(_) => {
+                        held.events.clear();
+                        held.last_sent = Some(now);
+                    }
+                    Err(e) => tracing::warn!("assistant: events not sent: {e:#}"),
+                }
+            }
+        }
+        if held != before
+            && let Err(e) = events::save(cfg, &held)
+        {
+            tracing::warn!("assistant: events.json not written: {e:#}");
+        }
+        publish_held(&state, &held);
+    }
+}
+
+/// « Do not disturb »: `hour`, `tomorrow` (until the morning brief's time, else 08:00), `on`
+/// (until lifted) or `off`. The events held go once it is lifted.
+#[prism_macros::command]
+pub async fn assistant_quiet(state: State<'_, AppState>, mode: String) -> Cmd {
+    let cfg = config()?;
+    let now = chrono::Utc::now();
+    let quiet = match mode.as_str() {
+        "off" => None,
+        "on" => Some(events::Quiet { until: None }),
+        "hour" => Some(events::Quiet { until: Some(now + chrono::Duration::hours(1)) }),
+        "tomorrow" => {
+            use chrono::TimeZone;
+            let at = events::hhmm(&cfg.agents.assistant.brief_morning).unwrap_or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0).expect("08:00"));
+            let day = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+            let until = chrono::Local.from_local_datetime(&day.and_time(at)).earliest().map(|t| t.with_timezone(&chrono::Utc));
+            Some(events::Quiet { until: Some(until.unwrap_or(now + chrono::Duration::hours(12))) })
+        }
+        other => return Err(anyhow::anyhow!("unknown mode {other}: hour, tomorrow, on or off").into()),
+    };
+    let _one = HELD.lock().await;
+    let mut held = events::load(&cfg);
+    held.quiet = quiet;
+    events::save(&cfg, &held)?;
+    publish_held(&state, &held);
+    Ok(())
 }
 
 /// A side thread: a conversation of its own for a big request (a new session of the assistant,
