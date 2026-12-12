@@ -144,6 +144,15 @@ prism-commands = { workspace = true, features = ["tauri", "ts"] }
 tauri-build = { version = "2", features = [] }
 
 
+# Full debug info made target/debug the bulk of target/ (on macOS it also stays in the .o files
+# beside the rlibs): line tables keep file:line in panics and backtraces, the dependencies carry
+# none. Stepping through variables in lldb needs `debug = true` back, locally.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Deploys are local and frequent: rebuilding Prism's own crates dominates (the link takes under a
 # second). Their compilation is incremental and split finely, and the crates are not optimized
 # across their codegen units (ThinLTO): a one-line change rebuilds in ~50 s, not ~130 s, for a
