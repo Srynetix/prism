@@ -282,6 +282,7 @@ export const DEFAULT_KEYS: string[] = [
   "profile.color",
   "profile.name",
   "remote.actions",
+  "remote.assistant_push",
   "remote.control_idle_minutes",
   "remote.critical",
   "remote.enabled",

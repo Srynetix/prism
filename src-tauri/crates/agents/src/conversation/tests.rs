@@ -762,6 +762,9 @@ fn the_assistant_proposals_are_flagged_and_answered() {
     let mut w = Tool { tool: "mcp__prism__assistant_wait".into(), ..Tool::default() };
     Fold::aside_call(&mut w, &serde_json::json!({ "id": 4 }));
     assert_eq!((w.assistant.as_deref(), w.what.as_deref()), (Some("wait"), Some("#4")));
+    let mut tell = Tool { tool: "mcp__prism__assistant_tell".into(), ..Tool::default() };
+    Fold::aside_call(&mut tell, &serde_json::json!({ "text": "Your MR is approved.", "level": "info" }));
+    assert_eq!((tell.assistant.as_deref(), tell.what.as_deref()), (Some("tell"), Some("Your MR is approved.")));
     let mut read = Tool { tool: "mcp__prism__assistant_repos".into(), ..Tool::default() };
     Fold::aside_call(&mut read, &serde_json::json!({}));
     assert!(read.assistant.is_none());

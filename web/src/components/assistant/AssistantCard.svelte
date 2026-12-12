@@ -13,6 +13,7 @@
   import { openSettings } from '../../settings.svelte'
   import { repoAdd } from '../../clones.svelte'
   import { answerProposal, awaitRepo, factKindLabel, saveFact } from '../../assistant.svelte'
+  import { hasCore, isDesktop } from '../../bridge'
   import type { AssistantProposal } from '../../bindings/AssistantProposal'
   import type { ConversationTool } from '../../bindings/ConversationTool'
 
@@ -22,7 +23,13 @@
    * it in a click, what changes it first, and Dismiss (a reason going back to the assistant); once
    * answered, a line saying what became of it.
    */
-  let { call, proposal }: { call: ConversationTool; proposal: AssistantProposal | undefined } = $props()
+  let { call, proposal, acts = true }: { call: ConversationTool; proposal: AssistantProposal | undefined; acts?: boolean } = $props()
+  /**
+   * At the desk, or on a phone (its Assistant tab): a ticket changed first, a repository added and a
+   * fact remembered stay the computer's (its new-ticket form, its settings, its memory); a phone that
+   * only reads (`acts` off) validates nothing.
+   */
+  const desk = !hasCore() || isDesktop()
 
   let busy = $state(false)
   let refusing = $state(false)
@@ -206,11 +213,15 @@
         <button class="btn sm" onclick={dismiss} disabled={busy}>{t('Dismiss')}</button>
         <button class="btn sm ghost" onclick={() => (refusing = false)}>{t('Cancel')}</button>
       </div>
+    {:else if !acts}
+      <div class="ca"><span class="r">{t('To validate on the computer')}</span></div>
     {:else}
       <div class="ca">
-        {#if p.action === 'ticket'}
+        {#if (p.action === 'repo' || p.action === 'memory') && !desk}
+          <span class="r">{t('To validate on the computer')}</span>
+        {:else if p.action === 'ticket'}
           <button class="btn sm primary" onclick={create} disabled={busy || !board}>{t('Create the ticket')}</button>
-          <button class="btn sm" onclick={editTicket} disabled={busy || !board}>{t('Edit…')}</button>
+          {#if desk}<button class="btn sm" onclick={editTicket} disabled={busy || !board}>{t('Edit…')}</button>{/if}
         {:else if p.action === 'launch'}
           <button class="btn sm primary" onclick={launch} disabled={busy}>{t('Launch')}</button>
           <button class="btn sm" onclick={inLauncher} disabled={busy}>{t('Open in the launcher…')}</button>
@@ -228,7 +239,7 @@
           {/if}
         {/if}
         <button class="btn sm ghost" onclick={() => (refusing = true)} disabled={busy}>{p.action === 'memory' ? t('No') : t('Dismiss')}</button>
-        {#if p.action === 'repo'}<span class="r">{t('Settings › Code › Repositories, prefilled: nothing is cloned without your click')}</span>{/if}
+        {#if p.action === 'repo' && desk}<span class="r">{t('Settings › Code › Repositories, prefilled: nothing is cloned without your click')}</span>{/if}
         {#if !board && p.action === 'ticket'}<span class="r ko">{t('The tracker offers no board to create a ticket on.')}</span>{/if}
       </div>
     {/if}

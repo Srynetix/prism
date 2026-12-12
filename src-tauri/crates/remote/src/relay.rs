@@ -84,6 +84,9 @@ pub(crate) struct Wake {
     /// Not an agent waiting but something to tell (`Remote::notify`): the notification's text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// `text` is the assistant's (`Remote::assistant`): tapped, the phone opens its Assistant tab.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assistant: bool,
     #[serde(default = "Utc::now")]
     pub at: DateTime<Utc>,
 }
@@ -461,7 +464,7 @@ pub(crate) async fn last_wake(State(inner): State<Shared>, headers: HeaderMap) -
     let profiles = inner.host.profiles().await;
     let machines = machine_profiles(&inner.hub.subscribe().borrow());
     let name = profiles.iter().find(|p| p.id == w.profile).map(|p| p.name.clone()).or_else(|| machines.iter().find(|m| m.id == w.profile).map(|m| format!("{} · {}", m.machine.as_deref().unwrap_or_default(), m.name)));
-    Json(json!({ "profile": w.profile, "name": if profiles.len() > 1 || !machines.is_empty() { name } else { None }, "own": w.profile == inner.profile, "agent": w.agent, "title": w.title, "text": w.text })).into_response()
+    Json(json!({ "profile": w.profile, "name": if profiles.len() > 1 || !machines.is_empty() { name } else { None }, "own": w.profile == inner.profile, "agent": w.agent, "title": w.title, "text": w.text, "assistant": w.assistant })).into_response()
 }
 
 /// `POST /relay/wake`, from a relayed Prism (its secret checked by `guard`): one of its agents

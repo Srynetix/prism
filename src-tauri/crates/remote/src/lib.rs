@@ -246,6 +246,8 @@ struct Live {
     projects: bool,
     /// `[remote] push`.
     push: bool,
+    /// `[remote] assistant_push`.
+    assistant_push: prism_core::config::AssistantPush,
     /// `[remote] control_idle_minutes`: 0, never.
     control_idle: Option<std::time::Duration>,
     tabs: Vec<String>,
@@ -389,6 +391,7 @@ impl Remote {
             live.settings = cfg.settings;
             live.projects = cfg.projects;
             live.push = cfg.push;
+            live.assistant_push = cfg.assistant_push;
             live.peers = cfg.peers.clone();
             live.control_idle = (cfg.control_idle_minutes > 0).then(|| std::time::Duration::from_secs(60 * cfg.control_idle_minutes as u64));
             live.tabs = cfg.tabs().into_iter().map(String::from).collect();
@@ -682,8 +685,22 @@ impl Remote {
     /// the page open are woken, as when an agent starts waiting (`[remote] push`); relayed, through
     /// the hub.
     pub async fn notify(&self, text: &str) {
+        self.tell(text, false).await;
+    }
+
+    /// What the assistant said on its own (`assistant_tell`), or a card of it waiting for a click
+    /// (`important`): the phones woken as for a "Notify me", at `[remote] assistant_push`'s level —
+    /// `all` everything, `important` what is, `off` nothing. Tapped, the phone opens its Assistant tab.
+    pub async fn assistant(&self, text: &str, important: bool) {
+        if !wakes(self.inner.live().assistant_push, important) {
+            return;
+        }
+        self.tell(text, true).await;
+    }
+
+    async fn tell(&self, text: &str, assistant: bool) {
         let inner = &self.inner;
-        let wake = relay::Wake { profile: inner.profile.clone(), agent: String::new(), title: String::new(), text: Some(text.to_string()), at: Utc::now() };
+        let wake = relay::Wake { profile: inner.profile.clone(), agent: String::new(), title: String::new(), text: Some(text.to_string()), assistant, at: Utc::now() };
         if inner.live().relay {
             relay::tell_hub(inner, &wake).await;
         } else {
@@ -709,6 +726,17 @@ impl Remote {
     }
 }
 
+/// Whether the assistant's words wake the phone at `level`: `important` ones (a line worth a look,
+/// a card) unless off, the others at `all` only.
+fn wakes(level: prism_core::config::AssistantPush, important: bool) -> bool {
+    use prism_core::config::AssistantPush::{All, Important, Off};
+    match level {
+        All => true,
+        Important => important,
+        Off => false,
+    }
+}
+
 /// When an agent starts waiting (a permission, a question), an empty push to each paired phone
 /// subscribed (`[remote] push`) that has no page open: at most one a minute per phone. Relayed,
 /// the hub is told, which wakes them (`relay`).
@@ -726,7 +754,7 @@ async fn wake_phones(inner: Arc<Inner>) {
         let started = now_waiting.iter().find(|(k, (_, fresh))| !fresh && !before.contains_key(*k)).map(|(k, (title, _))| (k.clone(), title.clone()));
         before = now_waiting;
         let Some(((profile, agent), title)) = started else { continue };
-        let wake = relay::Wake { profile, agent, title, text: None, at: Utc::now() };
+        let wake = relay::Wake { profile, agent, title, text: None, assistant: false, at: Utc::now() };
         if inner.live().relay {
             relay::tell_hub(&inner, &wake).await;
         } else {
@@ -856,6 +884,14 @@ mod wake_tests {
 
     /// A machine's agent waits once: not again when the machine comes back from out of reach, nor
     /// when it is read for the first time; a new one does.
+    #[test]
+    fn the_assistant_wakes_the_phone_at_its_level() {
+        use prism_core::config::AssistantPush::{All, Important, Off};
+        assert!(super::wakes(All, false) && super::wakes(All, true));
+        assert!(!super::wakes(Important, false) && super::wakes(Important, true));
+        assert!(!super::wakes(Off, false) && !super::wakes(Off, true));
+    }
+
     #[test]
     fn a_machines_wait_wakes_the_phone_once() {
         let mut seen = Seen::new();

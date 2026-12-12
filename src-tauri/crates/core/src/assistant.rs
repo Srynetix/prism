@@ -14,6 +14,7 @@ use crate::config::{Config, RepoConfig};
 
 pub mod events;
 pub mod thread;
+pub mod told;
 
 /// The folder it works in: `[agents.assistant] dir`, else `assistant/` in the profile's folder.
 pub fn dir(cfg: &Config) -> PathBuf {
@@ -415,6 +416,8 @@ pub struct AssistantState {
     pub quiet: Option<events::Quiet>,
     /// The events held for the next batch.
     pub held: u32,
+    /// What it told on its own (`assistant_tell`), and up to when the user read it.
+    pub told: told::Told,
 }
 
 /// What a proposal of the assistant does once applied.

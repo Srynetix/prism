@@ -71,11 +71,14 @@ commands! {
     // An agent's proposal applied from the window only (a custom block is trusted at the desk).
     config::mcp_proposal_answer: Never,
     config::mcp_installs: Never,
-    // Prism's assistant: asked, its cards answered and its memory changed at the desk.
-    assistant::assistant_ask: Never,
-    assistant::assistant_say: Never,
-    assistant::assistant_quiet: Never,
-    assistant::assistant_answer: Never,
+    // Prism's assistant: its thread written to, its cards answered, its batches held from a phone
+    // too (each card's action goes by its own command and class); its memory changed at the desk.
+    assistant::assistant_ask: Act [phone: state, text: String],
+    assistant::assistant_say: Act [phone: state, text: String],
+    assistant::assistant_quiet: Act [phone: state, mode: String],
+    assistant::assistant_answer: Act [phone: state, id: u64, status: String, detail: Option<serde_json::Value>; sync],
+    // Only the time its lines were read.
+    assistant::assistant_seen: Read [phone: state],
     assistant::assistant_memory: Never,
     assistant::assistant_memory_save: Never,
     assistant::assistant_memory_forget: Never,

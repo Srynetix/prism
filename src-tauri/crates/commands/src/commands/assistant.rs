@@ -3,7 +3,7 @@
 //! emptied from the Assistant panel.
 
 use super::*;
-use prism_core::assistant::{self as core, events, thread, Fact};
+use prism_core::assistant::{self as core, events, thread, told, Fact};
 
 fn config() -> anyhow::Result<crate::config::Config> {
     crate::config::load(&crate::config_path())
@@ -73,11 +73,51 @@ pub fn publish_thread(state: &AppState, thread: &thread::Thread) {
     });
 }
 
-/// The thread at launch, as `thread.json` has it.
+/// The thread at launch, as `thread.json` has it, and what it told, as `told.json` has it.
 pub fn load_thread(state: &AppState) {
     if let Ok(cfg) = config() {
         publish_thread(state, &thread::load(&cfg));
+        publish_told(state, &told::load(&cfg));
     }
+}
+
+/// One writer of `told.json` at a time.
+static TOLD: std::sync::LazyLock<std::sync::Mutex<()>> = std::sync::LazyLock::new(Default::default);
+
+fn publish_told(state: &AppState, told: &told::Told) {
+    state.hub.update(|s| {
+        let changed = s.assistant.told != *told;
+        s.assistant.told = told.clone();
+        changed
+    });
+}
+
+/// A line the assistant says on its own (`assistant_tell`): kept, shown, and the phones woken at
+/// `[remote] assistant_push`'s level (the push carries nothing; the phone asks for the line).
+pub(crate) async fn tell(state: &AppState, cfg: &crate::config::Config, line: told::Line) -> anyhow::Result<()> {
+    let (text, important) = {
+        let _one = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = told::load(cfg);
+        let line = all.add(line).clone();
+        told::save(cfg, &all)?;
+        publish_told(state, &all);
+        (line.source.map_or_else(|| line.text.clone(), |s| format!("{} · {s}", line.text)), line.level == told::Level::Notice)
+    };
+    state.remote.assistant(&text, important).await;
+    Ok(())
+}
+
+/// What the assistant told on its own, read: the Assistant panel or the phone's tab opened.
+#[prism_macros::command]
+pub async fn assistant_seen(state: State<'_, AppState>) -> Cmd {
+    let cfg = config()?;
+    let _one = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = told::load(&cfg);
+    if all.read(chrono::Utc::now()) {
+        told::save(&cfg, &all)?;
+        publish_told(&state, &all);
+    }
+    Ok(())
 }
 
 /// Words to the assistant's main thread: to its current session, or to a new one when the current
