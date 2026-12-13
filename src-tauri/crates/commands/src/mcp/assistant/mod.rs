@@ -145,7 +145,7 @@ pub async fn handle(ask: Ask<'_>, method: &str, params: Value) -> Result<Value> 
             let answer = ask.state.agents.explore(provider, None, &repo.name, &dir, &question, limit).await?;
             Ok(json!({ "repo": repo.name, "synthesis": answer }))
         }
-        "assistant_wait" => wait(params.get("id").and_then(Value::as_u64).context("id")?).await,
+        "assistant_wait" => wait(ask.client, params.get("id").and_then(Value::as_u64).context("id")?).await,
         "assistant_tell" => {
             let level = match s("level").as_deref() {
                 None | Some("info") => told::Level::Info,
@@ -416,7 +416,7 @@ mod tests {
 
     #[tokio::test]
     async fn waiting_for_an_unknown_proposal_is_refused() {
-        let err = wait(u64::MAX).await.unwrap_err();
+        let err = wait(1, u64::MAX).await.unwrap_err();
         assert!(err.to_string().contains("no such proposal"), "{err}");
     }
 }

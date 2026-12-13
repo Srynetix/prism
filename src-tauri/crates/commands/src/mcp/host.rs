@@ -61,6 +61,25 @@ enum Change {
 
 static HOST: OnceLock<Arc<Host>> = OnceLock::new();
 
+/// A proposal waited for again: its answer given meanwhile, or what will bring it.
+enum Claim {
+    Answered(Value),
+    Wait(oneshot::Receiver<Value>),
+}
+
+/// The proposal `id` of the connection `client`: another connection's is not its to wait for nor
+/// to read (ids start again at 1 with each Prism, a stale one may name another agent's).
+fn claim(list: &mut Vec<Pending>, client: u64, id: u64) -> Result<Claim> {
+    let p = list.iter_mut().find(|p| p.view.id == id && p.view.client_id == Some(client)).context("no such proposal (answered and read already, or gone)")?;
+    if let Some(a) = p.answered.take() {
+        list.retain(|p| p.view.id != id);
+        return Ok(Claim::Answered(a));
+    }
+    let (tx, rx) = oneshot::channel();
+    p.reply = Some(tx);
+    Ok(Claim::Wait(rx))
+}
+
 fn host() -> Result<&'static Arc<Host>> {
     HOST.get().context("prism mcp: not serving")
 }
@@ -263,7 +282,7 @@ impl Host {
                 let test = params.get("test").cloned().filter(|t| !t.is_null());
                 self.propose(cfg.as_ref(), client, ProposalKind::CustomBlock, Change::Block(def), str_param("why").unwrap_or_default(), test).await
             }
-            "wait_proposal" => self.wait(params.get("id").and_then(Value::as_u64).context("id")?).await,
+            "wait_proposal" => self.wait(client, params.get("id").and_then(Value::as_u64).context("id")?).await,
             "suggest_task" | "dismiss_task" | "done_task" => {
                 let (name, agent) = self.clients.lock().unwrap().iter().find(|c| c.id == client).map(|c| (c.name.clone(), c.agent.clone())).unwrap_or_else(|| ("agent".into(), None));
                 let agents = &self.state.agents;
@@ -393,18 +412,12 @@ impl Host {
         }
     }
 
-    /// Waits again for a proposal's answer (its first call gave up), or gives the one already there.
-    async fn wait(&self, id: u64) -> Result<Value> {
-        let rx = {
-            let mut list = self.proposals.lock().unwrap();
-            let p = list.iter_mut().find(|p| p.view.id == id).context("no such proposal (answered and read already, or gone)")?;
-            if let Some(a) = p.answered.take() {
-                list.retain(|p| p.view.id != id);
-                return Ok(a);
-            }
-            let (tx, rx) = oneshot::channel();
-            p.reply = Some(tx);
-            rx
+    /// Waits again for a proposal of the connection `client`'s (its first call gave up), or gives
+    /// the answer already there.
+    async fn wait(&self, client: u64, id: u64) -> Result<Value> {
+        let rx = match claim(&mut self.proposals.lock().unwrap(), client, id)? {
+            Claim::Answered(a) => return Ok(a),
+            Claim::Wait(rx) => rx,
         };
         self.await_answer(id, rx).await
     }
@@ -820,6 +833,21 @@ async fn run_custom_block(params: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A proposal is waited for by the connection that made it only.
+    #[test]
+    fn a_proposal_is_its_connections_to_wait_for() {
+        let view = Proposal { id: 3, kind: ProposalKind::Config, client: "claude-code".into(), agent: None, why: String::new(), at: Utc::now(), text: String::new(), diff: Vec::new(), touches: Vec::new(), overrides: Vec::new(), stale: false, test: None, block: None, warnings: Vec::new(), client_id: Some(1) };
+        let mut list = vec![Pending { view, change: Change::Layout(String::new()), before: String::new(), reply: None, answered: Some(json!({ "status": "applied" })) }];
+        let refused = claim(&mut list, 2, 3).err().expect("another connection's");
+        assert!(refused.to_string().contains("no such proposal"), "{refused}");
+        assert_eq!(list.len(), 1, "its answer left for its own connection");
+        match claim(&mut list, 1, 3).unwrap() {
+            Claim::Answered(a) => assert_eq!(a["status"], "applied"),
+            Claim::Wait(_) => panic!("answered already"),
+        }
+        assert!(list.is_empty(), "read: gone");
+    }
 
     /// A proposal never widens what runs here or what agents may do; the rest it may change.
     #[test]
