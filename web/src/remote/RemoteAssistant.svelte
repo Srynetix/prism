@@ -8,7 +8,7 @@
   import { colorOf, lookOf } from '../companion.svelte'
   import { t, tn } from '../i18n.svelte'
   import { ago } from '../time'
-  import { openAgents } from '../agents.svelte'
+  import { agentsView, openAgents } from '../agents.svelte'
   import { toastError } from '../toast.svelte'
   import { currentSession, markSeen, proposalsOf, say, threadOf, toldOf, unreadOf } from '../assistant.svelte'
   import type { Snapshot } from '../types'
@@ -59,6 +59,11 @@
       sending = false
     }
   }
+  /** Its sheet, on its Terminal tab: what the Chat does not offer (a menu, a choice). */
+  function inTerminal(id: string) {
+    agentsView.onTerminal = true
+    openAgents(id)
+  }
   const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 </script>
 
@@ -72,6 +77,7 @@
       {#if sides.length}<button role="tab" aria-selected={tab === 'sides'} class:on={tab === 'sides'} onclick={() => (tab = 'sides')}>{t('Side threads')}</button>{/if}
     </div>
     <span class="grow"></span>
+    {#if tab === 'thread' && cur}<button class="btn sm ghost" onclick={() => inTerminal(cur.id)} title={t('Its CLI’s own screen: menus, choices, commands the Chat does not offer')}>{t('Terminal')}</button>{/if}
     <AssistantQuiet {acts} />
   </div>
 
@@ -98,7 +104,7 @@
     </div>
   {:else if cur}
     {#key cur.id}
-      <div class="chat"><ChatView id={cur.id} agent={cur} working={cur.status === 'running'} {acts} typing={false} passkey {pending} onlanded={() => (pending = null)} onterminal={() => openAgents(cur.id)} /></div>
+      <div class="chat"><ChatView id={cur.id} agent={cur} working={cur.status === 'running'} {acts} typing={false} passkey {pending} onlanded={() => (pending = null)} onterminal={() => inTerminal(cur.id)} /></div>
     {/key}
   {:else}
     <div class="blank">

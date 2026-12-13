@@ -1,12 +1,13 @@
 <script lang="ts">
   import Icon from '../Icon.svelte'
   import AgentChat from '../AgentChat.svelte'
+  import Terminal from '../Terminal.svelte'
   import Markdown from '../Markdown.svelte'
   import { t } from '../../i18n.svelte'
   import { live } from '../../live.svelte'
   import { keys } from '../../platform'
   import { hit } from '../../shortcuts'
-  import { agentConversation, openAgents } from '../../agents.svelte'
+  import { agentConversation } from '../../agents.svelte'
   import { setPending } from '../../chat-drafts.svelte'
   import { toastError } from '../../toast.svelte'
   import { askPrism, assistantView, closeAssistant, currentSession, openAssistant, say, threadOf } from '../../assistant.svelte'
@@ -16,6 +17,7 @@
   import { colorOf, listen, lookOf } from '../../companion.svelte'
   import Companion from './Companion.svelte'
   import AssistantIdentity from './AssistantIdentity.svelte'
+  import ChatOrTerminal from './ChatOrTerminal.svelte'
 
   /**
    * The assistant's main thread: one conversation, made of the sessions Prism takes turns with
@@ -122,11 +124,15 @@
   {#if cur && current}
     <div class="sep now">
       <Companion snap={live.snapshot} size={22} /><b class="who">{lookOf(live.snapshot).name}</b> · {day(current.started_at)} · {time(current.started_at)} · {WHY[current.reason]()}{#if full !== null} · {t('{n}% of its context', { n: full })}{/if}
-      <button class="btn sm ghost" onclick={() => { closeAssistant(); openAgents(cur.id) }} title={t('Its terminal and its tabs, in the Agents view')}>{t('Open as an agent')}</button>
+      <ChatOrTerminal />
     </div>
     {@render sides(current.agent)}
     {#key cur.id}
-      <div class="host"><AgentChat agent={cur} {onsend} onterminal={() => { closeAssistant(); openAgents(cur.id) }} /></div>
+      {#if assistantView.terminal}
+        <div class="host term"><Terminal id={cur.id} /></div>
+      {:else}
+        <div class="host"><AgentChat agent={cur} {onsend} onterminal={() => (assistantView.terminal = true)} /></div>
+      {/if}
     {/key}
   {:else}
     <div class="ask">
@@ -175,6 +181,7 @@
   :global(.thread > .side) { margin: 2px 12px; width: auto; }
   /* The Chat fills its host (`.achat` is absolute): positioned, or it would cover the whole drawer. */
   .host { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .host.term { padding: 4px 8px 8px; }
   .ask { max-width: 620px; width: 100%; margin: 6vh auto 0; padding: 0 20px; box-sizing: border-box; }
   .ask h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-big); }
   .lead { margin: 0 0 12px; color: var(--text-muted); }
