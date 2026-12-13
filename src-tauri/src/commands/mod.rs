@@ -28,6 +28,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         profiles::stop_profile,
         set_help_guides,
         set_tray,
+        crate::ask::ask_hide,
+        crate::ask::ask_thread,
         font_face,
         youtube_relay,
         copy_text,
@@ -244,7 +246,7 @@ mod tests {
     /// module's, registered by `handler()`.
     #[test]
     fn the_desk_commands_are_here() {
-        let sources = [include_str!("mod.rs"), include_str!("profiles.rs"), include_str!("../machines.rs"), include_str!("../dictation.rs"), include_str!("../zoom.rs")].concat();
+        let sources = [include_str!("mod.rs"), include_str!("profiles.rs"), include_str!("../machines.rs"), include_str!("../dictation.rs"), include_str!("../zoom.rs"), include_str!("../ask.rs")].concat();
         let handler = &sources[sources.find("generate_handler![").unwrap()..];
         let handler = &handler[..handler.find("];").unwrap()];
         for name in prism_commands::commands::DESK {

@@ -20,6 +20,7 @@ export const DEFAULT_KEYS: string[] = [
   "agents.assistant.enabled",
   "agents.assistant.explore_seconds",
   "agents.assistant.follow",
+  "agents.assistant.hotkey",
   "agents.assistant.quiet_hours",
   "agents.branch_prefix",
   "agents.chat_font_size",

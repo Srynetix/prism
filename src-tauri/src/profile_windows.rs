@@ -210,12 +210,17 @@ pub fn reopen(app: &AppHandle) {
     }
 }
 
-/// What other launches asked (`prism --profile perso`, the Dock): each profile shown; none named,
-/// the main window.
+/// What other launches asked (`prism --profile perso`, the Dock, `prism ask`): each profile
+/// shown, the assistant's window; none named, the main window.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub fn asked(app: &AppHandle) {
+    // `prism ask`: the assistant's floating window, nothing else.
+    let ask = profile::take_ask();
+    if ask {
+        crate::ask::show(app);
+    }
     let ids = profile::take_requests();
-    if ids.is_empty() {
+    if ids.is_empty() && !ask {
         crate::app::show_main(app);
     }
     for id in ids {
@@ -228,6 +233,9 @@ pub fn asked(app: &AppHandle) {
 /// At launch: what launches asked before this app listened, if anything (the main window shows
 /// anyway).
 pub fn asked_quietly(app: &AppHandle) {
+    if profile::take_ask() {
+        crate::ask::show(app);
+    }
     for id in profile::take_requests() {
         if let Err(e) = open(app, &id) {
             tracing::warn!("profile {id}: {e:#}");

@@ -12,11 +12,11 @@ import { BLOCK_DEFS } from './blocks'
  * separators. Squeezed, the bar moves its least needed items (`rank`) into a ⋯ at its end, never
  * those of `you`.
  *
- * By default, a balanced bar: what waits for you (agents, my pipeline, the next meeting), then the
+ * By default, a balanced bar: what waits for you (the assistant's dot, agents, my pipeline, the next meeting), then the
  * work (repositories, sprint day), and on the right the computer (plan usage, Prism, the clock);
  * every other item is hidden until « Customize… » or a right-click shows it.
  */
-type CoreStatus = 'zoom' | 'alerts' | 'live' | 'prism' | 'repos' | 'pipeline' | 'meeting' | 'reminder' | 'claude' | 'profiles' | 'machines' | 'shells' | 'digest' | 'routines' | 'mcp' | 'aside' | 'usage' | 'sprint' | 'audio' | 'clock' | 'feedback'
+type CoreStatus = 'assistant' | 'zoom' | 'alerts' | 'live' | 'prism' | 'repos' | 'pipeline' | 'meeting' | 'reminder' | 'claude' | 'profiles' | 'machines' | 'shells' | 'digest' | 'routines' | 'mcp' | 'aside' | 'usage' | 'sprint' | 'audio' | 'clock' | 'feedback'
 /** A core item, or a block's (its id: `BlockDef.status`). */
 export type StatusId = CoreStatus | (string & {})
 export type Zone = 'you' | 'work' | 'machine'
@@ -28,6 +28,7 @@ export interface StatusItem { id: StatusId; label: string; zone: Zone; rank: num
 
 /** The core's items, in their default order. */
 const CORE: StatusItem[] = [
+  { id: 'assistant', label: 'Assistant', zone: 'you', rank: Infinity },
   { id: 'claude', label: 'Agents waiting', zone: 'you', rank: Infinity },
   { id: 'pipeline', label: 'My pipeline', zone: 'you', rank: Infinity },
   { id: 'meeting', label: 'Next meeting', zone: 'you', rank: Infinity },
@@ -76,7 +77,7 @@ export const statusItem = (id: StatusId) => BY_ID.get(id)
 export const DEFAULT_ORDER: string[] = STATUS_ITEMS.flatMap((i) => (i.id === CORE_BREAK ? [SIDE_BREAK, i.id] : [i.id]))
 
 /** Shown by default; every other item (core or block) is hidden until shown. */
-export const DEFAULT_SHOWN: StatusId[] = ['claude', 'pipeline', 'meeting', 'repos', 'sprint', 'usage', 'prism', 'zoom', 'clock']
+export const DEFAULT_SHOWN: StatusId[] = ['assistant', 'claude', 'pipeline', 'meeting', 'repos', 'sprint', 'usage', 'prism', 'zoom', 'clock']
 /** `[appearance] statusbar_hidden` when neither it nor `statusbar` is set. */
 export const DEFAULT_HIDDEN: string[] = STATUS_ITEMS.map((i) => i.id).filter((id) => !DEFAULT_SHOWN.includes(id))
 

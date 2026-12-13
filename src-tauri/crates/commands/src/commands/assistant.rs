@@ -274,9 +274,14 @@ pub async fn watch(state: std::sync::Arc<AppState>) {
 /// (until lifted) or `off`. The events held go once it is lifted.
 #[prism_macros::command]
 pub async fn assistant_quiet(state: State<'_, AppState>, mode: String) -> Cmd {
+    quiet(&state, &mode).await.map_err(Into::into)
+}
+
+/// « Do not disturb » set (`assistant_quiet`), from the window, the phone or the menu bar's menu.
+pub async fn quiet(state: &AppState, mode: &str) -> anyhow::Result<()> {
     let cfg = config()?;
     let now = chrono::Utc::now();
-    let quiet = match mode.as_str() {
+    let quiet = match mode {
         "off" => None,
         "on" => Some(events::Quiet { until: None }),
         "hour" => Some(events::Quiet { until: Some(now + chrono::Duration::hours(1)) }),
@@ -287,13 +292,13 @@ pub async fn assistant_quiet(state: State<'_, AppState>, mode: String) -> Cmd {
             let until = chrono::Local.from_local_datetime(&day.and_time(at)).earliest().map(|t| t.with_timezone(&chrono::Utc));
             Some(events::Quiet { until: Some(until.unwrap_or(now + chrono::Duration::hours(12))) })
         }
-        other => return Err(anyhow::anyhow!("unknown mode {other}: hour, tomorrow, on or off").into()),
+        other => anyhow::bail!("unknown mode {other}: hour, tomorrow, on or off"),
     };
     let _one = HELD.lock().await;
     let mut held = events::load(&cfg);
     held.quiet = quiet;
     events::save(&cfg, &held)?;
-    publish_held(&state, &held);
+    publish_held(state, &held);
     Ok(())
 }
 

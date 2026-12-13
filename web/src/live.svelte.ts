@@ -53,6 +53,9 @@ export async function connect() {
   await sync()
 }
 
+/** The whole snapshot asked again: a window shown after a while (the assistant's floating one). */
+export const resync = () => (isDesktop() ? sync() : Promise.resolve())
+
 interface Changes { base: number; rev: number; changes: Change[] }
 /** Those that came while the whole was asked: applied after it, from its revision on. */
 let waiting: Changes[] = []

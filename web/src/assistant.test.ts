@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { byDay, conversations, conversationState, currentSession, isAssistant, proposalsOf, threadOf } from './assistant.svelte'
+import { byDay, conversations, conversationState, currentSession, dotOf, isAssistant, proposalsOf, threadOf } from './assistant.svelte'
 import { sourceToAdd } from './clones.svelte'
 import type { Agent, Snapshot } from './types'
 import type { AssistantProposal } from './bindings/AssistantProposal'
@@ -15,6 +15,19 @@ describe('the assistant', () => {
     const other = agent({ id: 'x', launch: { title: 'Fix' } as Agent['launch'] })
     expect(isAssistant(other)).toBe(false)
     expect(conversations(snap([mine, other, later])).map((a) => a.id)).toEqual(['a2', 'a1'])
+  })
+
+  it('says on its dot the most pressing first: a card, a line to see, its work', () => {
+    const thread = { sessions: [{ agent: 's1', started_at: '2026-12-12T09:00:00Z', reason: 'first' }], sides: [] }
+    const told = (level: string, seen: string | null = null) => ({ lines: [{ at: '2026-12-12T10:00:00Z', text: 'MR !142 merged', level }], seen })
+    const of = (status: string, o: Record<string, unknown> = {}) => ({ agents: [agent({ id: 's1', status } as Partial<Agent>)], assistant: { proposals: [], thread, ...o } }) as unknown as Snapshot
+    expect(dotOf(null)).toBe('off')
+    expect(dotOf(of('needs_you'))).toBe('off')
+    expect(dotOf(of('running'))).toBe('working')
+    expect(dotOf(of('running', { told: told('info') }))).toBe('working')
+    expect(dotOf(of('running', { told: told('notice') }))).toBe('notice')
+    expect(dotOf(of('running', { told: told('notice', '2026-12-12T10:05:00Z') }))).toBe('working')
+    expect(dotOf(of('idle', { told: told('notice'), proposals: [proposal()] }))).toBe('card')
   })
 
   it('keeps its main thread out of its side threads, its last session current', () => {

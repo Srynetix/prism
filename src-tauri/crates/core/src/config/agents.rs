@@ -214,6 +214,9 @@ pub struct AssistantConfig {
     pub brief_morning: String,
     /// The evening wrap-up's time (`18:00`, local). Empty: none.
     pub brief_evening: String,
+    /// The computer's global shortcut that opens its floating window over any app (`Alt+Space`,
+    /// `CmdOrCtrl+Shift+K`…). Empty: none; `prism ask` opens it too, for a key bound elsewhere.
+    pub hotkey: String,
 }
 
 impl Default for AssistantConfig {
@@ -231,6 +234,7 @@ impl Default for AssistantConfig {
             quiet_hours: "20:00-08:00".into(),
             brief_morning: "08:45".into(),
             brief_evening: "18:00".into(),
+            hotkey: "Alt+Space".into(),
         }
     }
 }

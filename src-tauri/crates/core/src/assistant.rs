@@ -420,6 +420,48 @@ pub struct AssistantState {
     pub told: told::Told,
 }
 
+/// Its dot, in Prism's status bar and on the menu bar's icon: what it has for you, the most
+/// pressing first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dot {
+    /// Nothing to say.
+    #[default]
+    Off,
+    /// Its current session is at work.
+    Working,
+    /// A line « to see » it told is unread.
+    Notice,
+    /// A card waits for your click.
+    Card,
+}
+
+impl AssistantState {
+    /// Its dot, its current session `working` or not.
+    pub fn dot(&self, working: bool) -> Dot {
+        if !self.proposals.is_empty() {
+            Dot::Card
+        } else if self.told.unread().any(|l| l.level == told::Level::Notice) {
+            Dot::Notice
+        } else if working {
+            Dot::Working
+        } else {
+            Dot::Off
+        }
+    }
+
+    /// The last line it told, for the menu bar's menu.
+    pub fn last_line(&self) -> Option<&str> {
+        self.told.lines.last().map(|l| l.text.as_str())
+    }
+}
+
+/// Its dot in `snap`: its proposals, its lines, its current session.
+pub fn dot(snap: &crate::state::Snapshot) -> Dot {
+    let a = &snap.assistant;
+    let agent = a.thread.current().and_then(|c| snap.agents.iter().find(|x| x.id == c.agent));
+    a.dot(agent.is_some_and(|a| a.state == crate::state::AgentState::Running && matches!(a.status, crate::state::SessionStatus::Running | crate::state::SessionStatus::Background)))
+}
+
 /// What a proposal of the assistant does once applied.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -573,5 +615,22 @@ mod tests {
         assert_eq!(forget_all(&c).unwrap(), 1);
         assert!(facts(&c).is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn its_dot_says_the_most_pressing_first() {
+        let line = |level| told::Line { at: Utc::now(), text: "MR !142 merged".into(), level, source: None, agent: None };
+        let mut a = AssistantState::default();
+        assert_eq!(a.dot(false), Dot::Off);
+        assert_eq!(a.dot(true), Dot::Working);
+        a.told.add(line(told::Level::Info));
+        assert_eq!(a.dot(false), Dot::Off, "an info line lights nothing");
+        a.told.add(line(told::Level::Notice));
+        assert_eq!(a.dot(true), Dot::Notice, "a line to see before its work");
+        assert_eq!(a.last_line(), Some("MR !142 merged"));
+        a.told.read(Utc::now() + chrono::Duration::seconds(1));
+        assert_eq!(a.dot(false), Dot::Off, "read, it goes out");
+        a.proposals.push(AssistantProposal { id: 1, action: ProposalAction::Ticket, agent: None, at: Utc::now(), repo: None, title: "t".into(), text: String::new(), ticket_type: None, launch: None, ticket: None, source: None, fact_kind: None, why: String::new() });
+        assert_eq!(a.dot(true), Dot::Card, "a card first of all");
     }
 }

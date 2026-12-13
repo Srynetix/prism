@@ -102,7 +102,11 @@ pub fn broadcast(app: AppHandle, hub: Hub) {
             let snap = rx.borrow_and_update().clone();
             let now = serde_json::to_value(&snap).unwrap_or_default();
             prism_commands::app::send_changes(now, |changes| {
-                // The main window's: a machine's has its own (`machines`).
+                // The main window's, and the assistant's floating one while shown (it asks the whole
+                // again when shown: a base it has not); a machine's has its own (`machines`).
+                if crate::ask::shown() && let Err(e) = app.emit_to(crate::ask::LABEL, "snapshot-changes", changes.clone()) {
+                    tracing::warn!("emit snapshot: {e}");
+                }
                 if let Err(e) = app.emit_to("main", "snapshot-changes", changes) {
                     tracing::warn!("emit snapshot: {e}");
                 }
@@ -125,18 +129,26 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// Menu bar (tray) icon: a click reopens the window, the menu allows quitting. Linux has no
-/// click on the icon, only its menu: "Show Prism" is there for that.
+/// The menu bar's icon, without its dot. macOS: a template glyph that the menu bar tints;
+/// elsewhere, the app's icon, readable on a light or dark panel alike.
+fn tray_icon() -> tauri::image::Image<'static> {
+    #[cfg(target_os = "macos")]
+    return tauri::include_image!("icons/tray.png");
+    #[cfg(not(target_os = "macos"))]
+    return tauri::include_image!("icons/32x32.png");
+}
+
+/// The dot's color: black on macOS (the template tinted whole by the menu bar), the accent's
+/// blue elsewhere.
+const DOT_COLOR: [u8; 3] = if cfg!(target_os = "macos") { [0, 0, 0] } else { [0x3b, 0x82, 0xf6] };
+
+/// Menu bar (tray) icon: a click reopens the window (the assistant's thread while its dot is
+/// lit), the menu allows quitting. Linux has no click on the icon, only its menu: "Show Prism" is
+/// there for that.
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = tray_menu(app)?;
-    // macOS: a template glyph that the menu bar tints; elsewhere, the app's icon, readable on
-    // a light or dark panel alike.
-    #[cfg(target_os = "macos")]
-    let icon = tauri::include_image!("icons/tray.png");
-    #[cfg(not(target_os = "macos"))]
-    let icon = tauri::include_image!("icons/32x32.png");
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
+        .icon(tray_icon())
         .icon_as_template(true)
         .tooltip("Prism")
         .menu(&menu)
@@ -144,23 +156,95 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "quit" => app.exit(0),
+            "assistant" => crate::ask::open_thread(app),
+            "ask" => crate::ask::show(app),
+            "quiet" => crate::ask::quiet(app, !crate::ask::bar().quiet),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                show_main(tray.app_handle());
+                if crate::ask::bar().dot != prism_core::assistant::Dot::Off {
+                    crate::ask::open_thread(tray.app_handle());
+                } else {
+                    show_main(tray.app_handle());
+                }
             }
         })
         .build(app)?;
     Ok(())
 }
 
-/// The tray's menu, in the menus' language (`menu::tr`).
+/// The tray's menu, in the menus' language (`menu::tr`): the assistant's last line, its window,
+/// « Do not disturb » (with it on), then Prism.
 pub fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     use crate::menu::tr;
-    let show = MenuItem::with_id(app, "show", tr("Show Prism"), true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", tr("Quit Prism"), true, Some("CmdOrCtrl+Q"))?;
-    Menu::with_items(app, &[&show, &quit])
+    use tauri::menu::{IsMenuItem, PredefinedMenuItem};
+    let bar = crate::ask::bar();
+    let mut items: Vec<Box<dyn IsMenuItem<tauri::Wry>>> = Vec::new();
+    if bar.on {
+        if let Some(line) = &bar.line {
+            items.push(Box::new(MenuItem::with_id(app, "line", clip(line, 64), false, None::<&str>)?));
+        }
+        items.push(Box::new(MenuItem::with_id(app, "assistant", tr("Open the assistant"), true, None::<&str>)?));
+        items.push(Box::new(MenuItem::with_id(app, "ask", tr("Ask the assistant…"), true, None::<&str>)?));
+        let quiet = if bar.quiet { tr("Do not disturb: lift it") } else { tr("Do not disturb for an hour") };
+        items.push(Box::new(MenuItem::with_id(app, "quiet", quiet, true, None::<&str>)?));
+        items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    }
+    items.push(Box::new(MenuItem::with_id(app, "show", tr("Show Prism"), true, None::<&str>)?));
+    items.push(Box::new(MenuItem::with_id(app, "quit", tr("Quit Prism"), true, Some("CmdOrCtrl+Q"))?));
+    let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items.iter().map(|i| i.as_ref()).collect();
+    Menu::with_items(app, &refs)
+}
+
+/// A line cut to `n` characters, an ellipsis after.
+fn clip(text: &str, n: usize) -> String {
+    if text.chars().count() <= n { text.to_string() } else { format!("{}…", text.chars().take(n - 1).collect::<String>().trim_end()) }
+}
+
+/// The menu bar shows what the assistant has (`ask::watch`, on the main thread): its dot on the
+/// icon, its menu again. A card's dot pulses while it waits.
+pub fn show_bar(app: &AppHandle, bar: &crate::ask::Bar) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    set_dot(&tray, bar.dot, true);
+    match tray_menu(app) {
+        Ok(menu) => {
+            let _ = tray.set_menu(Some(menu));
+        }
+        Err(e) => tracing::warn!("tray menu: {e}"),
+    }
+    if bar.dot == prism_core::assistant::Dot::Card && !PULSING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut big = true;
+            while crate::ask::bar().dot == prism_core::assistant::Dot::Card {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                big = !big;
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if crate::ask::bar().dot == prism_core::assistant::Dot::Card
+                        && let Some(tray) = handle.tray_by_id(TRAY_ID)
+                    {
+                        set_dot(&tray, prism_core::assistant::Dot::Card, big);
+                    }
+                });
+            }
+            PULSING.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+}
+
+/// A card's dot pulses (its task running).
+static PULSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn set_dot(tray: &tauri::tray::TrayIcon, dot: prism_core::assistant::Dot, big: bool) {
+    let base = tray_icon();
+    let rgba = crate::ask::with_dot(base.rgba(), base.width(), base.height(), dot, big, DOT_COLOR);
+    if let Err(e) = tray.set_icon(Some(tauri::image::Image::new_owned(rgba, base.width(), base.height()))) {
+        tracing::warn!("tray icon: {e}");
+    }
+    // Set again: a new icon may lose it (macOS).
+    let _ = tray.set_icon_as_template(true);
 }
 
 /// `prismfile://localhost/<agent>/<path>`: an agent's file, for its pages in the Web view; only
