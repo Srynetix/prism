@@ -13,6 +13,7 @@
   import { openSettings } from '../../settings.svelte'
   import { repoAdd } from '../../clones.svelte'
   import { answerProposal, awaitRepo, factKindLabel, saveFact } from '../../assistant.svelte'
+  import { cheer } from '../../companion.svelte'
   import { askWindow, hasCore, invoke, isDesktop } from '../../bridge'
   import type { AssistantProposal } from '../../bindings/AssistantProposal'
   import type { ConversationTool } from '../../bindings/ConversationTool'
@@ -68,7 +69,11 @@
     }
   }
 
-  const tell = (status: string, detail: Record<string, unknown> = {}) => (proposal ? answerProposal(proposal.id, status, detail) : Promise.resolve())
+  // Applied (anything but dismissed): its companion is pleased, a moment.
+  const tell = (status: string, detail: Record<string, unknown> = {}) => {
+    if (status !== 'dismissed') cheer()
+    return proposal ? answerProposal(proposal.id, status, detail) : Promise.resolve()
+  }
 
   // ---- Ticket ----
   const ticketText = (p: AssistantProposal) => (p.ticket_type ? `${p.text}\n\n${t('Type')}: ${p.ticket_type}` : p.text)

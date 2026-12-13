@@ -59,6 +59,10 @@ pub struct Side {
 pub struct Thread {
     pub sessions: Vec<Session>,
     pub sides: Vec<Side>,
+    /// When it introduced itself (its first meeting: name, colour, tone, briefs chosen).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub met: Option<DateTime<Utc>>,
 }
 
 impl Thread {
@@ -239,7 +243,7 @@ mod tests {
         let file = dir.join("assistant/thread.json");
         assert_eq!(load_from(&file), Thread::default());
         let at = Utc.with_ymd_and_hms(2026, 12, 12, 8, 0, 0).unwrap();
-        let t = Thread { sessions: vec![session(at)], sides: vec![Side { agent: "s1".into(), title: "Plan".into(), at, session: Some("a1".into()) }] };
+        let t = Thread { sessions: vec![session(at)], sides: vec![Side { agent: "s1".into(), title: "Plan".into(), at, session: Some("a1".into()) }], met: Some(at) };
         save_to(&file, &t).unwrap();
         assert_eq!(load_from(&file), t);
         assert!(t.holds("a1") && !t.holds("s1"));

@@ -62,4 +62,13 @@ brief_evening: string,
  * The computer's global shortcut that opens its floating window over any app (`Alt+Space`,
  * `CmdOrCtrl+Shift+K`…). Empty: none; `prism ask` opens it too, for a key bound elsewhere.
  */
-hotkey: string, };
+hotkey: string, 
+/**
+ * Its voice, written in its role: `sober` (facts, few words), `warm` (direct, a kind word) or
+ * `playful` (turns of phrase, an emoji now and then).
+ */
+tone: 'sober' | 'warm' | 'playful', 
+/**
+ * How it addresses you in French: `tu` or `vous`.
+ */
+address: 'tu' | 'vous', };

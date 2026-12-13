@@ -2,6 +2,9 @@
   import Icon from '../components/Icon.svelte'
   import ChatView from '../components/chat/ChatView.svelte'
   import AssistantQuiet from '../components/assistant/AssistantQuiet.svelte'
+  import Companion from '../components/assistant/Companion.svelte'
+  import Creature from '../blocks/fun/Creature.svelte'
+  import { colorOf, lookOf } from '../companion.svelte'
   import { t, tn } from '../i18n.svelte'
   import { ago } from '../time'
   import { openAgents } from '../agents.svelte'
@@ -24,6 +27,7 @@
   const th = $derived(threadOf(snap))
   const cur = $derived(currentSession(snap))
   const told = $derived(toldOf(snap))
+  const look = $derived(lookOf(snap))
   const fresh = $derived(unreadOf(snap))
   const cards = $derived(proposalsOf(snap).length)
   const sides = $derived([...th.sides].reverse())
@@ -56,8 +60,9 @@
   const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 </script>
 
-<div class="ra">
+<div class="ra" style:--assistant={colorOf(snap)}>
   <div class="head">
+    <span class="who"><Companion {snap} size={30} /><b>{look.name}</b></span>
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'thread'} class:on={tab === 'thread'} onclick={() => (tab = 'thread')}>{t('Thread')}{#if cards}<b class="n">{cards}</b>{/if}</button>
       <button role="tab" aria-selected={tab === 'said'} class:on={tab === 'said'} onclick={() => (tab = 'said')}>{t('Said')}{#if fresh.length}<b class="n">{fresh.length}</b>{/if}</button>
@@ -71,7 +76,7 @@
     <div class="list">
       {#each told as l (l.at + l.text)}
         <div class="said" class:notice={l.level === 'notice'} class:fresh={freshAt.has(l.at)}>
-          <Icon name="sparkles" size={14} />
+          <span class="mini"><Creature stage={look.stage} form={look.form} face="happy" color={look.color} /></span>
           <span class="txt"><span>{l.text}</span><small>{[l.source, `${time(l.at)} · ${ago(l.at)}`].filter(Boolean).join(' · ')}</small></span>
         </div>
       {:else}
@@ -92,7 +97,7 @@
     {/key}
   {:else}
     <div class="blank">
-      <Icon name="sparkles" size={22} />
+      <Companion {snap} size={56} />
       <p>{th.sessions.length ? t('Its last session has ended: your next words start a new one, the thread goes on.') : t('One thread, always the same: ask it anything about your work, from here or from the computer. Nothing is created nor launched without your click.')}</p>
     </div>
   {/if}
@@ -111,6 +116,8 @@
 <style>
   .ra { flex: 1 1 auto !important; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
   .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .who { display: inline-flex; align-items: center; gap: 6px; }
+  .mini { display: inline-flex; flex: none; width: 18px; height: 18px; }
   .tabs { display: flex; gap: 4px; }
   .tabs button { position: relative; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--r12); background: var(--surface); color: var(--text-muted); font: inherit; font-size: var(--fs-meta); }
   .tabs button.on { color: var(--text); border-color: var(--info); }

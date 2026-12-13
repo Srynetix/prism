@@ -100,6 +100,10 @@ impl AppState {
         if let Ok(Some(prefs)) = store.load("prefs") {
             hub.set_alert_prefs(&prefs);
         }
+        // The assistant wears the Pet's name: its role and its pushes carry it.
+        if let Ok(Some(pet)) = store.load("pet") {
+            crate::commands::assistant::pet_named(&pet);
+        }
         spawn(prism_core::alerts::run(hub.clone()));
         let state = Arc::new(Self { remote, hub, time, store, agents, collectors: collecting, live: std::sync::RwLock::new(live), shell, build });
         state.adopt(started);

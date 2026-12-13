@@ -55,6 +55,7 @@ export const pet = {
           { key: 'friends', label: t('Friends'), hint: t('The running agents sit in its room, coloured by their CLI; the one waiting for you waves. A click opens it.'), kind: 'toggle' },
           { key: 'fetch', label: t('Fetch'), hint: t('A care that brings back the next thing waiting for you (an agent, a review, one of your MRs to act on); done within the hour, +5 XP.'), kind: 'toggle' },
           { key: 'seasons', label: t('Seasons'), hint: t('Its window follows the hour and the season, with a few special days: its birthday, the sprint’s last day, Friday afternoon, holidays.'), kind: 'toggle' },
+          { key: 'color', syn: t('colour, body, assistant'), label: t('Colour'), hint: t('Its body’s colour (a CSS colour, #3b82f6): the assistant’s too, its dot and its messages. Empty: Prism’s.'), kind: 'text', optional: true, placeholder: '#3b82f6' },
           { key: 'status_bar', label: t('In the status bar'), hint: t('While its block is on a page but not the one shown, a small Pet in the status bar: a click, its needs and cares.'), kind: 'toggle' },
         ],
       },

@@ -71,6 +71,9 @@ pub struct PetConfig {
     /// A photo at each milestone, in an album.
     #[serde(default = "yes")]
     pub album: bool,
+    /// Its body's colour (a CSS colour): the assistant's too, its dot and its cards. Empty: Prism's.
+    #[serde(default)]
+    pub color: String,
 }
 
 fn yes() -> bool {
@@ -84,7 +87,7 @@ mod tests {
     #[test]
     fn everything_is_on_by_default() {
         let read = |text: &str| settings(&toml::from_str(text).unwrap()).unwrap();
-        assert_eq!(read(""), PetConfig { forms: true, trophies: true, diary: true, friends: true, fetch: true, seasons: true, status_bar: true, album: true });
+        assert_eq!(read(""), PetConfig { forms: true, trophies: true, diary: true, friends: true, fetch: true, seasons: true, status_bar: true, album: true, color: String::new() });
         assert!(!read("[pet]\ndiary = false\n").diary);
         assert!(!read("[pet]\nstatus_bar = false\n").status_bar);
     }

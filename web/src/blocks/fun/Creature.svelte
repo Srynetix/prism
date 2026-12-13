@@ -4,7 +4,9 @@
   /**
    * The Pet's body: its stage, its form's accessories, its face. The block draws it alive (eyes
    * following the pointer, hearts, a jump); its friends (the agents), its photos and the status
-   * bar draw it still, `color` the agent's CLI's for a friend.
+   * bar draw it still, `color` the agent's CLI's for a friend. As the assistant's face, it thinks
+   * (`think`: eyes up, « … », its antenna blinking), talks (`talk`: its mouth open, a hop) and holds
+   * up a « ! » (`flag`) while a card waits for your click.
    */
   let {
     stage,
@@ -14,6 +16,7 @@
     closed = face === 'sleep',
     jumping = false,
     hearts = [],
+    flag = false,
     color,
     label,
     onpoke,
@@ -26,6 +29,7 @@
     closed?: boolean
     jumping?: boolean
     hearts?: number[]
+    flag?: boolean
     color?: string
     /** Clickable (to pet it): its name for a screen reader. */
     label?: string
@@ -36,9 +40,11 @@
   const scale = $derived(stage === 'baby' ? 0.78 : stage === 'young' ? 0.9 : 1)
   /** Its hat (Night Owl, Architect) takes the antenna's place, and lifts the crown. */
   const hat = $derived(form === 'night' || form === 'architect')
+  /** Thinking, it looks up, whatever the pointer does. */
+  const eyes = $derived(face === 'think' ? { x: 2, y: -3 } : look)
 </script>
 
-<svg bind:this={el} class="pet {face}" class:jump={jumping} class:poke={!!onpoke} viewBox="-60 -60 120 120" {...onpoke ? { role: 'button', tabindex: 0 } : { role: 'img' }} aria-label={label} aria-hidden={label ? undefined : 'true'} onclick={onpoke} onkeydown={(e) => onpoke && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onpoke())} style:--s={scale} style:--body={color}>
+<svg bind:this={el} class="pet {face}" class:jump={jumping} class:flagged={flag} class:poke={!!onpoke} viewBox="-60 -60 120 120" {...onpoke ? { role: 'button', tabindex: 0 } : { role: 'img' }} aria-label={label} aria-hidden={label ? undefined : 'true'} onclick={onpoke} onkeydown={(e) => onpoke && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onpoke())} style:--s={scale} style:--body={color}>
   <g class="whole">
     {#if stage === 'legend'}<path class="crown" d="M-18 -44 L-12 -56 L-4 -46 L0 -58 L4 -46 L12 -56 L18 -44 Z" transform={hat ? 'translate(0 -14)' : undefined} />{/if}
     {#if (stage === 'grown-up' || stage === 'legend') && !hat}<line class="antenna" x1="0" y1="-38" x2="6" y2="-52" /><circle class="tip" cx="6" cy="-53" r="4" />{/if}
@@ -54,8 +60,8 @@
         <path class="lid" d="M{ex - 6} -12 L{ex + 6} 0 M{ex + 6} -12 L{ex - 6} 0" />
       {:else}
         <circle class="eye" cx={ex} cy="-6" r="8" />
-        <circle class="pupil" cx={ex + look.x} cy={-6 + look.y} r={face === 'wow' ? 5 : 4} />
-        <circle class="glint" cx={ex + look.x + 1.5} cy={-8 + look.y} r="1.3" />
+        <circle class="pupil" cx={ex + eyes.x} cy={-6 + eyes.y} r={face === 'wow' ? 5 : 4} />
+        <circle class="glint" cx={ex + eyes.x + 1.5} cy={-8 + eyes.y} r="1.3" />
       {/if}
     {/each}
     <!-- Cheeks -->
@@ -66,6 +72,8 @@
     {:else if face === 'wow'}<ellipse class="open" cx="0" cy="13" rx="5" ry="6" />
     {:else if face === 'sleep'}<path class="mouth" d="M-4 13 Q 0 15 4 13" />
     {:else if face === 'tired'}<path class="mouth" d="M-7 14 L 7 14" />
+    {:else if face === 'think'}<path class="mouth" d="M-3 14 Q 2 12 6 14" />
+    {:else if face === 'talk'}<ellipse class="open talking" cx="0" cy="13" rx="6" ry="5" />
     {:else}<path class="mouth" d="M-8 16 Q 0 9 8 16" />{/if}
     {#if face === 'sick'}<path class="sweat" d="M30 -18 q 4 7 0 9 q -4 -2 0 -9 Z" />{/if}
     <!-- Its form's accessories (`[pet] forms`). -->
@@ -86,6 +94,8 @@
     {/if}
   </g>
   {#if face === 'sleep'}<text class="z" x="30" y="-30">z</text><text class="z z2" x="40" y="-42">Z</text>{/if}
+  {#if face === 'think'}<text class="dots" x="30" y="-34">…</text>{/if}
+  {#if flag}<text class="flag" x="34" y="-30">!</text>{/if}
   {#each hearts as h (h)}<text class="heart" x="-4" y="-44">♥</text>{/each}
 </svg>
 
@@ -95,6 +105,12 @@
   .whole { transform: scale(var(--s)); transform-origin: 0 44px; transform-box: view-box; animation: idle 2.6s ease-in-out infinite; }
   .jump .whole { animation: jump 0.45s ease-out 2; }
   .party .whole { animation: dance 0.7s ease-in-out infinite; }
+  .talk .whole { animation: jump 0.45s ease-out 1; }
+  .flagged .whole { animation: hop 0.7s ease-in-out infinite; }
+  .think .tip { animation: blink 0.9s steps(2, jump-none) infinite; }
+  .talking { transform-box: fill-box; transform-origin: center; animation: chatter 0.32s ease-in-out infinite alternate; }
+  .dots { fill: var(--text-muted); font: 700 18px var(--sans); animation: float 1.6s ease-in-out infinite; }
+  .flag { fill: var(--src-alert); font: 800 22px var(--sans); }
   .sleep .whole { animation: breathe 3.5s ease-in-out infinite; }
   .blob { fill: var(--body, var(--src-claude)); }
   .sick .blob { fill: color-mix(in srgb, var(--ok) 55%, var(--body, var(--src-claude))); }
@@ -132,5 +148,8 @@
   @keyframes dance { 0%, 100% { transform: scale(var(--s)) rotate(-7deg); } 50% { transform: scale(var(--s)) rotate(7deg) translateY(-4px); } }
   @keyframes float { 0% { opacity: 0; transform: translateY(4px); } 50% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
   @keyframes up { to { transform: translateY(-20px); opacity: 0; } }
-  :global(html[data-reduce-motion]) .whole, :global(html[data-reduce-motion]) .jump .whole, :global(html[data-reduce-motion]) .party .whole, :global(html[data-reduce-motion]) .sleep .whole, :global(html[data-reduce-motion]) .z, :global(html[data-reduce-motion]) .heart { animation: none; }
+  @keyframes hop { 0%, 100% { transform: scale(var(--s)) translateY(0); } 50% { transform: scale(var(--s)) translateY(-5px); } }
+  @keyframes blink { 50% { opacity: 0.25; } }
+  @keyframes chatter { from { transform: scaleY(0.45); } to { transform: scaleY(1); } }
+  :global(html[data-reduce-motion]) .whole, :global(html[data-reduce-motion]) .jump .whole, :global(html[data-reduce-motion]) .party .whole, :global(html[data-reduce-motion]) .sleep .whole, :global(html[data-reduce-motion]) .z, :global(html[data-reduce-motion]) .heart, :global(html[data-reduce-motion]) .talk .whole, :global(html[data-reduce-motion]) .flagged .whole, :global(html[data-reduce-motion]) .think .tip, :global(html[data-reduce-motion]) .talking, :global(html[data-reduce-motion]) .dots { animation: none; }
 </style>

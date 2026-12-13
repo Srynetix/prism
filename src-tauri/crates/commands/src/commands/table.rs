@@ -87,6 +87,8 @@ commands! {
     assistant::assistant_memory_forget: Never,
     assistant::assistant_memory_clear: Never,
     assistant::assistant_open: Never,
+    // Its first meeting, at the desk (its colour and voice go to config.toml).
+    assistant::assistant_met: Never,
     config::mcp_install: Never [demo: refused],
     // A worktree's shell: typed in at the desk only.
     agents::worktree_shells: Never,

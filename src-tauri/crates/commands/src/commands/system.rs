@@ -348,6 +348,10 @@ pub fn shared_save(state: State<'_, AppState>, name: String, value: serde_json::
     }
     // The points written without the sprints kept (`crate::retro::keep`): those stay, under the
     // store's lock that `keep` takes too.
+    // The Pet renamed: the assistant's name too, in its role.
+    if name == "pet" && crate::commands::assistant::pet_named(&value) {
+        crate::commands::assistant::refresh();
+    }
     state.store.update(&name, |stored| Ok(Some(if name == "retro" { crate::blocks::trail::retro::with_history(stored.as_ref(), value) } else { value })))?;
     Ok(shared_written(&state.hub, &name))
 }

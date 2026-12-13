@@ -13,6 +13,9 @@
   import type { ConversationTurn } from '../../bindings/ConversationTurn'
   import type { ThreadRotation } from '../../bindings/ThreadRotation'
   import type { ThreadSession } from '../../bindings/ThreadSession'
+  import { colorOf, listen, lookOf } from '../../companion.svelte'
+  import Companion from './Companion.svelte'
+  import AssistantIdentity from './AssistantIdentity.svelte'
 
   /**
    * The assistant's main thread: one conversation, made of the sessions Prism takes turns with
@@ -89,7 +92,11 @@
   {/each}
 {/snippet}
 
-<div class="thread">
+<div class="thread" style:--assistant={colorOf(live.snapshot)}>
+  {#if !th.met}
+    <!-- Its first meeting: it introduces itself, you choose its name, colour, voice and briefs. -->
+    <div class="meet"><AssistantIdentity mode="meeting" /></div>
+  {:else}
   {#if earlier.length || (current && !cur)}
     <div class="past">
       {@render sides(null)}
@@ -114,7 +121,7 @@
 
   {#if cur && current}
     <div class="sep now">
-      {day(current.started_at)} · {time(current.started_at)} · {WHY[current.reason]()}{#if full !== null} · {t('{n}% of its context', { n: full })}{/if}
+      <Companion snap={live.snapshot} size={22} /><b class="who">{lookOf(live.snapshot).name}</b> · {day(current.started_at)} · {time(current.started_at)} · {WHY[current.reason]()}{#if full !== null} · {t('{n}% of its context', { n: full })}{/if}
       <button class="btn sm ghost" onclick={() => { closeAssistant(); openAgents(cur.id) }} title={t('Its terminal and its tabs, in the Agents view')}>{t('Open as an agent')}</button>
     </div>
     {@render sides(current.agent)}
@@ -124,11 +131,11 @@
   {:else}
     <div class="ask">
       {#if !th.sessions.length}
-        <h2><Icon name="sparkles" />{t('Ask Prism')}</h2>
+        <h2><Companion snap={live.snapshot} size={44} />{lookOf(live.snapshot).name}</h2>
         <p class="lead">{t('One thread, always the same: it remembers what you said yesterday. It finds the repository, reads the tickets and the code, and proposes a ticket or an agent to launch. Nothing is created nor launched without your click.')}</p>
       {/if}
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea bind:value={draft} rows="3" autofocus placeholder={t('Create a ticket for…, Implement…, Where are we on…?')}
+      <textarea bind:value={draft} rows="3" autofocus oninput={listen} placeholder={t('Create a ticket for…, Implement…, Where are we on…?')}
         onkeydown={(e) => { if (hit('assistant', e)) { e.preventDefault(); closeAssistant() } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void first().catch((err) => toastError(String(err))) } }}></textarea>
       <div class="row">
         <button class="btn primary" style:--btn-c="var(--info)" style:--btn-on="var(--surface)" onclick={first} disabled={!draft.trim() || assistantView.asking}>{assistantView.asking ? t('Starting…') : t('Ask')}</button>
@@ -140,6 +147,7 @@
         </div>
       {/if}
     </div>
+  {/if}
   {/if}
 </div>
 
@@ -155,7 +163,9 @@
   .sep.now::after { display: none; }
   details[open] summary .sep { color: var(--text); }
   .me { margin: 6px 0 4px auto; max-width: 80%; width: fit-content; padding: 5px 10px; border-radius: var(--r12) var(--r6) var(--r12) var(--r12); background: var(--surface-muted); white-space: pre-wrap; }
-  .it { margin: 4px 0 8px; max-width: 92%; padding: 5px 10px; border-radius: var(--r6) var(--r12) var(--r12) var(--r12); background: color-mix(in srgb, var(--info) 10%, var(--surface)); }
+  .it { margin: 4px 0 8px; max-width: 92%; padding: 5px 10px; border-radius: var(--r6) var(--r12) var(--r12) var(--r12); background: color-mix(in srgb, var(--assistant) 12%, var(--surface)); }
+  .meet { flex: 1; min-height: 0; overflow: auto; }
+  .who { color: var(--text); font-weight: 600; }
   .none { margin: 6px 0; color: var(--text-muted); font-size: var(--fs-meta); }
   .side { display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0; padding: 5px 10px; border: 1px dashed var(--border); border-radius: var(--r8, 8px); background: none; color: var(--text-muted); font: inherit; font-size: var(--fs-meta); text-align: left; cursor: pointer; }
   .side:hover { border-color: var(--info); color: var(--text); }
@@ -167,7 +177,6 @@
   .host { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .ask { max-width: 620px; width: 100%; margin: 6vh auto 0; padding: 0 20px; box-sizing: border-box; }
   .ask h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-big); }
-  .ask h2 :global(svg) { color: var(--info); }
   .lead { margin: 0 0 12px; color: var(--text-muted); }
   .ask textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r8, 8px); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-title); resize: vertical; }
   .row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
