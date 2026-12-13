@@ -25,7 +25,7 @@
   import ProfileSwitch from './ProfileSwitch.svelte'
   import { ALL, phoneProfiles, several, shown, switchProfile } from './phone-profiles.svelte'
   import { profileColor } from '../profiles.svelte'
-  import { assistantEnabled, proposalsOf, unreadOf } from '../assistant.svelte'
+  import { assistantEnabled, proposalsOf, unreadCount } from '../assistant.svelte'
   /**
    * An agent's or a shell's terminal (xterm and its chat), loaded the first time one opens: not
    * downloaded nor compiled by a phone that only reads its blocks.
@@ -153,7 +153,7 @@
   const all = $derived(Object.keys(VIEWS).filter((v) => (v !== 'mail' || hello?.mail) && (v !== 'assistant' || assistantEnabled()) && !blockOff(v)))
   const tabs = $derived((hello?.tabs ?? ['home', 'assistant', 'mrs', 'agents', 'tickets']).filter((tab) => all.includes(tab)).slice(0, 4))
   /** The assistant's tab: its lines unread and its cards waiting. */
-  const assistantDue = $derived(full ? unreadOf(full).length + proposalsOf(full).length : 0)
+  const assistantDue = $derived(full ? unreadCount(full) + proposalsOf(full).length : 0)
   const more = $derived(all.filter((v) => !tabs.includes(v)))
   /** More's groups, in the order of the "+ Block" menu, the others after them. */
   const moreGroups = $derived.by(() => {

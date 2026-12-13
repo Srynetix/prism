@@ -40,9 +40,10 @@ export function actionText(a: StandingAction): string {
   }
 }
 
-export function endText(e: StandingEnd, trigger: StandingTrigger): string {
+/** Its end; `once`, Prism's word (a merge, an agent done: `StandingSpec.once`). */
+export function endText(e: StandingEnd, once: boolean): string {
   const parts: string[] = []
-  if (trigger.kind === 'mr_merged' || trigger.kind === 'agent_done') parts.push(t('once'))
+  if (once) parts.push(t('once'))
   else if (e.times != null) parts.push(tn(e.times, '{n} time at most', '{n} times at most'))
   if (e.until) parts.push(t('until {date}', { date: new Date(e.until).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }) }))
   return parts.length ? parts.join(', ') : t('until you delete it')

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import Creature from '../../blocks/fun/Creature.svelte'
   import { companionFace, lookOf, moment, talk, working } from '../../companion.svelte'
   import type { Snapshot } from '../../bindings/Snapshot'
@@ -26,9 +25,13 @@
     told = n
   })
 
-  onMount(() => {
-    const timer = setInterval(() => (now = Date.now()), 500)
-    return () => clearInterval(timer)
+  // Woken only when a moment ends (talking, pleased, listening): no clock ticking meanwhile.
+  $effect(() => {
+    const t = Date.now()
+    const next = [moment.talkUntil, moment.cheerUntil, moment.listenUntil].filter((u) => u > t)
+    if (!next.length) return
+    const timer = setTimeout(() => (now = Date.now()), Math.min(...next) - t + 20)
+    return () => clearTimeout(timer)
   })
 </script>
 

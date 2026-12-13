@@ -87,10 +87,11 @@ commands! {
     assistant::assistant_memory_forget: Never,
     assistant::assistant_memory_clear: Never,
     assistant::assistant_open: Never,
-    // A standing order accepted acts alone afterwards: from a phone, with its passkey; paused from
-    // anywhere, deleted with the passkey too.
+    // A standing order accepted acts alone afterwards: from a phone, with its passkey, and so
+    // when taken up again; paused from anywhere, deleted with the passkey too.
     assistant::assistant_standing_add: Critical [phone: state, proposal: u64],
-    assistant::assistant_standing_pause: Act [phone: state, id: u64, paused: bool],
+    assistant::assistant_standing_pause: Act [phone: state, id: u64],
+    assistant::assistant_standing_resume: Critical [phone: state, id: u64],
     assistant::assistant_standing_remove: Critical [phone: state, id: u64],
     // Its first meeting, at the desk (its colour and voice go to config.toml).
     assistant::assistant_met: Never,

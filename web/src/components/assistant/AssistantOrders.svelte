@@ -41,12 +41,12 @@
       <dl>
         <dt>{t('When')}</dt><dd>{triggerText(o.trigger)}</dd>
         <dt>{t('It does')}</dt><dd>{actionText(o.action)}</dd>
-        <dt>{t('Until')}</dt><dd>{endText(o.end, o.trigger)}</dd>
+        <dt>{t('Until')}</dt><dd>{endText(o.end, o.once)}</dd>
         <dt>{t('Runs')}</dt><dd>{tn(o.runs, '{n} run', '{n} runs')}{#if o.last_run} · {t('last {ago}', { ago: ago(o.last_run) })}{#if o.last_note}: {o.last_note}{/if}{/if}</dd>
       </dl>
       {#if acts && !o.ended}
         <div class="acts">
-          <button class="btn sm" disabled={busy === o.id} onclick={() => run(o, 'assistant_standing_pause', { paused: !o.paused })}><Icon name={o.paused ? 'play' : 'pause'} size={12} />{o.paused ? t('Resume') : t('Pause')}</button>
+          <button class="btn sm" disabled={busy === o.id} onclick={() => run(o, o.paused ? 'assistant_standing_resume' : 'assistant_standing_pause', {})}><Icon name={o.paused ? 'play' : 'pause'} size={12} />{o.paused ? t('Resume') : t('Pause')}</button>
           <button class="btn sm ghost" disabled={busy === o.id} onclick={() => run(o, 'assistant_standing_remove', {})}><Icon name="trash" size={12} />{t('Delete')}</button>
         </div>
       {:else if acts}

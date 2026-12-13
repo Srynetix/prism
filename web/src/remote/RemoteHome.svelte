@@ -17,7 +17,7 @@
   import { initial, profileColor } from '../profiles.svelte'
   import { phoneProfiles, switchProfile, type PhoneProfile } from './phone-profiles.svelte'
   import { socketState } from './socket.svelte'
-  import { assistantEnabled, proposalsOf, toldOf, unreadOf } from '../assistant.svelte'
+  import { assistantEnabled, proposalsOf, toldOf, unreadCount } from '../assistant.svelte'
   import { lookOf } from '../companion.svelte'
   import Companion from '../components/assistant/Companion.svelte'
 
@@ -68,7 +68,7 @@
 
   /** The assistant's last line, and its cards waiting for a click. */
   const said = $derived(assistantEnabled() ? (toldOf(snap)[0] ?? null) : null)
-  const fresh = $derived(unreadOf(snap).length)
+  const fresh = $derived(unreadCount(snap))
   const cards = $derived(assistantEnabled() ? proposalsOf(snap).length : 0)
 
   const mrs = $derived(openMrs(snap).filter((m) => mrNeedsMe(m, meOn(snap, m), snap.merge_queue_label)).length)

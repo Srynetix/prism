@@ -189,6 +189,8 @@ impl Hub {
             let mut changed = f(s);
             // A forge read's MRs, the local clones' conflicts on them again.
             changed |= apply_conflicts(&mut s.merge_requests, &s.local_conflicts);
+            // The assistant's dot and unread lines, from its proposals, its lines and its session.
+            changed |= crate::assistant::refresh(s);
             if changed {
                 s.updated_at = Some(Utc::now());
             }
