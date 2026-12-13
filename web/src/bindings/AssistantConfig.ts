@@ -57,4 +57,9 @@ brief_morning: string,
 /**
  * The evening wrap-up's time (`18:00`, local). Empty: none.
  */
-brief_evening: string, };
+brief_evening: string, 
+/**
+ * The computer's global shortcut that opens its floating window over any app (`Alt+Space`,
+ * `CmdOrCtrl+Shift+K`…). Empty: none; `prism ask` opens it too, for a key bound elsewhere.
+ */
+hotkey: string, };

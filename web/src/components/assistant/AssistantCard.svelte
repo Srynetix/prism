@@ -13,7 +13,7 @@
   import { openSettings } from '../../settings.svelte'
   import { repoAdd } from '../../clones.svelte'
   import { answerProposal, awaitRepo, factKindLabel, saveFact } from '../../assistant.svelte'
-  import { hasCore, isDesktop } from '../../bridge'
+  import { askWindow, hasCore, invoke, isDesktop } from '../../bridge'
   import type { AssistantProposal } from '../../bindings/AssistantProposal'
   import type { ConversationTool } from '../../bindings/ConversationTool'
 
@@ -30,6 +30,8 @@
    * only reads (`acts` off) validates nothing.
    */
   const desk = !hasCore() || isDesktop()
+  /** The floating window (`ask`): no drawer of the app there; what needs one opens the thread in Prism. */
+  const floating = askWindow()
 
   let busy = $state(false)
   let refusing = $state(false)
@@ -221,12 +223,14 @@
           <span class="r">{t('To validate on the computer')}</span>
         {:else if p.action === 'ticket'}
           <button class="btn sm primary" onclick={create} disabled={busy || !board}>{t('Create the ticket')}</button>
-          {#if desk}<button class="btn sm" onclick={editTicket} disabled={busy || !board}>{t('Edit…')}</button>{/if}
+          {#if desk && !floating}<button class="btn sm" onclick={editTicket} disabled={busy || !board}>{t('Edit…')}</button>{/if}
         {:else if p.action === 'launch'}
           <button class="btn sm primary" onclick={launch} disabled={busy}>{t('Launch')}</button>
-          <button class="btn sm" onclick={inLauncher} disabled={busy}>{t('Open in the launcher…')}</button>
+          {#if !floating}<button class="btn sm" onclick={inLauncher} disabled={busy}>{t('Open in the launcher…')}</button>{/if}
         {:else if p.action === 'note'}
           <button class="btn sm primary" onclick={write} disabled={busy}>{t('Write the note')}</button>
+        {:else if p.action === 'repo' && floating}
+          <button class="btn sm primary" onclick={() => void invoke('ask_thread')}>{t('Open the thread')}</button>
         {:else if p.action === 'repo'}
           <button class="btn sm primary" onclick={addRepo} disabled={busy}>{t('Add…')}</button>
         {:else if p.action === 'memory'}
@@ -239,7 +243,7 @@
           {/if}
         {/if}
         <button class="btn sm ghost" onclick={() => (refusing = true)} disabled={busy}>{p.action === 'memory' ? t('No') : t('Dismiss')}</button>
-        {#if p.action === 'repo' && desk}<span class="r">{t('Settings › Code › Repositories, prefilled: nothing is cloned without your click')}</span>{/if}
+        {#if p.action === 'repo' && desk && !floating}<span class="r">{t('Settings › Code › Repositories, prefilled: nothing is cloned without your click')}</span>{/if}
         {#if !board && p.action === 'ticket'}<span class="r ko">{t('The tracker offers no board to create a ticket on.')}</span>{/if}
       </div>
     {/if}

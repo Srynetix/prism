@@ -23,6 +23,7 @@
   import AudioControl from './AudioControl.svelte'
   import DigestItem from './DigestItem.svelte'
   import { agentsSettings, openAgents } from '../agents.svelte'
+  import { assistantOn, dotOf, openAssistant, type Dot } from '../assistant.svelte'
   import { reviewPile } from '../routines.svelte'
   import { asidesOf, badged, showAsides } from '../asides.svelte'
   import { openProposal, proposals } from '../mcp-view.svelte'
@@ -238,10 +239,17 @@
     const total = Math.max(1, Math.round((new Date(s.end).getTime() - start) / DAY))
     return { name: s.name, day: Math.min(total, Math.max(1, Math.floor((now - start) / DAY) + 1)), total }
   })
+
+  /** What the assistant's dot says, in its tooltip. */
+  const dotTitle = (d: Dot) => ({ card: t('Assistant: a card waits for your click'), notice: t('Assistant: something to see'), working: t('Assistant: at work'), off: t('Assistant: nothing to say · its thread') })[d]
 </script>
 
 {#snippet item(id: StatusId)}
   {#if blockItem(id) && snap}{@const Item = blockItem(id)!}<ModuleBoundary {id} status active={id in OWNER}><Item {snap} {now} /></ModuleBoundary>
+  {:else if id === 'assistant' && assistantOn()}
+    {@const d = dotOf(snap)}
+    <!-- The assistant's dot, always there: a card to click (pulsing), a line to see, at work (a ring), or nothing to say. -->
+    <button class="sbi assistant-dot {d}" onclick={() => openAssistant(null, 'thread')} title={dotTitle(d)} aria-label={dotTitle(d)}><span class="dot {d === 'card' ? 'acc pulse' : d === 'off' ? '' : 'info'}"></span></button>
   {:else if id === 'live'}
     <span class="sbi" title={status} aria-label={status}><span class="ld" class:on={live.connected}></span></span>
   {:else if id === 'alerts'}
@@ -441,6 +449,11 @@
   .claude .g { color: var(--src-claude); }
   .clickup .g { color: var(--src-clickup); }
   .update .g { color: var(--accent); }
+  /* The assistant's dot: hollow with nothing to say, a ring at work, full otherwise. */
+  .assistant-dot .dot { width: 9px; height: 9px; }
+  .assistant-dot.off .dot { --dot-fill: 0%; --dot-ring: 1px; }
+  .assistant-dot.working .dot { --dot-fill: 0%; --dot-ring: 2px; }
+  .assistant-dot:is(.notice, .card) .dot { --dot-fill: 100%; }
   .sbi.asks { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
   .sbi.asks .g { color: inherit; }
   .items :global(.g) { display: inline-flex; flex-shrink: 0; }

@@ -24,6 +24,9 @@ commands! {
         stop_profile: Never,
         set_help_guides: Never,
         set_tray: Never,
+        // The assistant's floating window (`ask`): hidden, or its thread opened in the main one.
+        ask_hide: Never,
+        ask_thread: Never,
         font_face: Never,
         youtube_relay: Never,
         copy_text: Never,

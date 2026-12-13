@@ -31,6 +31,7 @@ export const AGENTS_DEFAULTS: AgentsConfig = {
       "pipelines",
       "tickets"
     ],
+    "hotkey": "Alt+Space",
     "quiet_hours": "20:00-08:00"
   },
   "branch_prefix": "agent/",

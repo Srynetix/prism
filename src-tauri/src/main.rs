@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod ask;
 mod commands;
 mod clipboard;
 mod audio;
@@ -96,7 +97,16 @@ fn main() {
         // The file and folder pickers of Settings.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // The assistant's floating window keeps no place of its own: centred each time.
+        .plugin(tauri_plugin_window_state::Builder::default().with_denylist(&[ask::LABEL]).build())
+        // `[agents.assistant] hotkey`: the assistant's window over any app (`ask::watch` takes it).
+        .plugin(tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _shortcut, event| {
+                if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                    ask::toggle(app);
+                }
+            })
+            .build())
         // An agent's pages in the Web view: `prismfile://localhost/<agent>/<path>`, only
         // inside its folder; its CSP sandboxes it (an opaque origin: no IPC).
         .register_asynchronous_uri_scheme_protocol("prismfile", app::serve_agent_file)
@@ -126,6 +136,18 @@ fn main() {
                         let _ = window.hide();
                     }
                     WindowEvent::Destroyed => machines::closed(window.app_handle(), window.label()),
+                    _ => {}
+                }
+                return;
+            }
+            // The assistant's floating window: hidden once it loses the focus, never closed.
+            if window.label() == ask::LABEL {
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        ask::hide(window.app_handle());
+                    }
+                    WindowEvent::Focused(false) => ask::hide(window.app_handle()),
                     _ => {}
                 }
                 return;
