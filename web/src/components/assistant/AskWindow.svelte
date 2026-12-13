@@ -71,8 +71,10 @@
     void cur?.last_activity
     void load()
   })
+  /** On screen: hidden, it reads nothing (its snapshot stops too, its dot would stay `working`). */
+  let shown = $state(true)
   $effect(() => {
-    if (dot !== 'working') return
+    if (dot !== 'working' || !shown) return
     const timer = setInterval(() => void load(), 3000)
     return () => clearInterval(timer)
   })
@@ -117,6 +119,7 @@
   const callOf = (title: string) => ({ tool: 'assistant_propose', kind: 'other', what: title, state: 'running', output: null, diff: [], added: 0, removed: 0 }) as unknown as ConversationTool
 
   async function opened() {
+    shown = true
     error = ''
     await resync()
     void load()
@@ -127,7 +130,11 @@
   onMount(() => {
     void connect().then(opened)
     const off = localListen('ask-open', () => void opened())
-    return () => void off.then((f) => f())
+    const closed = localListen('ask-close', () => (shown = false))
+    return () => {
+      void off.then((f) => f())
+      void closed.then((f) => f())
+    }
   })
 </script>
 

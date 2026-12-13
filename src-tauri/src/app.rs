@@ -203,7 +203,7 @@ fn clip(text: &str, n: usize) -> String {
 }
 
 /// The menu bar shows what the assistant has (`ask::watch`, on the main thread): its dot on the
-/// icon, its menu again. A card's dot pulses while it waits.
+/// icon, its menu again. A card's dot pulses a few seconds as it comes, then stays lit.
 pub fn show_bar(app: &AppHandle, bar: &crate::ask::Bar) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     set_dot(&tray, bar.dot, true);
@@ -216,10 +216,14 @@ pub fn show_bar(app: &AppHandle, bar: &crate::ask::Bar) {
     if bar.dot == prism_core::assistant::Dot::Card && !PULSING.swap(true, std::sync::atomic::Ordering::Relaxed) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
+            // A few pulses to catch the eye, then it stays lit: a card can wait for hours.
             let mut big = true;
-            while crate::ask::bar().dot == prism_core::assistant::Dot::Card {
+            for n in 1..=PULSES {
+                if crate::ask::bar().dot != prism_core::assistant::Dot::Card {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(800)).await;
-                big = !big;
+                big = n == PULSES || !big;
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     if crate::ask::bar().dot == prism_core::assistant::Dot::Card
@@ -233,6 +237,9 @@ pub fn show_bar(app: &AppHandle, bar: &crate::ask::Bar) {
         });
     }
 }
+
+/// How many times a card's dot pulses (about 10 s) before it stays lit.
+const PULSES: u32 = 12;
 
 /// A card's dot pulses (its task running).
 static PULSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

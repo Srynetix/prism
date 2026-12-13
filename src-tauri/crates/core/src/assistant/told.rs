@@ -98,9 +98,9 @@ pub fn load(cfg: &Config) -> Told {
     load_from(&path(cfg))
 }
 
-/// Read as written; missing or unreadable, nothing told.
+/// Read as written; missing, nothing told; unreadable, nothing told and the file kept aside.
 pub fn load_from(file: &Path) -> Told {
-    std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    super::store::load(file)
 }
 
 pub fn save(cfg: &Config, told: &Told) -> Result<()> {
@@ -108,13 +108,7 @@ pub fn save(cfg: &Config, told: &Told) -> Result<()> {
 }
 
 pub fn save_to(file: &Path, told: &Told) -> Result<()> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(told)?)?;
-    std::fs::rename(&tmp, file)?;
-    Ok(())
+    super::store::save(file, told)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ import { live } from './live.svelte'
 import { agentsEnabled, agentsSettings } from './agents.svelte'
 import { t } from './i18n.svelte'
 import { toastError } from './toast.svelte'
+import type { AssistantDot } from './bindings/AssistantDot'
 import type { Agent } from './types'
 import type { Snapshot } from './bindings/Snapshot'
 import type { AssistantProposal } from './bindings/AssistantProposal'
@@ -124,25 +125,23 @@ export function unreadOf(s: Snapshot | null | undefined): ToldLine[] {
 /** Its lines read up to now: the panel or the phone's tab open on them. One call at a time. */
 let seeing = false
 export function markSeen(s: Snapshot | null | undefined) {
-  if (seeing || !unreadOf(s).length) return
+  if (seeing || !unreadCount(s)) return
   seeing = true
   void invoke<void>('assistant_seen')
     .catch(() => {})
     .finally(() => (seeing = false))
 }
 
+/** How many lines it said since the user last read them (Prism counts them). */
+export const unreadCount = (s: Snapshot | null | undefined): number => s?.assistant?.unread ?? 0
+
 /**
- * Its dot (the status bar's, the menu bar's: `prism_core::assistant::dot`): a card waits for your
- * click, a line « to see » is unread, its current session is at work, or nothing to say.
+ * Its dot (the status bar's, the menu bar's), as Prism works it out (`prism_core::assistant::refresh`):
+ * a card waits for your click, a line « to see » is unread, its current session is at work, or
+ * nothing to say.
  */
-export type Dot = 'card' | 'notice' | 'working' | 'off'
-export function dotOf(s: Snapshot | null | undefined): Dot {
-  if (proposalsOf(s).length) return 'card'
-  if (unreadOf(s).some((l) => l.level === 'notice')) return 'notice'
-  const cur = currentSession(s)
-  if (cur?.state === 'running' && (cur.status === 'running' || cur.status === 'background')) return 'working'
-  return 'off'
-}
+export type Dot = AssistantDot
+export const dotOf = (s: Snapshot | null | undefined): Dot => s?.assistant?.dot ?? 'off'
 
 /** The proposals waiting for a click, of one conversation or all. */
 export const proposalsOf = (s: Snapshot | null | undefined, agent?: string): AssistantProposal[] => (s?.assistant?.proposals ?? []).filter((p) => !agent || p.agent === agent)

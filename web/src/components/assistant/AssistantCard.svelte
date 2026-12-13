@@ -219,7 +219,14 @@
         <dl class="kv">
           <dt>{t('When')}</dt><dd>{triggerText(o.trigger)}</dd>
           <dt>{t('It will')}</dt><dd>{actionText(o.action)}</dd>
-          <dt>{t('Until')}</dt><dd>{endText(o.end, o.trigger)}</dd>
+          {#if o.action.kind === 'launch'}
+            {@const ol = o.action.launch}
+            {#if ol.worktree?.base}<dt>{t('From')}</dt><dd class="mono">{ol.worktree.base}</dd>{/if}
+            <dt>{t('Prompt')}</dt>
+            <!-- Read whole before accepting: it runs on its own each time, without asking again. -->
+            <dd class="whole">{ol.prompt ?? ''}</dd>
+          {/if}
+          <dt>{t('Until')}</dt><dd>{endText(o.end, o.once)}</dd>
         </dl>
         <p class="why">{t('Accepted, it acts on its own each time, without asking again; each run is noted. Pause or delete it in the Orders tab.')}</p>
       {:else if p.action === 'memory'}
@@ -303,6 +310,7 @@
   .desc { max-height: 220px; overflow: auto; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r6); background: var(--bg); font-size: var(--fs-meta); }
   .prompt { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; cursor: pointer; }
   .prompt.open { display: block; }
+  .whole { white-space: pre-wrap; max-height: 12em; overflow: auto; }
   .fact { margin: 0; }
   .kind { margin-right: 6px; padding: 0 5px; border-radius: var(--r4); background: var(--surface-muted); color: var(--text-muted); font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: 0.03em; }
   textarea { width: 100%; box-sizing: border-box; font: inherit; }

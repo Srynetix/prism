@@ -97,6 +97,17 @@ pub struct Spec {
     pub action: Action,
     #[serde(default)]
     pub end: End,
+    /// It acts once at most (a merge, an agent done): Prism's word for the card and the Orders
+    /// tab, never read back.
+    #[serde(default, skip_deserializing)]
+    pub once: bool,
+}
+
+impl Spec {
+    pub fn new(title: String, trigger: Trigger, action: Action, end: End) -> Self {
+        let once = trigger.once();
+        Spec { title, trigger, action, end, once }
+    }
 }
 
 /// A standing order, accepted.
@@ -133,6 +144,13 @@ pub struct Order {
     pub seen: Vec<String>,
 }
 
+impl Trigger {
+    /// Set off once at most: a merge, an agent done.
+    pub fn once(&self) -> bool {
+        matches!(self, Trigger::MrMerged { .. } | Trigger::AgentDone { .. })
+    }
+}
+
 /// `standing.json`: the orders, and the next id.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -162,18 +180,15 @@ pub fn load(cfg: &Config) -> Standing {
 }
 
 pub fn load_from(file: &Path) -> Standing {
-    std::fs::read(file).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+    let mut s: Standing = super::store::load(file);
+    for o in &mut s.orders {
+        o.spec.once = o.spec.trigger.once();
+    }
+    s
 }
 
 pub fn save(cfg: &Config, s: &Standing) -> Result<()> {
-    let file = path(cfg);
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
-    std::fs::rename(&tmp, &file)?;
-    Ok(())
+    super::store::save(&path(cfg), s)
 }
 
 /// Read a proposed order: refused when its trigger or action is unknown, not undoable, or out of
@@ -206,8 +221,19 @@ pub fn check(cfg: &Config, spec: &Spec) -> Result<()> {
             None
         }
     };
-    if let Some(r) = repo.as_deref() {
-        super::repo(cfg, r)?;
+    // A merge or a pipeline is always read in one repository: without one, it would be any,
+    // those out of the assistant's reach included.
+    match (&spec.trigger, repo.as_deref()) {
+        (Trigger::MrMerged { .. } | Trigger::PipelineFailed { .. }, None) => bail!("the trigger's repo: always named"),
+        (_, Some(r)) => {
+            super::repo(cfg, r)?;
+        }
+        _ => {}
+    }
+    // Acting again and again (a pipeline each time it fails, a time each day): a number of runs or
+    // a date ends it, unless it only tells.
+    if !spec.trigger.once() && !matches!(spec.action, Action::Tell { .. }) && spec.end.times.is_none() && spec.end.until.is_none() {
+        bail!("end: times or until, for an order that acts more than once");
     }
     match &spec.action {
         Action::Tell { text } | Action::Ask { text } if text.trim().is_empty() => bail!("the action's text"),
@@ -265,19 +291,39 @@ impl Standing {
         (out, changed)
     }
 
-    /// A firing acted on: counted, noted, the order ended when its end is reached.
-    pub fn ran(&mut self, f: &Firing, note: String, now: DateTime<Utc>) {
-        let Some(o) = self.get_mut(f.order) else { return };
+    /// A firing about to be acted on, recorded first: counted, its key seen, the order ended when
+    /// its end is reached. The order as it runs (`runs` counts this run); `None` when it may not
+    /// act (gone, paused, ended, this firing already acted on). Saved before acting, a firing is
+    /// never acted on twice, even when Prism stops halfway or the file cannot be written.
+    pub fn take(&mut self, f: &Firing, now: DateTime<Utc>) -> Option<Order> {
+        let o = self.get_mut(f.order)?;
+        if o.ended.is_some() || o.paused || o.seen.contains(&f.key) {
+            return None;
+        }
         o.runs += 1;
         o.last_run = Some(now);
-        o.last_note = Some(note);
         o.seen.push(f.key.clone());
         if o.seen.len() > SEEN_MOST {
             o.seen.remove(0);
         }
-        let once = matches!(o.spec.trigger, Trigger::MrMerged { .. } | Trigger::AgentDone { .. });
-        if once || o.spec.end.times.is_some_and(|n| o.runs >= n) {
+        if o.spec.trigger.once() || o.spec.end.times.is_some_and(|n| o.runs >= n) {
             o.ended = Some(now);
+        }
+        Some(o.clone())
+    }
+
+    /// What a run did, or why it failed, once acted.
+    pub fn noted(&mut self, id: u64, note: String) {
+        if let Some(o) = self.get_mut(id) {
+            o.last_note = Some(note);
+        }
+    }
+
+    /// A firing acted on (`take`, then `noted`).
+    #[cfg(test)]
+    pub fn ran(&mut self, f: &Firing, note: String, now: DateTime<Utc>) {
+        if self.take(f, now).is_some() {
+            self.noted(f.order, note);
         }
     }
 
@@ -354,7 +400,7 @@ mod tests {
     use super::super::thread::tests::agent as an_agent;
 
     fn spec(trigger: Trigger, action: Action) -> Spec {
-        Spec { title: "t".into(), trigger, action, end: End::default() }
+        Spec::new("t".into(), trigger, action, End::default())
     }
 
     fn mr(iid: u64, state: MrState, pipeline: Option<(u64, PipelineStatus, &[&str])>) -> MergeRequest {
@@ -449,6 +495,41 @@ mod tests {
         assert!(check(&cfg, &spec(Trigger::AgentDone { agent: "a1".into() }, in_clone)).is_err(), "never in a clone");
         // A pipeline failed with neither an MR nor a branch: nothing to watch.
         assert!(check(&cfg, &spec(Trigger::PipelineFailed { repo: None, iid: None, branch: None, jobs: vec![] }, Action::RetryPipeline)).is_err());
+    }
+
+    #[test]
+    fn a_merge_or_a_pipeline_is_in_a_named_repo_and_what_repeats_ends() {
+        let cfg: Config = toml::from_str("[[repos]]\nname = \"shop\"\n").unwrap();
+        let tell = Action::Tell { text: "x".into() };
+        // Without a repository it would be any, those out of reach included.
+        assert!(check(&cfg, &spec(Trigger::MrMerged { repo: None, iid: 1 }, tell.clone())).is_err());
+        let failed = |repo: Option<&str>| Trigger::PipelineFailed { repo: repo.map(String::from), iid: None, branch: Some("main".into()), jobs: vec![] };
+        assert!(check(&cfg, &spec(failed(None), tell.clone())).is_err());
+        // Telling each time may go on; retrying each time needs an end.
+        assert!(check(&cfg, &spec(failed(Some("shop")), tell)).is_ok());
+        assert!(check(&cfg, &spec(failed(Some("shop")), Action::RetryPipeline)).is_err());
+        let ends = End { times: Some(3), until: None };
+        assert!(check(&cfg, &Spec { end: ends, ..spec(failed(Some("shop")), Action::RetryPipeline) }).is_ok());
+        // A merge acts once: no end to give.
+        assert!(check(&cfg, &spec(Trigger::MrMerged { repo: Some("shop".into()), iid: 1 }, Action::Ask { text: "sum it up".into() })).is_ok());
+        assert!(spec(Trigger::MrMerged { repo: None, iid: 1 }, Action::RetryPipeline).once);
+    }
+
+    #[test]
+    fn a_firing_is_recorded_before_it_acts_and_never_twice() {
+        let mut st = Standing::default();
+        st.add(Spec { end: End { times: Some(1), until: None }, ..spec(Trigger::Schedule { time: "09:00".into(), days: vec![] }, Action::Tell { text: "x".into() }) }, at(8, 0));
+        let f = Firing { order: 1, key: "day:2026-12-14".into(), pipeline: None, what: "09:00".into() };
+        let taken = st.take(&f, at(9, 0)).expect("it acts");
+        assert_eq!((taken.runs, taken.ended.is_some()), (1, true), "counted and ended before acting");
+        assert!(st.take(&f, at(9, 0)).is_none(), "ended: never again");
+        st.orders[0].ended = None;
+        assert!(st.take(&f, at(9, 0)).is_none(), "the same firing: never twice");
+        st.orders[0].paused = true;
+        let other = Firing { key: "day:2026-12-15".into(), ..f };
+        assert!(st.take(&other, at(9, 0)).is_none(), "paused");
+        st.noted(1, "told".into());
+        assert_eq!(st.orders[0].last_note.as_deref(), Some("told"));
     }
 
     #[test]

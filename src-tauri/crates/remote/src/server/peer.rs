@@ -163,6 +163,9 @@ pub(super) async fn peer_tty(State(inner): State<Shared>, local: Option<Extensio
 pub(super) const PEER_TYPING: &[&str] = &[
     "agent_write",
     "agent_resize",
+    // Words to the assistant, its thread or a side thread.
+    "assistant_say",
+    "assistant_ask",
     "agent_type",
     "agent_send",
     "agent_prompt",

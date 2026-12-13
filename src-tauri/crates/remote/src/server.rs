@@ -761,6 +761,11 @@ async fn call(inner: &Inner, device: &str, name: &str, command: String, args: Va
     let saved = command == "agent_file_save";
     // Another CLI taking the agent on, started from the relay's words: typed to it too.
     let relayed = command == "agent_switch";
+    // Words to the assistant (its thread, a side thread): typed text, under the same switch. No
+    // passkey: it writes nothing itself, each of its actions is a card answered on its own.
+    if matches!(command.as_str(), "assistant_say" | "assistant_ask") {
+        anyhow::ensure!(typing, "{}", tr("typing to an agent from a phone is off (Settings › Remote › Exposure)"));
+    }
     if command == "agent_type" || shell_key || worded || saved || relayed {
         let agent = args.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
         anyhow::ensure!(typing, "{}", tr("typing to an agent from a phone is off (Settings › Remote › Exposure)"));

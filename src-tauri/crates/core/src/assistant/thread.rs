@@ -65,7 +65,25 @@ pub struct Thread {
     pub met: Option<DateTime<Utc>>,
 }
 
+/// The thread keeps this many days of sessions and side threads (the current session always):
+/// older ones are let go from `thread.json` and the snapshot, their CLI transcripts stay on disk.
+pub const KEEP_DAYS: i64 = 30;
+
 impl Thread {
+    /// Sessions and side threads older than `KEEP_DAYS` let go; changed or not.
+    pub fn prune(&mut self, now: DateTime<Utc>) -> bool {
+        let since = now - chrono::Duration::days(KEEP_DAYS);
+        let (sessions, sides) = (self.sessions.len(), self.sides.len());
+        let last = self.sessions.len().saturating_sub(1);
+        let mut i = 0;
+        self.sessions.retain(|s| {
+            i += 1;
+            i - 1 == last || s.started_at >= since
+        });
+        self.sides.retain(|x| x.at >= since);
+        self.sessions.len() != sessions || self.sides.len() != sides
+    }
+
     pub fn current(&self) -> Option<&Session> {
         self.sessions.last()
     }
@@ -84,9 +102,9 @@ pub fn load(cfg: &Config) -> Thread {
     load_from(&path(cfg))
 }
 
-/// Read as written; missing or unreadable, an empty thread (it starts again, the memory stays).
+/// Read as written; missing or unreadable (kept aside), an empty thread (it starts again, the memory stays).
 pub fn load_from(file: &Path) -> Thread {
-    std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    super::store::load(file)
 }
 
 pub fn save(cfg: &Config, thread: &Thread) -> Result<()> {
@@ -94,13 +112,7 @@ pub fn save(cfg: &Config, thread: &Thread) -> Result<()> {
 }
 
 pub fn save_to(file: &Path, thread: &Thread) -> Result<()> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(thread)?)?;
-    std::fs::rename(&tmp, file)?;
-    Ok(())
+    super::store::save(file, thread)
 }
 
 /// Whether the next words go to a new session, and why: none yet; its agent gone or ended; started
@@ -144,10 +156,10 @@ pub fn handoff(reason: Rotation, previous: &[Exchange<'_>], text: &str) -> Strin
         out.push_str(" What was said last, oldest first (cut):\n");
         for e in said {
             if !e.prompt.trim().is_empty() {
-                out.push_str(&format!("\n— The user: {}", e.prompt.trim()));
+                out.push_str(&format!("\n— The user: {}", super::untrusted(e.prompt.trim())));
             }
             if !e.reply.trim().is_empty() {
-                out.push_str(&format!("\n— You: {}", e.reply.trim()));
+                out.push_str(&format!("\n— You: {}", super::untrusted(e.reply.trim())));
             }
         }
         out.push('\n');
@@ -251,5 +263,23 @@ pub(crate) mod tests {
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(load_from(&file), Thread::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_month_of_thread_is_kept_the_current_session_always() {
+        use chrono::TimeZone;
+        let day = |d: u32| Utc.with_ymd_and_hms(2026, 11, d, 9, 0, 0).unwrap();
+        let mut t = Thread::default();
+        for d in [1, 2, 20] {
+            t.sessions.push(Session { agent: format!("s{d}"), started_at: day(d), reason: Rotation::Daily });
+            t.sides.push(Side { agent: format!("x{d}"), title: "x".into(), at: day(d), session: None });
+        }
+        assert!(t.prune(day(25) + chrono::Duration::days(10)));
+        assert_eq!(t.sessions.iter().map(|s| s.agent.as_str()).collect::<Vec<_>>(), ["s20"]);
+        assert_eq!(t.sides.len(), 1);
+        // Long idle: the current session stays, however old.
+        assert!(t.prune(day(20) + chrono::Duration::days(90)));
+        assert_eq!(t.sessions.len(), 1);
+        assert!(!t.prune(day(20) + chrono::Duration::days(90)));
     }
 }

@@ -10,4 +10,9 @@ export type StandingSpec = {
 /**
  * One line for the user (« Retry the pipeline of !142 on a flaky test »).
  */
-title: string, trigger: StandingTrigger, action: StandingAction, end: StandingEnd, };
+title: string, trigger: StandingTrigger, action: StandingAction, end: StandingEnd, 
+/**
+ * It acts once at most (a merge, an agent done): Prism's word for the card and the Orders
+ * tab, never read back.
+ */
+once: boolean, };

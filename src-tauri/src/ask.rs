@@ -53,10 +53,10 @@ pub fn show(app: &AppHandle) {
     SHOWN.store(true, Ordering::Relaxed);
     // Its snapshot's changes, the main window hidden or not (`app::broadcast`).
     app.state::<Arc<AppState>>().hub.set_visible(true);
-    let _ = w.center();
-    let _ = w.show();
-    let _ = w.set_focus();
-    let _ = w.emit_to(LABEL, "ask-open", ());
+    let shown = w.center().and_then(|()| w.show()).and_then(|()| w.set_focus()).and_then(|()| w.emit_to(LABEL, "ask-open", ()));
+    if let Err(e) = shown {
+        tracing::warn!("assistant window not shown: {e}");
+    }
 }
 
 /// Hidden; the snapshot goes on to the main window only if it is shown.
@@ -65,7 +65,10 @@ pub fn hide(app: &AppHandle) {
         return;
     }
     if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.hide();
+        // It stops reading its conversation while hidden (`ask-close`).
+        if let Err(e) = w.hide().and_then(|()| w.emit_to(LABEL, "ask-close", ())) {
+            tracing::warn!("assistant window not hidden: {e}");
+        }
     }
     let main = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
     app.state::<Arc<AppState>>().hub.set_visible(main);
@@ -117,7 +120,7 @@ pub fn watch(app: AppHandle, hub: prism_core::state::Hub) {
                 let on = a.enabled && s.agents_settings.enabled;
                 let key = if on { a.hotkey.trim().to_string() } else { String::new() };
                 let quiet = s.assistant.quiet.is_some();
-                (key, Bar { on, dot: if on { prism_core::assistant::dot(&s) } else { Dot::Off }, line: s.assistant.last_line().map(String::from), quiet })
+                (key, Bar { on, dot: if on { s.assistant.dot } else { Dot::Off }, line: s.assistant.last_line().map(String::from), quiet })
             };
             if hotkey.as_deref() != Some(key.as_str()) {
                 take_shortcut(&app, hotkey.as_deref(), &key);
@@ -144,12 +147,14 @@ pub fn watch(app: AppHandle, hub: prism_core::state::Hub) {
 fn take_shortcut(app: &AppHandle, before: Option<&str>, key: &str) {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let handle = app.clone();
-    let (before, key) = (before.map(String::from), key.to_string());
+    let (before, key, named) = (before.map(String::from), key.to_string(), key.to_string());
     // The system's shortcuts are the main thread's (macOS).
-    let _ = app.run_on_main_thread(move || {
+    let taken = app.run_on_main_thread(move || {
         let gs = handle.global_shortcut();
-        if let Some(b) = before.filter(|b| !b.is_empty()) {
-            let _ = gs.unregister(b.as_str());
+        if let Some(b) = before.filter(|b| !b.is_empty())
+            && let Err(e) = gs.unregister(b.as_str())
+        {
+            tracing::warn!("assistant shortcut {b} not let go: {e}");
         }
         if key.is_empty() {
             return;
@@ -157,9 +162,14 @@ fn take_shortcut(app: &AppHandle, before: Option<&str>, key: &str) {
         if let Err(e) = gs.register(key.as_str()) {
             tracing::warn!("assistant shortcut {key}: {e}");
             let text = prism_base::tr!("The assistant's shortcut {key} could not be taken ({error}): `prism ask` opens its window too, bound to a key of your desktop.", key = key, error = e);
-            let _ = handle.emit_to("main", "notice", serde_json::json!({ "text": text, "ms": 10_000 }));
+            if let Err(e) = handle.emit_to("main", "notice", serde_json::json!({ "text": text, "ms": 10_000 })) {
+                tracing::warn!("assistant shortcut: notice not shown: {e}");
+            }
         }
     });
+    if let Err(e) = taken {
+        tracing::warn!("assistant shortcut {named}: not taken: {e}");
+    }
 }
 
 /// The window's own commands: hidden (Esc, sent), the thread opened in the main window (⌘↵).

@@ -27,6 +27,8 @@ const MEETING_LEAD_MINUTES: i64 = 10;
 const AGAIN_MINUTES: i64 = 30;
 /// The most events a batch says one by one; the others are counted.
 const BATCH_MOST: usize = 25;
+/// Events held at most (a long « Do not disturb »): the oldest let go beyond.
+const HELD_MOST: usize = 200;
 /// A brief missed by more than this (Prism was closed) is skipped for the day.
 const BRIEF_LATE_HOURS: i64 = 3;
 
@@ -80,18 +82,11 @@ pub fn path(cfg: &Config) -> PathBuf {
 }
 
 pub fn load(cfg: &Config) -> Held {
-    std::fs::read_to_string(path(cfg)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    super::store::load(&path(cfg))
 }
 
 pub fn save(cfg: &Config, held: &Held) -> Result<()> {
-    let file = path(cfg);
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(held)?)?;
-    std::fs::rename(tmp, file)?;
-    Ok(())
+    super::store::save(&path(cfg), held)
 }
 
 impl Held {
@@ -100,12 +95,15 @@ impl Held {
         self.quiet.as_ref().is_some_and(|q| q.until.is_none_or(|u| now < u))
     }
 
-    /// New events taken in, after those held; one fact held once.
+    /// New events taken in, after those held; one fact held once; `HELD_MOST` at most, the latest.
     pub fn take(&mut self, events: Vec<Event>) {
         for e in events {
             if !self.events.iter().any(|h| h.key == e.key) {
                 self.events.push(e);
             }
+        }
+        if self.events.len() > HELD_MOST {
+            self.events.drain(..self.events.len() - HELD_MOST);
         }
     }
 }
@@ -361,7 +359,7 @@ fn lines(events: &[Event]) -> String {
         .take(BATCH_MOST)
         .map(|e| {
             let at = e.at.with_timezone(&Local).format("%H:%M");
-            format!("- [{}] {} · {at}{}", e.source, e.text, e.link.as_ref().map(|l| format!(" · {l}")).unwrap_or_default())
+            format!("- [{}] {} · {at}{}", e.source, super::untrusted(&e.text), e.link.as_ref().map(|l| format!(" · {}", super::untrusted(l))).unwrap_or_default())
         })
         .collect();
     if events.len() > BATCH_MOST {
@@ -397,7 +395,7 @@ pub fn brief_prompt(brief: Brief, cfg: &Config, agenda: Option<&crate::state::Ag
             .iter()
             .flat_map(|a| &a.events)
             .filter(|e| !e.canceled && !e.all_day && e.start.with_timezone(&Local).date_naive() == day)
-            .map(|e| format!("- {} « {} »", e.start.with_timezone(&Local).format("%H:%M"), e.title))
+            .map(|e| format!("- {} « {} »", e.start.with_timezone(&Local).format("%H:%M"), super::untrusted(&e.title)))
             .filter(|l| follow.sees_text(l))
             .collect();
         if !today.is_empty() {
