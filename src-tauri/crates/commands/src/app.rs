@@ -56,6 +56,7 @@ impl AppState {
     pub fn start(data_dir: std::path::PathBuf, hub: Hub, time: TimeService, team_id: crate::collectors::clickup::TeamId, shell: Arc<dyn Shell>, build: String) -> anyhow::Result<Arc<Self>> {
         use prism_base::rt::spawn;
         let (collecting, started) = crate::bootstrap::Collectors::start(&hub, &time, team_id);
+        let demo = started.agents.demo;
         // Read whatever the config: the plan usage of the CLIs agents run on. Not in the demo, which
         // shows a sample one and reads neither the keychain nor the CLIs' sessions.
         if !started.agents.demo {
@@ -106,6 +107,10 @@ impl AppState {
         notices(&state);
         // The assistant's main thread, as last written.
         crate::commands::assistant::load_thread(&state);
+        // What it follows on its own, told to its main thread in batches, and its briefs.
+        if !demo {
+            spawn(crate::commands::assistant::watch(state.clone()));
+        }
         // `config.toml` and its packs changed by hand (or by an agent) apply as they are saved.
         crate::commands::config::watch(state.clone());
         // Prism's MCP server for agents (`prism mcp`) reaches this Prism on the profile's socket.
