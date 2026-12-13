@@ -286,7 +286,7 @@
   .chip :global(svg) { color: var(--text-muted); }
   .chip.check { padding-right: 11px; color: var(--text-muted); }
   .chip.check.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
-  .chips input.add { width: 96px; padding: 4px 10px; border-style: dashed; border-radius: var(--r14); font: 13px var(--sans); }
+  .chips input.add { width: 96px; padding: 4px 10px; border-style: dashed; border-radius: var(--r8); font: 13px var(--sans); }
   .sw { flex: none; width: 42px; height: 24px; padding: 0; border-radius: var(--r12); background: var(--surface-muted); border: 1px solid var(--border); position: relative; }
   .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-muted); transition: left 0.12s; }
   .sw.on { background: var(--ok); border-color: var(--ok); }

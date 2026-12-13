@@ -258,7 +258,7 @@
   .ic.md, .ic.txt { background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info); }
   .ic.img { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
   .grp { margin: 8px 2px 0; color: var(--text-muted); font-size: var(--fs-micro); letter-spacing: 0.05em; text-transform: uppercase; }
-  .search { padding: 8px 12px; border: 0; border-radius: var(--r10); background: var(--surface-muted); color: var(--text); font: inherit; font-size: var(--fs-title); }
+  .search { padding: 8px 12px; border: 0; border-radius: var(--r8); background: var(--surface-muted); color: var(--text); font: inherit; font-size: var(--fs-title); }
   .switch { display: flex; align-items: center; gap: 8px; padding: 2px 2px 4px; color: var(--text-muted); font-size: var(--fs-meta); }
   .switch input { width: 18px; height: 18px; margin: 0; }
   .dir { display: flex; align-items: center; gap: 6px; margin: 8px 2px 0; color: var(--text-muted); font: 12.5px var(--mono); }

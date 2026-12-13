@@ -853,7 +853,7 @@
   .steps li.in_progress { color: var(--text); font-weight: 600; }
   .steps .ck { flex: none; width: 14px; text-align: center; }
   .drop input { flex: none; width: 100%; border: 1px solid var(--border); background: var(--surface-muted); color: var(--text); border-radius: var(--r8); padding: 5px 10px; font: inherit; }
-  .sheet input { font-size: var(--fs-head); padding: 8px 12px; border-radius: var(--r12); }
+  .sheet input { font-size: var(--fs-head); padding: 8px 12px; border-radius: var(--r8); }
   .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
   .list > :global(*) { flex-shrink: 0; }
   .drop :global(.chain) { padding: 0; }

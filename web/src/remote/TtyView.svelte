@@ -791,7 +791,7 @@
   .quick .allow { background: var(--ok-bg); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); font-weight: 600; }
   .quick .again { margin-left: auto; font-weight: 600; color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, transparent); }
   .compose { position: relative; display: flex; gap: 6px; align-items: flex-end; }
-  .compose textarea { flex: 1; resize: none; max-height: 120px; padding: 9px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-muted); color: var(--text); font: 15px/1.35 inherit; }
+  .compose textarea { flex: 1; resize: none; max-height: 120px; padding: 9px 12px; border-radius: var(--r8); border: 1px solid var(--border); background: var(--surface-muted); color: var(--text); font: 15px/1.35 inherit; }
   /* Round, by the round field. */
   .compose .btn { height: 38px; border-radius: 999px; font-size: var(--fs-body); }
   .compose textarea { field-sizing: content; min-height: 38px; }
