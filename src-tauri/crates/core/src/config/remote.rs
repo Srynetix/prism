@@ -55,6 +55,10 @@ pub struct RemoteConfig {
     /// A paired phone is woken when an agent waits for it (a permission, a question): an empty
     /// push, its text written by the phone; nothing of Prism goes through the push service.
     pub push: bool,
+    /// What the assistant says wakes a paired phone too (with `push`): `all` its every line,
+    /// `important` (the default) a line worth a look and a card waiting for a click, `off` never. The
+    /// push carries nothing: the phone asks the computer for the line.
+    pub assistant_push: AssistantPush,
     /// Without a request from the phone for this long, biometrics again.
     pub session_idle_minutes: u32,
     /// Biometrics again after this long, active or not.
@@ -101,6 +105,20 @@ impl Default for PeerRights {
     }
 }
 
+/// `[remote] assistant_push`: which of the assistant's words wake the phone.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AssistantPush {
+    /// Each line it says on its own, and each card.
+    All,
+    /// A line worth a look (`notice`), and each card.
+    #[default]
+    Important,
+    /// None.
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
@@ -138,8 +156,10 @@ impl Default for RemoteConfig {
             projects: true,
             step_up_minutes: 5,
             control_idle_minutes: 0,
-            tabs: ["home", "mrs", "tickets", "agents"].map(String::from).to_vec(),
+            // Four shown: the assistant off, Tickets takes its place.
+            tabs: ["home", "assistant", "mrs", "agents", "tickets"].map(String::from).to_vec(),
             push: false,
+            assistant_push: AssistantPush::Important,
             session_idle_minutes: 120,
             session_max_hours: 12,
             keep_awake: true,
@@ -178,6 +198,7 @@ pub const PHONE_SETTINGS: &[(&str, &str)] = &[
     ("alerts", "band_hidden"),
     ("alerts", "escalate_hours"),
     ("alerts", "group"),
+    ("remote", "assistant_push"),
     ("appearance", "theme"),
     ("appearance", "density"),
     ("appearance", "language"),

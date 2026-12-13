@@ -497,8 +497,11 @@
     <ProposalCard call={row.entry} proposal={proposalOf(row.entry)} old={!lastEntries.includes(row.entry)} />
   {:else if row.entry.ask}
     <QuestionCard {id} ask={row.entry.ask} status={row.entry.state} {acts} {typing} {passkey} />
+  {:else if row.entry.assistant === 'tell'}
+    <!-- A line the assistant said on its own (assistant_tell): as the phone and its push show it. -->
+    <div class="note told"><Icon name="sparkles" /> {row.entry.what ?? ''}</div>
   {:else if row.entry.assistant}
-    <AssistantCard call={row.entry} proposal={assistantProposalOf(row.entry)} />
+    <AssistantCard call={row.entry} proposal={assistantProposalOf(row.entry)} {acts} />
   {:else if row.entry.aside}
     <!-- A task flagged in passing (suggest_task): its card, where the agent saw it; done in its session (done_task): one line under it, not its card again; withdrawn (dismiss_task): struck out. -->
     {@const call = row.entry}
@@ -771,6 +774,7 @@
   .apierr { display: flex; align-items: flex-start; gap: 7px; padding: 7px 11px; border: 1px solid color-mix(in srgb, var(--ko) 40%, var(--border)); border-radius: var(--r8); background: var(--ko-bg); color: var(--ko); font-family: var(--mono); font-size: var(--fs-mono); overflow-wrap: anywhere; }
   .apierr :global(svg) { margin-top: 2px; }
   .note { align-self: center; font-size: var(--fs-body); color: var(--text-muted); font-style: italic; }
+  .note.told { align-self: flex-start; color: var(--text); font-style: normal; padding: 4px 10px; border-left: 2px solid var(--info); }
   .tool { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; font: inherit; font-size: var(--fs-title); color: var(--text-muted); background: var(--chat-card); border: 1px solid var(--border); border-radius: var(--r10); padding: 6px 10px; min-width: 0; }
   .tool b { color: var(--text); font-weight: 600; flex: none; }
   .tool .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: var(--fs-body); }

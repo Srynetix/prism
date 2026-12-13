@@ -17,12 +17,16 @@
   import { initial, profileColor } from '../profiles.svelte'
   import { phoneProfiles, switchProfile, type PhoneProfile } from './phone-profiles.svelte'
   import { socketState } from './socket.svelte'
+  import { assistantEnabled, proposalsOf, toldOf, unreadOf } from '../assistant.svelte'
 
   /**
    * The remote's home: what waits for you, at a glance. First the agents waiting for an answer (a
    * tap opens their terminal), then three tiles (the MRs that need you, your tickets in progress,
    * the next meeting), then the alerts by severity, the most serious few in full. Each part opens
    * its own view (`go`), where everything is.
+   *
+   * The assistant on: at the top, its last line said on its own and its cards waiting for a click,
+   * a tap opening its tab.
    *
    * All (`all`, several profiles, `phone-profiles`): the agents waiting in every profile, those
    * waiting longest first, each with its profile's badge and its quick answers (a tap opens it in
@@ -60,6 +64,11 @@
     return [tn(agents, '{n} agent', '{n} agents'), n && tn(n, '{n} waiting', '{n} waiting'), mrs && tn(mrs, '{n} MR to review', '{n} MRs to review')].filter(Boolean).join(' · ')
   }
 
+  /** The assistant's last line, and its cards waiting for a click. */
+  const said = $derived(assistantEnabled() ? (toldOf(snap)[0] ?? null) : null)
+  const fresh = $derived(unreadOf(snap).length)
+  const cards = $derived(assistantEnabled() ? proposalsOf(snap).length : 0)
+
   const mrs = $derived(openMrs(snap).filter((m) => mrNeedsMe(m, meOn(snap, m), snap.merge_queue_label)).length)
   const me = $derived(snap.tracker_me)
   const tickets = $derived(
@@ -96,6 +105,19 @@
   <h2>{hello}{me?.name ? `, ${me.name.split(' ')[0]}` : ''}</h2>
   <p>{calm ? t('Nothing waits for you.') : [waits.length && tn(waits.length, '{n} agent waiting', '{n} agents waiting'), mrs && tn(mrs, '{n} MR', '{n} MRs'), count('ko') && tn(count('ko'), '{n} broken', '{n} broken')].filter(Boolean).join(' · ')}{working ? ` · ${tn(working, '{n} agent working', '{n} agents working')}` : ''}</p>
 </section>
+
+{#if said || cards}
+  <p class="sect">{t('Assistant')}{cards ? ` · ${tn(cards, '{n} card to validate', '{n} cards to validate')}` : ''}</p>
+  <ul class="card">
+    <li>
+      <button onclick={() => go('assistant')}>
+        <span class="ico said" class:fresh={fresh > 0}><Icon name="sparkles" /></span>
+        <span class="txt"><b>{said?.text ?? t('A card waits for your click')}</b>{#if said}<small>{[said.source, ago(said.at)].filter(Boolean).join(' · ')}{fresh > 1 ? ` · ${tn(fresh - 1, '{n} other unread', '{n} others unread')}` : ''}</small>{/if}</span>
+        <Icon name="next" />
+      </button>
+    </li>
+  </ul>
+{/if}
 
 {#if waits.length}
   <p class="sect">{t('Agents waiting')} · {waits.length}</p>
@@ -175,6 +197,8 @@
   .clip { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--fs-body); }
   .ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r10); background: var(--surface-muted); }
   .ico.asks { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .ico.said { color: var(--info); }
+  .ico.said.fresh { background: color-mix(in srgb, var(--info) 18%, transparent); }
   /* A profile's badge (All): its initial on its color. */
   .pf { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r7); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 20%, transparent); color: var(--c); font-size: var(--fs-tag); font-weight: 700; }
   .pf.big { width: 32px; height: 32px; border-radius: var(--r10); font-size: var(--fs-title); }
