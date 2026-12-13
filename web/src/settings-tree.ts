@@ -128,7 +128,7 @@ export const TREE: TreeNode[] = [
       { id: 'quick-actions', label: t('Quick actions'), sections: ['agents-actions'], group: 'session' },
       { id: 'aside', label: t('In passing'), sections: ['agents-aside'], toggle: 'agents-aside', group: 'session' },
       { id: 'overlaps', label: t('Overlaps'), sections: ['agents-overlaps'], toggle: 'agents-overlaps', group: 'session' },
-      { id: 'assistant', label: t('Assistant'), sections: ['agents-assistant'], toggle: 'agents-assistant', group: 'prism' },
+      { id: 'assistant', label: t('Assistant'), sections: ['assistant-identity', 'agents-assistant'], toggle: 'agents-assistant', group: 'prism' },
       { id: 'routines', label: t('Routines'), sections: ['routines'], group: 'prism' },
       { id: 'prism-mcp', label: t('Prism MCP'), sections: ['mcp', 'agents-mcp', 'mcp-agents'], toggle: 'mcp', group: 'prism' },
       { id: 'dictation', label: t('Dictation'), sections: ['agents-dictation', 'dictation-panel'], toggle: 'agents-dictation', group: 'prism' },

@@ -1558,4 +1558,8 @@ export default {
   'Global shortcut': 'Raccourci global',
   'Opens its floating window over any app: a field, its last messages, the card that waits. Alt+Space, CmdOrCtrl+Shift+K… Empty: none. Where the system refuses it (Wayland), bind `prism ask` to a key of your desktop.': 'Ouvre sa fenêtre flottante par-dessus n’importe quelle app : un champ, ses derniers messages, la carte qui attend. Alt+Space, CmdOrCtrl+Shift+K… Vide : aucun. Là où le système le refuse (Wayland), liez `prism ask` à une touche de votre bureau.',
   'shortcut, global, floating window, spotlight, prism ask': 'raccourci, global, fenêtre flottante, spotlight, prism ask',
+  'Its body’s colour (a CSS colour, #3b82f6): the assistant’s too, its dot and its messages. Empty: Prism’s.': 'La couleur de son corps (une couleur CSS, #3b82f6) : celle de l’assistant aussi, de sa pastille et de ses messages. Vide : celle de Prism.',
+  'colour, body, assistant': 'couleur, corps, assistant',
+  'tone, personality, voice, pet, name, colour': 'ton, personnalité, voix, pet, compagnon, nom, couleur',
+  'tu, vous, formal, informal': 'tu, vous, tutoiement, vouvoiement',
 } satisfies Dictionary

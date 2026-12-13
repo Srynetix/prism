@@ -22,7 +22,7 @@ self.addEventListener('push', (e) => {
       // Something Prism tells (a chain's "Notify me" step), its assistant says, or an agent waiting.
       const told = typeof w.text === 'string' && w.text
       const assistant = told && w.assistant === true
-      const who = assistant ? 'Assistant' : 'Prism'
+      const who = assistant ? w.title || 'Assistant' : 'Prism'
       const title = told ? (w.name ? `${w.name} · ${who}` : who) : w.title ? (w.name ? `${w.name} · ${w.title}` : w.title) : 'Prism'
       const body = told ? w.text : w.title ? 'Waiting for you.' : 'An agent is waiting for you.'
       const tag = assistant ? 'prism-assistant' : told ? 'prism-notice' : 'prism-agent'

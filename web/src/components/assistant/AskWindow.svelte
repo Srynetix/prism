@@ -3,6 +3,8 @@
   import Icon from '../Icon.svelte'
   import Markdown from '../Markdown.svelte'
   import AssistantCard from './AssistantCard.svelte'
+  import Companion from './Companion.svelte'
+  import { colorOf, listen, lookOf } from '../../companion.svelte'
   import DictateButton from '../chat/DictateButton.svelte'
   import DictationBar from '../chat/DictationBar.svelte'
   import { invoke, localListen } from '../../bridge'
@@ -131,10 +133,10 @@
 
 <svelte:window {onkeydown} />
 
-<div class="ask">
+<div class="ask" style:--assistant={colorOf(live.snapshot)}>
   <header>
-    <span class="face" class:working={dot === 'working'}><Icon name="sparkles" size={16} /></span>
-    <b>{t('Assistant')}</b>
+    <Companion snap={live.snapshot} size={30} />
+    <b>{lookOf(live.snapshot).name}</b>
     {#if quiet}<span class="state">{t('Do not disturb')}</span>{:else if dot === 'working'}<span class="state">{t('at work…')}</span>{/if}
     <span class="grow"></span>
     <button class="ghost" onclick={thread} title={t('The whole thread, in Prism ({keys})', { keys: keys('⌘↵') })}><Icon name="next" size={14} />{t('Open the thread')}</button>
@@ -160,7 +162,7 @@
   <form class="box" onsubmit={(e) => { e.preventDefault(); void send() }}>
     <DictationBar key="ask" />
     <div class="row">
-      <textarea bind:this={field} bind:value={text} rows="2" onkeydown={onfield} placeholder={t('Write to the assistant…')} aria-label={t('Write to the assistant…')} spellcheck="true"></textarea>
+      <textarea bind:this={field} bind:value={text} rows="2" onkeydown={onfield} oninput={listen} placeholder={t('Write to the assistant…')} aria-label={t('Write to the assistant…')} spellcheck="true"></textarea>
       <DictateButton key="ask" field={() => field} text={() => text} write={(v) => (text = v)} />
       <button type="submit" class="send" disabled={sending || !text.trim()} aria-label={t('Send')}><Icon name="send" /></button>
     </div>
@@ -174,8 +176,6 @@
   :global(html), :global(body) { height: 100%; margin: 0; overflow: hidden; }
   .ask { height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border); }
   header { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); }
-  .face { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--surface); color: var(--info); }
-  .face.working { outline: 2px solid var(--info); outline-offset: 1px; }
   .state { color: var(--text-muted); }
   .grow { flex: 1; }
   .ghost { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r8); background: none; color: var(--text-muted); font: inherit; font-size: var(--fs-meta); }
@@ -184,7 +184,7 @@
   .m { max-width: 92%; padding: 6px 10px; border-radius: var(--r12); background: var(--surface); }
   .m p { margin: 0; white-space: pre-wrap; }
   .m.you { align-self: flex-end; background: var(--info-bg, var(--surface)); }
-  .m.it { align-self: flex-start; }
+  .m.it { align-self: flex-start; background: color-mix(in srgb, var(--assistant) 12%, var(--surface)); }
   .none { margin: auto 0; color: var(--text-muted); font-size: var(--fs-meta); }
   .card { max-height: 45%; overflow-y: auto; }
   .more { margin: 0; color: var(--text-muted); font-size: var(--fs-meta); }

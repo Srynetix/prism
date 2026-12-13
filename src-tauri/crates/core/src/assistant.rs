@@ -381,10 +381,44 @@ pub fn instructions(cfg: &Config) -> String {
         })
         .collect();
     let language = if cfg.agents.prompt_language == "fr" { "Answer in French." } else { "Answer in the user's language." };
+    let who = identity(&name(), &cfg.agents.assistant.tone, &cfg.agents.assistant.address);
     format!(
-        "{ROLE}\n\n{language}\n\n## Your memory (memory/MEMORY.md)\n\n{}\n\n## The repositories you may see\n\n{}\n",
+        "{ROLE}\n\n{who}\n\n{language}\n\n## Your memory (memory/MEMORY.md)\n\n{}\n\n## The repositories you may see\n\n{}\n",
         index_text(cfg),
         if repos.is_empty() { "(none configured: propose_repo adds one)".to_string() } else { repos.join("\n") }
+    )
+}
+
+/// Its name: the Pet's (Pixel until renamed), the companion whose face it wears in Prism. The
+/// app keeps it as the Pet's state (`pet.json`) and hands it over here (`set_name`).
+static NAME: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// The Pet's name, as the app read or wrote it: its role and its pushes carry it.
+pub fn set_name(name: &str) -> bool {
+    let name = name.trim().chars().take(20).collect::<String>();
+    let mut held = NAME.write().unwrap_or_else(|e| e.into_inner());
+    let changed = *held != name;
+    *held = name;
+    changed
+}
+
+/// Its name: the Pet's, `Pixel` before the app said otherwise.
+pub fn name() -> String {
+    let held = NAME.read().unwrap_or_else(|e| e.into_inner());
+    if held.is_empty() { "Pixel".into() } else { held.clone() }
+}
+
+/// Who it is, in its role: its name, its voice (`[agents.assistant] tone`) and how it addresses
+/// the user (`address`).
+pub fn identity(name: &str, tone: &str, address: &str) -> String {
+    let voice = match tone {
+        "sober" => "Sober: facts, few words, no exclamation, no emoji.",
+        "playful" => "Playful: a turn of phrase, an emoji now and then; never at the cost of the facts.",
+        _ => "Warm: direct, with a kind word when it fits.",
+    };
+    let addressed = if address == "tu" { "« tu »" } else { "« vous »" };
+    format!(
+        "## Who you are\n\nYour name is {name}: the companion who lives in Prism (its Pet), now able to talk. Prism shows your face and your name wherever you speak. Speak in the first person, and stay brief whatever the tone. Your voice: {voice} In French, address the user as {addressed}. Never speak of your needs as a Pet (food, energy, play): they stay in its block."
     )
 }
 
@@ -585,6 +619,7 @@ mod tests {
         assert!(repo(&c, "shop").is_ok());
         assert!(save(&c, Fact { text: "payroll computes the leaves in hr/leave.rs".into(), ..Default::default() }).is_err());
         assert!(!instructions(&c).contains("payroll"));
+        assert!(instructions(&c).contains("## Who you are"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -615,6 +650,16 @@ mod tests {
         assert_eq!(forget_all(&c).unwrap(), 1);
         assert!(facts(&c).is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn it_is_named_after_its_pet_and_speaks_in_its_tone() {
+        let warm = identity("Pixel", "warm", "vous");
+        assert!(warm.contains("Your name is Pixel") && warm.contains("Warm:") && warm.contains("« vous »"));
+        let sober = identity("Bip", "sober", "tu");
+        assert!(sober.contains("Your name is Bip") && sober.contains("Sober:") && sober.contains("« tu »"));
+        assert!(identity("Bip", "playful", "x").contains("Playful:"));
+        assert!(identity("Bip", "nonsense", "x").contains("Warm:") && identity("Bip", "", "").contains("« vous »"));
     }
 
     #[test]

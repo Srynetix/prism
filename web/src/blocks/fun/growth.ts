@@ -10,8 +10,14 @@ import { t, tn } from '../../i18n.svelte'
  * journal and the snapshot. Its memory (`Growth`) lives with the Pet's, in the layout's prefs.
  */
 
-export type Face = 'happy' | 'sad' | 'sick' | 'sleep' | 'wow' | 'party' | 'tired'
+/** Its faces; `think` and `talk` are the assistant's (a turn at work, a message arriving). */
+export type Face = 'happy' | 'sad' | 'sick' | 'sleep' | 'wow' | 'party' | 'tired' | 'think' | 'talk'
 export type Stage = 'baby' | 'young' | 'grown-up' | 'legend'
+
+/** Its level, from its experience. */
+export const levelOf = (xp: number) => 1 + Math.floor(Math.sqrt(Math.max(0, xp) / 10))
+/** Its stage, from its level. */
+export const stageOf = (level: number): Stage => (level < 3 ? 'baby' : level < 6 ? 'young' : level < 10 ? 'grown-up' : 'legend')
 export type Form = 'reviewer' | 'shipper' | 'fixer' | 'night' | 'architect'
 
 export const FORMS: Record<Form, { label: string; why: string }> = {
