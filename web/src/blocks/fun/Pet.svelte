@@ -18,9 +18,11 @@
   import type { Agent } from '../../types'
   import type { TrailState } from '../trail/trail'
   import Creature from './Creature.svelte'
+  import { assistantOn, openAssistant, toldOf } from '../../assistant.svelte'
+  import { companionFace, moment } from '../../companion.svelte'
   import { errands, type Errand } from './errands'
   import { daypart, season, specials, type Special } from './world'
-  import { count, dueWeeks, FORMS, NEW_GROWTH, pickForm, scores, takeShots, trackGreen, trackSprint, TROPHIES, unlock, writePage, type Face, type Growth, type Shot, type Stage } from './growth'
+  import { count, dueWeeks, FORMS, levelOf, NEW_GROWTH, pickForm, scores, stageOf, takeShots, trackGreen, trackSprint, TROPHIES, unlock, writePage, type Face, type Growth, type Shot, type Stage } from './growth'
 
   /**
    * A virtual companion. Three needs (food, energy, fun, 0 to 100) run down with time, Prism
@@ -40,7 +42,7 @@
    * for you. `place: 'status'`: its status bar item, while no Pet block is shown — a small Pet and
    * a popover of its short row.
    */
-  type Settings = { forms: boolean; trophies: boolean; diary: boolean; friends: boolean; fetch: boolean; seasons: boolean; status_bar: boolean; album: boolean }
+  type Settings = { forms: boolean; trophies: boolean; diary: boolean; friends: boolean; fetch: boolean; seasons: boolean; status_bar: boolean; album: boolean; color?: string }
   let { state: settings, snap, place = 'block' }: BlockProps<Settings> & { place?: 'block' | 'status' } = $props()
   const cfg = $derived({
     forms: settings?.forms ?? true,
@@ -50,6 +52,7 @@
     fetch: settings?.fetch ?? true,
     seasons: settings?.seasons ?? true,
     album: settings?.album ?? true,
+    color: settings?.color?.trim() || undefined,
   })
   onMount(() => {
     if (place !== 'block') return
@@ -135,8 +138,8 @@
     save()
   })
 
-  const level = $derived(1 + Math.floor(Math.sqrt(p.xp / 10)))
-  const stage = $derived<Stage>(level < 3 ? 'baby' : level < 6 ? 'young' : level < 10 ? 'grown-up' : 'legend')
+  const level = $derived(levelOf(p.xp))
+  const stage = $derived<Stage>(stageOf(level))
 
   /* ---------- What it becomes with your work ---------- */
 
@@ -230,8 +233,20 @@
     christmas: t('Merry Christmas! 🎄'),
     'new-year': t('Happy new year! 🎆'),
   }
+  /**
+   * With the assistant on, it is its face and its voice: its bubble says the assistant's last
+   * line (a click opens the thread), its face follows what the assistant does. Its needs stay in
+   * its bars and its cares' answers: they never change the assistant's mood.
+   */
+  const assisted = $derived(assistantOn())
+  const lastLine = $derived(assisted ? toldOf(snap)[0] : undefined)
+  const assistantMood = $derived(assisted ? companionFace(snap, moment, now) : null)
   const mood = $derived.by((): { face: Face; text: string } => {
     if (said && said.until > now) return { face: said.face, text: said.text }
+    if (assistantMood) {
+      if (p.dark) return { face: 'sleep', text: t('Zzz… (light off)') }
+      return { face: assistantMood.face, text: lastLine?.text ?? t('Click here to talk to me.') }
+    }
     if (asleep) return { face: 'sleep', text: p.dark ? t('Zzz… (light off)') : t('Zzz… it is off duty.') }
     const red = snap.pipelines.find((x) => x.status === 'failed')
     if (red) return { face: 'sick', text: t('{target} is red… I feel unwell.', { target: red.target }) }
@@ -408,7 +423,7 @@
 </script>
 
 {#snippet creature()}
-  <Creature bind:el={body} {stage} {form} face={mood.face} {look} {closed} {jumping} {hearts} label={t('{name}: pet it', { name: p.name })} onpoke={stroke} />
+  <Creature bind:el={body} {stage} {form} face={mood.face} {look} {closed} {jumping} {hearts} flag={!!assistantMood?.flag && !(said && said.until > now)} color={cfg.color} label={t('{name}: pet it', { name: p.name })} onpoke={stroke} />
 {/snippet}
 
 {#snippet needs()}
@@ -436,9 +451,9 @@
 <!-- Short: one row, the creature small, what it says, its needs and its cares. -->
 {#snippet shortRow(mini: boolean)}
   <div class="short" class:dark={p.dark}>
-    <div class="mini">{#if mini}{@render creature()}{:else}<Creature {stage} {form} face={mood.face} />{/if}</div>
+    <div class="mini">{#if mini}{@render creature()}{:else}<Creature {stage} {form} face={mood.face} color={cfg.color} />{/if}</div>
     <div class="mid">
-      <p class="line" title={mood.text}>{mood.text}</p>
+      {#if assisted}<button class="line said" title={mood.text} onclick={() => openAssistant(null, 'thread')}>{mood.text}</button>{:else}<p class="line" title={mood.text}>{mood.text}</p>{/if}
       <div class="bars">{@render needs()}</div>
     </div>
     <div class="acts icons">{@render cares(true)}</div>
@@ -518,7 +533,7 @@
     </div>
   {:else}
     <div class="body" class:dark={p.dark}>
-      <p class="bubble">{mood.text}</p>
+      {#if assisted}<button class="bubble said" onclick={() => openAssistant(null, 'thread')} title={t('Its thread')}>{mood.text}</button>{:else}<p class="bubble">{mood.text}</p>{/if}
       {#if cfg.trophies || cfg.friends || cfg.seasons}
         <!-- Its room: each trophy won puts an object in it (the others are faint outlines), its friends sit in it, its window shows the world. -->
         {@const night = cfg.seasons && part === 'night'}
@@ -586,6 +601,9 @@
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px 12px; overflow: auto; transition: background 0.4s; }
   .body.dark { background: color-mix(in srgb, #000 35%, var(--surface)); }
   .bubble { position: relative; margin: 0; max-width: 100%; padding: 5px 10px; border-radius: var(--r12); background: var(--surface-muted); font-size: var(--fs-body); text-align: center; }
+  button.said { border: none; color: var(--text); font: inherit; font-size: var(--fs-body); cursor: pointer; }
+  button.line.said { padding: 0; background: none; text-align: left; }
+  .bubble.said:hover { background: color-mix(in srgb, var(--src-claude) 14%, var(--surface-muted)); }
   .bubble::after { content: ''; position: absolute; left: 50%; bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-top-color: var(--surface-muted); border-bottom: 0; }
   .stage { width: 160px; height: 160px; flex-shrink: 0; }
   .short { display: flex; align-items: center; gap: 10px; padding: 6px 10px; transition: background 0.4s; }

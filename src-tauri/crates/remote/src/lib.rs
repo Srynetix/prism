@@ -700,7 +700,9 @@ impl Remote {
 
     async fn tell(&self, text: &str, assistant: bool) {
         let inner = &self.inner;
-        let wake = relay::Wake { profile: inner.profile.clone(), agent: String::new(), title: String::new(), text: Some(text.to_string()), assistant, at: Utc::now() };
+        // Its pushes carry its name, the Pet's.
+        let title = if assistant { prism_core::assistant::name() } else { String::new() };
+        let wake = relay::Wake { profile: inner.profile.clone(), agent: String::new(), title, text: Some(text.to_string()), assistant, at: Utc::now() };
         if inner.live().relay {
             relay::tell_hub(inner, &wake).await;
         } else {

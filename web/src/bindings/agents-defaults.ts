@@ -19,6 +19,7 @@ export const AGENTS_DEFAULTS: AgentsConfig = {
     "worktree": true
   },
   "assistant": {
+    "address": "vous",
     "batch_minutes": 5,
     "brief_evening": "18:00",
     "brief_morning": "08:45",
@@ -32,7 +33,8 @@ export const AGENTS_DEFAULTS: AgentsConfig = {
       "tickets"
     ],
     "hotkey": "Alt+Space",
-    "quiet_hours": "20:00-08:00"
+    "quiet_hours": "20:00-08:00",
+    "tone": "warm"
   },
   "branch_prefix": "agent/",
   "chat_font_size": 13.5,

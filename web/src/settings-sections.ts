@@ -32,6 +32,7 @@ export const SECTIONS: Section[] = [
   { id: 'routines', label: t('Routines'), table: '[[agents.routines]]' },
   { id: 'mcp-agents', label: t('Agents'), table: 'prism mcp' },
   { id: 'dictation-panel', label: t('Engine and models'), table: '[dictation]' },
+  { id: 'assistant-identity', label: t('Identity'), table: '[agents.assistant]' },
   { id: 'cleanup-usage', label: t('What you use'), table: 'usage.json' },
   ...SCHEMA.map((spec) => ({ id: spec.id, label: spec.label, table: spec.table, spec })),
   { id: 'file', label: t('Config file'), table: 'config.toml' },
@@ -78,9 +79,13 @@ export const OWN_FIELDS: Record<string, FieldSpec[]> = {
     { key: 'aliases', label: t('Aliases'), kind: 'list', syn: t('commands, shortcuts') },
   ],
   notes: [{ key: 'key', label: t('Shortcut'), kind: 'text', syn: t('keyboard shortcut, hotkey, quick notes') }],
+  'assistant-identity': [
+    { key: 'tone', label: t('My voice'), kind: 'select', options: ['sober', 'warm', 'playful'], syn: t('tone, personality, voice, pet, name, colour') },
+    { key: 'address', label: t('In French, I say'), kind: 'select', options: ['tu', 'vous'], syn: t('tu, vous, formal, informal') },
+  ],
 }
 /** Their tables' paths: `[appearance]` is `appearance`. */
-export const OWN_PATHS: Record<string, string[]> = { appearance: ['appearance'], console: ['console'], notes: ['notes'] }
+export const OWN_PATHS: Record<string, string[]> = { appearance: ['appearance'], console: ['console'], notes: ['notes'], 'assistant-identity': ['agents', 'assistant'] }
 
 /** A section's fields: the schema's, or those of a section Settings.svelte draws. */
 export const fieldsOf = (s: Section): FieldSpec[] => s.spec?.fields ?? OWN_FIELDS[s.id] ?? []

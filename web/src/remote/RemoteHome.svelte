@@ -18,6 +18,8 @@
   import { phoneProfiles, switchProfile, type PhoneProfile } from './phone-profiles.svelte'
   import { socketState } from './socket.svelte'
   import { assistantEnabled, proposalsOf, toldOf, unreadOf } from '../assistant.svelte'
+  import { lookOf } from '../companion.svelte'
+  import Companion from '../components/assistant/Companion.svelte'
 
   /**
    * The remote's home: what waits for you, at a glance. First the agents waiting for an answer (a
@@ -107,11 +109,11 @@
 </section>
 
 {#if said || cards}
-  <p class="sect">{t('Assistant')}{cards ? ` · ${tn(cards, '{n} card to validate', '{n} cards to validate')}` : ''}</p>
+  <p class="sect">{lookOf(snap).name}{cards ? ` · ${tn(cards, '{n} card to validate', '{n} cards to validate')}` : ''}</p>
   <ul class="card">
     <li>
       <button onclick={() => go('assistant')}>
-        <span class="ico said" class:fresh={fresh > 0}><Icon name="sparkles" /></span>
+        <span class="ico said" class:fresh={fresh > 0}><Companion {snap} size={28} /></span>
         <span class="txt"><b>{said?.text ?? t('A card waits for your click')}</b>{#if said}<small>{[said.source, ago(said.at)].filter(Boolean).join(' · ')}{fresh > 1 ? ` · ${tn(fresh - 1, '{n} other unread', '{n} others unread')}` : ''}</small>{/if}</span>
         <Icon name="next" />
       </button>

@@ -217,6 +217,13 @@ pub struct AssistantConfig {
     /// The computer's global shortcut that opens its floating window over any app (`Alt+Space`,
     /// `CmdOrCtrl+Shift+K`…). Empty: none; `prism ask` opens it too, for a key bound elsewhere.
     pub hotkey: String,
+    /// Its voice, written in its role: `sober` (facts, few words), `warm` (direct, a kind word) or
+    /// `playful` (turns of phrase, an emoji now and then).
+    #[cfg_attr(feature = "ts", ts(type = "'sober' | 'warm' | 'playful'"))]
+    pub tone: String,
+    /// How it addresses you in French: `tu` or `vous`.
+    #[cfg_attr(feature = "ts", ts(type = "'tu' | 'vous'"))]
+    pub address: String,
 }
 
 impl Default for AssistantConfig {
@@ -235,6 +242,8 @@ impl Default for AssistantConfig {
             brief_morning: "08:45".into(),
             brief_evening: "18:00".into(),
             hotkey: "Alt+Space".into(),
+            tone: "warm".into(),
+            address: "vous".into(),
         }
     }
 }

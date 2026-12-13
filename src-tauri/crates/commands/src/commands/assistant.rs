@@ -73,6 +73,31 @@ pub fn publish_thread(state: &AppState, thread: &thread::Thread) {
     });
 }
 
+/// The Pet's name, from its state (`pet.json`): the assistant's. Changed or not.
+pub fn pet_named(pet: &serde_json::Value) -> bool {
+    core::set_name(pet.get("name").and_then(|n| n.as_str()).unwrap_or_default())
+}
+
+/// Its folder written again (its role carries its name), the config read again.
+pub fn refresh() {
+    if let Ok(cfg) = config() {
+        crate::mcp::assistant::refresh_home(&cfg);
+    }
+}
+
+/// Its first meeting done: it introduced itself, and its name, colour, voice and briefs were
+/// chosen (each written where it lives: the Pet's state, `[pet]`, `[agents.assistant]`).
+#[prism_macros::command]
+pub async fn assistant_met(state: State<'_, AppState>) -> Cmd {
+    let cfg = config()?;
+    let _one = SAYING.lock().await;
+    let mut th = thread::load(&cfg);
+    th.met.get_or_insert_with(chrono::Utc::now);
+    thread::save(&cfg, &th)?;
+    publish_thread(&state, &th);
+    Ok(())
+}
+
 /// The thread at launch, as `thread.json` has it, and what it told, as `told.json` has it.
 pub fn load_thread(state: &AppState) {
     if let Ok(cfg) = config() {

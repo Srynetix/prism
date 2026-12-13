@@ -6,4 +6,8 @@ import type { ThreadSide } from "./ThreadSide";
  * The thread as `thread.json` keeps it and the window shows it: its sessions, oldest first, the
  * last one current; its side threads, oldest first.
  */
-export type Thread = { sessions: Array<ThreadSession>, sides: Array<ThreadSide>, };
+export type Thread = { sessions: Array<ThreadSession>, sides: Array<ThreadSide>, 
+/**
+ * When it introduced itself (its first meeting: name, colour, tone, briefs chosen).
+ */
+met?: string, };

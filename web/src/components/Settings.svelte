@@ -16,6 +16,7 @@
   import StateMark, { pageState } from './settings/StateMark.svelte'
   import { currentZoom, setZoom, ZOOMS, zoomLabel } from '../zoom.svelte'
   import DictationSettings from './settings/DictationSettings.svelte'
+  import AssistantIdentity from './assistant/AssistantIdentity.svelte'
   import McpSettings from './settings/McpSettings.svelte'
   import { configurePrism } from '../prism-agent'
   import RemoteDevices from './settings/RemoteDevices.svelte'
@@ -706,6 +707,9 @@
       <RoutinesSettings />
     {:else if s.id === 'mcp-agents'}
       <McpSettings />
+    {:else if s.id === 'assistant-identity'}
+      <!-- Who the assistant is: the Pet's name and colour, its voice, « tu » or « vous », with a preview. -->
+      <div class="card"><AssistantIdentity mode="settings" /></div>
     {:else if s.id === 'dictation-panel'}
       <DictationSettings />
     {:else if s.id === 'cleanup-usage'}
