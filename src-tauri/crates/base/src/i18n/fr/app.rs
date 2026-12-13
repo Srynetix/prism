@@ -151,6 +151,11 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ask something", "demandez quelque chose"),
     ("Main thread", "Fil principal"),
     ("A card waits for your click: {title}", "Une carte attend votre clic : {title}"),
+    ("failed: {error}", "échec : {error}"),
+    ("standing order #{id}", "consigne n° {id}"),
+    ("pipeline {id} retried", "pipeline {id} relancé"),
+    ("agent {id} launched", "agent {id} lancé"),
+    ("its thread woken", "son fil réveillé"),
     ("The assistant's shortcut {key} could not be taken ({error}): `prism ask` opens its window too, bound to a key of your desktop.", "Le raccourci de l’assistant {key} n’a pas pu être pris ({error}) : `prism ask` ouvre aussi sa fenêtre, à lier à une touche de votre bureau."),
     // A container's files (commands/infra.rs).
     ("from a phone, only the files of a pod the Pods or Environments block shows", "depuis un téléphone, seuls les fichiers d’un pod que montrent les blocs Pods ou Environnements"),

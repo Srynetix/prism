@@ -158,11 +158,12 @@ pub fn handoff(reason: Rotation, previous: &[Exchange<'_>], text: &str) -> Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::TimeZone;
 
-    fn agent(state: AgentState, used: u64, size: Option<u64>) -> Agent {
+    /// An agent of the assistant, for the tests.
+    pub(crate) fn agent(state: AgentState, used: u64, size: Option<u64>) -> Agent {
         use crate::state::SessionStatus;
         Agent {
             id: "a1".into(),
