@@ -12,7 +12,7 @@ use std::sync::{
 
 use anyhow::{bail, ensure, Context, Result};
 use chrono::Utc;
-use prism_core::assistant::{self as core, told, AssistantProposal, Fact, FactKind, ProposalAction};
+use prism_core::assistant::{self as core, standing, told, AssistantProposal, Fact, FactKind, ProposalAction};
 use prism_core::config::Config;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
@@ -245,6 +245,16 @@ pub async fn handle(ask: Ask<'_>, method: &str, params: Value) -> Result<Value> 
             let p = proposal(&ask, ProposalAction::Memory, None, String::new(), text, s("why"));
             propose(&ask, AssistantProposal { fact_kind: Some(kind), ..p }).await
         }
+        "assistant_standing" => {
+            let all = standing::load(cfg);
+            Ok(json!({ "orders": all.orders.iter().map(|o| json!({ "id": o.id, "title": o.spec.title, "trigger": o.spec.trigger, "action": o.spec.action, "end": o.spec.end, "paused": o.paused, "runs": o.runs, "last_run": o.last_run, "last_note": o.last_note, "ended": o.ended })).collect::<Vec<_>>() }))
+        }
+        "assistant_propose_standing" => {
+            let spec = standing_spec(cfg, &params)?;
+            standing::check(cfg, &spec)?;
+            let p = proposal(&ask, ProposalAction::Standing, None, spec.title.clone(), String::new(), s("why"));
+            propose(&ask, AssistantProposal { standing: Some(spec), ..p }).await
+        }
         other => bail!("no method {other}"),
     }
 }
@@ -303,8 +313,47 @@ fn agents(cfg: &Config, snap: &prism_core::state::Snapshot) -> Value {
     json!({ "agents": list })
 }
 
+/// A standing order as `assistant_propose_standing` gives it: `trigger` and `end` as kept, `action`
+/// simpler for a launch (`repo`, `prompt`, `title`, `kind`: always a new worktree).
+fn standing_spec(cfg: &Config, params: &Value) -> Result<standing::Spec> {
+    let title = params.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).context("title")?.to_string();
+    let trigger: standing::Trigger = serde_json::from_value(params.get("trigger").cloned().context("trigger")?).context("trigger: mr_merged, pipeline_failed, agent_done or schedule")?;
+    let end: standing::End = params.get("end").cloned().map(serde_json::from_value).transpose().context("end: times, until")?.unwrap_or_default();
+    let a = params.get("action").context("action")?;
+    let field = |k: &str| a.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let action = match field("kind").as_deref() {
+        Some("tell") => standing::Action::Tell { text: field("text").context("action.text")? },
+        Some("ask") => standing::Action::Ask { text: field("text").context("action.text")? },
+        Some("retry_pipeline") => standing::Action::RetryPipeline,
+        Some("launch") => {
+            let repo = core::repo(cfg, &field("repo").context("action.repo")?)?.name.clone();
+            let prompt = field("prompt").context("action.prompt")?;
+            let name = field("title").unwrap_or_else(|| title.clone());
+            let category = field("agent_kind").and_then(|k| cfg.agents.kinds.iter().find(|x| x.name.eq_ignore_ascii_case(&k) || x.name.to_lowercase().starts_with(&k.to_lowercase())).map(|x| x.name.clone()));
+            standing::Action::Launch {
+                launch: Box::new(prism_core::state::LaunchSpec {
+                    title: name.clone(),
+                    prompt: Some(prompt),
+                    worktree: Some(prism_core::state::WorktreeRequest { repo: Some(repo), name: Some(name), branch: None, base: field("base"), also: Vec::new() }),
+                    category,
+                    ..Default::default()
+                }),
+            }
+        }
+        Some(other) => bail!("action.kind: tell, ask, retry_pipeline or launch, not {other} (merging, pushing, deleting, deploying or writing in a tracker stay cards)"),
+        None => bail!("action.kind"),
+    };
+    Ok(standing::Spec { title, trigger, action, end })
+}
+
+/// The standing order a card proposes, still waiting for its click: the window accepts this one,
+/// never one it would send.
+pub fn standing_of(id: u64) -> Option<standing::Spec> {
+    PENDING.lock().unwrap().iter().find(|p| p.view.id == id && p.answered.is_none()).and_then(|p| p.view.standing.clone())
+}
+
 fn proposal(ask: &Ask<'_>, action: ProposalAction, repo: Option<String>, title: String, text: String, why: Option<String>) -> AssistantProposal {
-    AssistantProposal { id: NEXT.fetch_add(1, Ordering::SeqCst), action, agent: ask.agent.clone(), at: Utc::now(), repo, title, text, ticket_type: None, launch: None, ticket: None, source: None, fact_kind: None, why: why.unwrap_or_default() }
+    AssistantProposal { id: NEXT.fetch_add(1, Ordering::SeqCst), action, agent: ask.agent.clone(), at: Utc::now(), repo, title, text, ticket_type: None, launch: None, ticket: None, source: None, fact_kind: None, standing: None, why: why.unwrap_or_default() }
 }
 
 async fn propose(ask: &Ask<'_>, p: AssistantProposal) -> Result<Value> {
@@ -436,6 +485,14 @@ pub fn tools() -> Value {
         { "name": "assistant_propose_note", "title": "Propose a note", "description": format!("Proposes a note in Prism's notes. {waits}"), "inputSchema": obj(json!({ "text": { "type": "string" }, "title": { "type": "string" }, "repo": { "type": "string" }, "why": { "type": "string" } }), &["text"]), "annotations": proposes },
         { "name": "assistant_propose_repo", "title": "Propose to add a repository", "description": format!("Proposes to add a repository Prism does not know: an existing folder, a clone (a forge project or URL) or a new project, as Settings › Code › Repositories does. Nothing is cloned without the click. Once added, carry on with the request. {waits}"), "inputSchema": obj(json!({ "source": { "type": "string", "description": "A folder (~/code/billing), a forge project (acme/billing) or a clone URL" }, "name": { "type": "string" }, "description": { "type": "string", "description": "What it is, in a sentence" }, "why": { "type": "string" } }), &["source"]), "annotations": proposes },
         { "name": "assistant_propose_memory", "title": "Propose to remember", "description": format!("Proposes to remember a fact learnt by asking the user (« the back is the server/ folder of shop »): the user keeps it, changes it or says no. {waits}"), "inputSchema": obj(json!({ "text": { "type": "string" }, "kind": { "type": "string", "enum": ["project", "convention", "decision", "you"] }, "why": { "type": "string" } }), &["text"]), "annotations": proposes },
+        { "name": "assistant_propose_standing", "title": "Propose a standing order", "description": format!("Proposes a responsibility the user gives you once (« tell me when !12 is merged », « retry the pipeline if it breaks on a flaky test », « when that agent is done, launch its review », « every Monday, the sprint's state »): accepted, Prism runs it on its own each time its trigger holds — it evaluates the trigger, not you — until its end, and notes each run. Only what can be undone: `tell` (a line, to see), `retry_pipeline` (with a pipeline_failed trigger), `launch` (an agent in a new worktree), `ask` (wakes your thread with these words). Merging, pushing, deleting, deploying, writing in a tracker stay cards. Give an end for what repeats (`times`, `until`). {waits}"), "inputSchema": obj(json!({
+            "title": { "type": "string", "description": "One line for the user (« Retry !142's pipeline on a flaky unit test, 3 times at most »)" },
+            "trigger": { "type": "object", "description": "{kind: mr_merged, repo?, iid} | {kind: pipeline_failed, repo?, iid? (an open MR's) | branch?, jobs?: [names a failed job holds]} | {kind: agent_done, agent: id} | {kind: schedule, time: HH:MM local, days?: [1 Monday … 7 Sunday]}" },
+            "action": { "type": "object", "description": "{kind: tell, text} | {kind: ask, text} | {kind: retry_pipeline} | {kind: launch, repo, prompt, title?, agent_kind? (Review, Implement…), base?}" },
+            "end": { "type": "object", "description": "{times?: n, until?: RFC 3339}; a merge or an agent done ends with its one run" },
+            "why": { "type": "string" }
+        }), &["title", "trigger", "action"]), "annotations": proposes },
+        { "name": "assistant_standing", "title": "Your standing orders", "description": "The standing orders you hold: trigger, action, end, runs, the last one, paused or ended.", "inputSchema": obj(json!({}), &[]), "annotations": read },
         { "name": "assistant_tell", "title": "Tell the user", "description": "Says one line to the user on your own — after Prism's events, at the end of a brief — with its source: it enters the thread, the phone's Home and, at its level, a push. `notice` when it is worth a look now (a review asked of them, their pipeline broken, an agent waiting for them), else `info`. Never for an answer to their own words, never twice the same thing.", "inputSchema": obj(json!({ "text": { "type": "string", "description": "One short line (« Your MR is approved, it can be merged. »)" }, "level": { "type": "string", "enum": ["info", "notice"] }, "source": { "type": "string", "description": "Where it comes from (« MR !142 · shop »)" } }), &["text"]), "annotations": proposes },
         { "name": "assistant_wait", "title": "Wait for a click", "description": "Keeps waiting for the user's answer to a proposal whose call returned status waiting.", "inputSchema": obj(json!({ "id": { "type": "integer" } }), &["id"]), "annotations": read },
     ])

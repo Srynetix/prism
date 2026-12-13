@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, RepoConfig};
 
 pub mod events;
+pub mod standing;
 pub mod thread;
 pub mod told;
 
@@ -452,6 +453,8 @@ pub struct AssistantState {
     pub held: u32,
     /// What it told on its own (`assistant_tell`), and up to when the user read it.
     pub told: told::Told,
+    /// Its standing orders: those that act, paused or ended a while.
+    pub standing: Vec<standing::Order>,
 }
 
 /// Its dot, in Prism's status bar and on the menu bar's icon: what it has for you, the most
@@ -511,6 +514,8 @@ pub enum ProposalAction {
     Repo,
     /// Remembers a fact.
     Memory,
+    /// Takes a standing order: its trigger, its action, its end.
+    Standing,
 }
 
 /// A proposal of the assistant, waiting for the user's click in its Chat.
@@ -552,6 +557,10 @@ pub struct AssistantProposal {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fact_kind: Option<FactKind>,
+    /// A standing order to take.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standing: Option<standing::Spec>,
     /// Why, in the assistant's words.
     pub why: String,
 }
@@ -675,7 +684,7 @@ mod tests {
         assert_eq!(a.last_line(), Some("MR !142 merged"));
         a.told.read(Utc::now() + chrono::Duration::seconds(1));
         assert_eq!(a.dot(false), Dot::Off, "read, it goes out");
-        a.proposals.push(AssistantProposal { id: 1, action: ProposalAction::Ticket, agent: None, at: Utc::now(), repo: None, title: "t".into(), text: String::new(), ticket_type: None, launch: None, ticket: None, source: None, fact_kind: None, why: String::new() });
+        a.proposals.push(AssistantProposal { id: 1, action: ProposalAction::Ticket, agent: None, at: Utc::now(), repo: None, title: "t".into(), text: String::new(), ticket_type: None, launch: None, ticket: None, source: None, fact_kind: None, standing: None, why: String::new() });
         assert_eq!(a.dot(true), Dot::Card, "a card first of all");
     }
 }

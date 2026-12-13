@@ -3,7 +3,7 @@
 //! emptied from the Assistant panel.
 
 use super::*;
-use prism_core::assistant::{self as core, events, thread, told, Fact};
+use prism_core::assistant::{self as core, events, standing, thread, told, Fact};
 
 fn config() -> anyhow::Result<crate::config::Config> {
     crate::config::load(&crate::config_path())
@@ -398,4 +398,157 @@ pub async fn assistant_open(state: State<'_, AppState>, with: String) -> Cmd {
     std::fs::create_dir_all(&dir).map_err(anyhow::Error::from)?;
     let apps = state.hub.subscribe().borrow().open_with.clone();
     super::system::open_folder(&dir.display().to_string(), &with, apps).await
+}
+
+/* ---------- Its standing orders (`standing`) ---------- */
+
+/// One change of `standing.json` at a time: the cards, the panel, the watch.
+static STANDING: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+/// How often the orders are read again on their own (a schedule's time).
+const STANDING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn publish_standing(state: &AppState, all: &standing::Standing) {
+    state.hub.update(|s| {
+        let changed = s.assistant.standing != all.orders;
+        s.assistant.standing = all.orders.clone();
+        changed
+    });
+}
+
+/// The standing order a card proposes, accepted: kept as the card has it (the window names it,
+/// it does not send it), and the assistant told. Its id.
+#[prism_macros::command]
+pub async fn assistant_standing_add(state: State<'_, AppState>, proposal: u64) -> Cmd<u64> {
+    let cfg = config()?;
+    let spec = crate::mcp::assistant::standing_of(proposal).ok_or_else(|| anyhow::anyhow!("no such standing order waiting for a click"))?;
+    standing::check(&cfg, &spec)?;
+    let id = {
+        let _one = STANDING.lock().await;
+        let mut all = standing::load(&cfg);
+        let id = all.add(spec, chrono::Utc::now());
+        standing::save(&cfg, &all)?;
+        publish_standing(&state, &all);
+        id
+    };
+    crate::mcp::assistant::answer(&state, proposal, "taken", serde_json::json!({ "standing": id }))?;
+    Ok(id)
+}
+
+/// A standing order paused or taken up again.
+#[prism_macros::command]
+pub async fn assistant_standing_pause(state: State<'_, AppState>, id: u64, paused: bool) -> Cmd {
+    let cfg = config()?;
+    let _one = STANDING.lock().await;
+    let mut all = standing::load(&cfg);
+    all.get_mut(id).ok_or_else(|| anyhow::anyhow!("no standing order #{id}"))?.paused = paused;
+    standing::save(&cfg, &all)?;
+    publish_standing(&state, &all);
+    Ok(())
+}
+
+/// A standing order deleted.
+#[prism_macros::command]
+pub async fn assistant_standing_remove(state: State<'_, AppState>, id: u64) -> Cmd {
+    let cfg = config()?;
+    let _one = STANDING.lock().await;
+    let mut all = standing::load(&cfg);
+    all.orders.retain(|o| o.id != id);
+    standing::save(&cfg, &all)?;
+    publish_standing(&state, &all);
+    Ok(())
+}
+
+/// The orders at launch, as `standing.json` has them.
+pub fn load_standing(state: &AppState) {
+    if let Ok(cfg) = config() {
+        publish_standing(state, &standing::load(&cfg));
+    }
+}
+
+/// Runs the standing orders: their triggers read on each change of the snapshot (and every 30 s
+/// for a schedule), each firing acted on once, counted, and noted as a line the assistant told
+/// (« Pipeline retried (2/3) · order #4 »). Nothing while the assistant is off.
+pub async fn standing_watch(state: std::sync::Arc<AppState>) {
+    let mut rx = state.hub.subscribe();
+    loop {
+        tokio::select! {
+            changed = rx.changed() => if changed.is_err() { return },
+            _ = tokio::time::sleep(STANDING_EVERY) => {}
+        }
+        tokio::time::sleep(WATCH_GAP).await;
+        let Ok(cfg) = config() else { continue };
+        if !cfg.agents.assistant.enabled {
+            continue;
+        }
+        let now = chrono::Utc::now();
+        let _one = STANDING.lock().await;
+        let mut all = standing::load(&cfg);
+        let (firings, mut changed) = {
+            let s = rx.borrow_and_update();
+            all.scan(&s, now)
+        };
+        changed |= all.prune(now);
+        for f in &firings {
+            let Some(order) = all.orders.iter().find(|o| o.id == f.order).cloned() else { continue };
+            let note = match run_order(&state, &cfg, &order, f).await {
+                Ok(note) => note,
+                Err(e) => {
+                    tracing::warn!("assistant: standing order #{} failed: {e:#}", order.id);
+                    prism_base::tr!("failed: {error}", error = format!("{e:#}"))
+                }
+            };
+            all.ran(f, note.clone(), now);
+            changed = true;
+            let count = order.spec.end.times.map_or_else(|| format!("{}", order.runs + 1), |n| format!("{}/{n}", order.runs + 1));
+            let line = told::Line {
+                at: now,
+                text: format!("{} ({count}) · {note}", order.spec.title),
+                level: if matches!(order.spec.action, standing::Action::Tell { .. }) { told::Level::Notice } else { told::Level::Info },
+                source: Some(prism_base::tr!("standing order #{id}", id = order.id)),
+                agent: None,
+            };
+            if let Err(e) = tell(&state, &cfg, line).await {
+                tracing::warn!("assistant: standing order #{} not noted: {e:#}", order.id);
+            }
+        }
+        if changed {
+            if let Err(e) = standing::save(&cfg, &all) {
+                tracing::warn!("assistant: standing.json not written: {e:#}");
+            }
+            publish_standing(&state, &all);
+        }
+    }
+}
+
+/// One run of an order: what it did, in a few words.
+async fn run_order(state: &AppState, cfg: &crate::config::Config, order: &standing::Order, f: &standing::Firing) -> anyhow::Result<String> {
+    use standing::Action;
+    match &order.spec.action {
+        Action::Tell { text } => Ok(text.clone()),
+        Action::RetryPipeline => {
+            let id = f.pipeline.ok_or_else(|| anyhow::anyhow!("no pipeline to retry"))?;
+            state.forge().retry_pipeline(&state.hub, id).await?;
+            Ok(prism_base::tr!("pipeline {id} retried", id = id))
+        }
+        Action::Launch { launch } => {
+            // A new worktree each run: named after the order and its run.
+            let mut spec = (**launch).clone();
+            if let Some(w) = spec.worktree.as_mut() {
+                let base = w.name.clone().unwrap_or_else(|| order.spec.title.clone());
+                w.name = Some(format!("{base} {}", order.runs + 1));
+            } else {
+                anyhow::bail!("launch: no worktree");
+            }
+            spec.from = Some(format!("standing order #{}", order.id));
+            let mut launch: crate::agents::Launch = spec.into();
+            launch.cwd = None;
+            let id = state.agents.spawn(launch).await?;
+            Ok(prism_base::tr!("agent {id} launched", id = id))
+        }
+        Action::Ask { text } => {
+            let prompt = format!("<system-reminder>\nPrism: your standing order #{} « {} » was set off ({}). Do what it asks:\n</system-reminder>\n{text}", order.id, order.spec.title, f.what);
+            say(state, cfg, &prompt).await?;
+            Ok(prism_base::tr!("its thread woken"))
+        }
+    }
 }

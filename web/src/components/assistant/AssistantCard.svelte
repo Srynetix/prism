@@ -14,6 +14,7 @@
   import { repoAdd } from '../../clones.svelte'
   import { answerProposal, awaitRepo, factKindLabel, saveFact } from '../../assistant.svelte'
   import { cheer } from '../../companion.svelte'
+  import { actionText, endText, triggerText } from '../../standing'
   import { askWindow, hasCore, invoke, isDesktop } from '../../bridge'
   import type { AssistantProposal } from '../../bindings/AssistantProposal'
   import type { ConversationTool } from '../../bindings/ConversationTool'
@@ -41,7 +42,7 @@
   let fact = $state('')
   let promptOpen = $state(false)
 
-  type Outcome = { status: string; key?: string; url?: string; agent?: string; repo?: string; title?: string; fact?: string; reason?: string }
+  type Outcome = { status: string; key?: string; url?: string; agent?: string; repo?: string; title?: string; fact?: string; reason?: string; standing?: number }
   const outcome = $derived.by((): Outcome | null => {
     if (!call.output) return null
     try {
@@ -52,7 +53,7 @@
     }
   })
 
-  const HEAD: Record<string, string> = { ticket: t('New ticket'), launch: t('Launch an agent'), note: t('New note'), repo: t('Add the repository'), memory: t('Remember?') }
+  const HEAD: Record<string, string> = { ticket: t('New ticket'), launch: t('Launch an agent'), note: t('New note'), repo: t('Add the repository'), memory: t('Remember?'), standing: t('A standing order') }
   const boards = $derived(ticketBoards())
   const board = $derived(boards[0])
   const lane = $derived(defaultLane(board, conventions().pick_statuses ?? []))
@@ -143,6 +144,13 @@
       editing = false
     })
 
+  // ---- Standing order: the server keeps it as proposed; the card only names it. ----
+  const take = () =>
+    act(async () => {
+      cheer()
+      await invoke<number>('assistant_standing_add', { proposal: proposal!.id })
+    })
+
   const dismiss = () =>
     act(async () => {
       await tell('dismissed', reason.trim() ? { reason: reason.trim() } : {})
@@ -158,6 +166,7 @@
       case 'launched': return { icon: 'claude', text: t('Agent launched · {title}', { title: o.title ?? call.what ?? '' }) }
       case 'added': return { icon: 'folder', text: t('Repository added · {repo}', { repo: o.repo ?? call.what ?? '' }) }
       case 'written': return { icon: 'edit', text: t('Note written') }
+      case 'taken': return { icon: 'sparkles', text: t('Standing order taken · #{id}', { id: o.standing ?? '' }) }
       case 'remembered': return { icon: 'sparkles', text: t('Remembered: {fact}', { fact: o.fact ?? call.what ?? '' }) }
       case 'dismissed': return { icon: 'close', text: o.reason ? t('Dismissed: {reason}', { reason: o.reason }) : t('Dismissed') }
       case 'dropped': return { icon: 'close', text: t('No answer: its conversation ended') }
@@ -204,6 +213,15 @@
           <dt>{t('Source')}</dt><dd class="mono">{p.source}</dd>
           {#if p.text}<dt>{t('What it is')}</dt><dd>{p.text}</dd>{/if}
         </dl>
+      {:else if p.action === 'standing' && p.standing}
+        {@const o = p.standing}
+        <div class="ttl">{o.title}</div>
+        <dl class="kv">
+          <dt>{t('When')}</dt><dd>{triggerText(o.trigger)}</dd>
+          <dt>{t('It will')}</dt><dd>{actionText(o.action)}</dd>
+          <dt>{t('Until')}</dt><dd>{endText(o.end, o.trigger)}</dd>
+        </dl>
+        <p class="why">{t('Accepted, it acts on its own each time, without asking again; each run is noted. Pause or delete it in the Orders tab.')}</p>
       {:else if p.action === 'memory'}
         {#if editing}
           <!-- svelte-ignore a11y_autofocus -->
@@ -234,6 +252,8 @@
           {#if !floating}<button class="btn sm" onclick={inLauncher} disabled={busy}>{t('Open in the launcher…')}</button>{/if}
         {:else if p.action === 'note'}
           <button class="btn sm primary" onclick={write} disabled={busy}>{t('Write the note')}</button>
+        {:else if p.action === 'standing'}
+          <button class="btn sm primary" onclick={take} disabled={busy}>{t('Accept the order')}</button>
         {:else if p.action === 'repo' && floating}
           <button class="btn sm primary" onclick={() => void invoke('ask_thread')}>{t('Open the thread')}</button>
         {:else if p.action === 'repo'}

@@ -4,6 +4,7 @@
   import AssistantQuiet from '../components/assistant/AssistantQuiet.svelte'
   import Companion from '../components/assistant/Companion.svelte'
   import Creature from '../blocks/fun/Creature.svelte'
+  import AssistantOrders from '../components/assistant/AssistantOrders.svelte'
   import { colorOf, lookOf } from '../companion.svelte'
   import { t, tn } from '../i18n.svelte'
   import { ago } from '../time'
@@ -21,13 +22,14 @@
    */
   let { snap, acts }: { snap: Snapshot; acts: boolean } = $props()
 
-  type Tab = 'thread' | 'said' | 'sides'
+  type Tab = 'thread' | 'said' | 'sides' | 'orders'
   let tab = $state<Tab>('thread')
 
   const th = $derived(threadOf(snap))
   const cur = $derived(currentSession(snap))
   const told = $derived(toldOf(snap))
   const look = $derived(lookOf(snap))
+  const orders = $derived(snap.assistant?.standing ?? [])
   const fresh = $derived(unreadOf(snap))
   const cards = $derived(proposalsOf(snap).length)
   const sides = $derived([...th.sides].reverse())
@@ -66,6 +68,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'thread'} class:on={tab === 'thread'} onclick={() => (tab = 'thread')}>{t('Thread')}{#if cards}<b class="n">{cards}</b>{/if}</button>
       <button role="tab" aria-selected={tab === 'said'} class:on={tab === 'said'} onclick={() => (tab = 'said')}>{t('Said')}{#if fresh.length}<b class="n">{fresh.length}</b>{/if}</button>
+      {#if orders.length}<button role="tab" aria-selected={tab === 'orders'} class:on={tab === 'orders'} onclick={() => (tab = 'orders')}>{t('Orders')}</button>{/if}
       {#if sides.length}<button role="tab" aria-selected={tab === 'sides'} class:on={tab === 'sides'} onclick={() => (tab = 'sides')}>{t('Side threads')}</button>{/if}
     </div>
     <span class="grow"></span>
@@ -83,6 +86,8 @@
         <p class="none">{t('Nothing said on its own yet: it speaks when Prism’s events deserve it, and twice a day for its briefs.')}</p>
       {/each}
     </div>
+  {:else if tab === 'orders'}
+    <div class="list"><AssistantOrders {snap} {acts} /></div>
   {:else if tab === 'sides'}
     <div class="list">
       {#each sides as x (x.agent)}

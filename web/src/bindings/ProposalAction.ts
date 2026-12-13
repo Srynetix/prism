@@ -3,4 +3,4 @@
 /**
  * What a proposal of the assistant does once applied.
  */
-export type ProposalAction = "ticket" | "launch" | "note" | "repo" | "memory";
+export type ProposalAction = "ticket" | "launch" | "note" | "repo" | "memory" | "standing";
