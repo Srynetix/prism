@@ -27,10 +27,11 @@ done
 
 # Closing a window does not quit Prism (menu bar): quit for good. The Apple event reaches one
 # Prism at a time, so it is sent until none is left; one that does not answer gets SIGTERM.
-# Only the apps themselves: the executable alone or with --profile. Not every process whose
-# command line names it: a tmux server and its agents carry `…/prism hook` (Codex's hooks on its
-# command line), and they must outlive Prism.
-running() { ps -axo pid=,args= | awk '$2 ~ /Prism\.app\/Contents\/MacOS\/prism$/ && ($3 == "" || $3 == "--profile") { print $1 }'; }
+# Only the apps themselves: the executable alone or with `--profile <id>`, nothing after. Not every
+# process whose command line names it: a tmux server and its agents carry `…/prism hook` (Codex's
+# hooks on its command line), and an agent's `prism --profile <id> mcp` (its MCP server, which
+# reconnects to the new Prism by itself); they must outlive Prism.
+running() { ps -axo pid=,args= | awk '$2 ~ /Prism\.app\/Contents\/MacOS\/prism$/ && ($3 == "" || ($3 == "--profile" && $5 == "")) { print $1 }'; }
 for _ in $(seq 1 15); do
   [ -z "$(running)" ] && break
   osascript -e 'tell application "Prism" to quit' 2>/dev/null || true
