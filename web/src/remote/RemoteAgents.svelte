@@ -289,7 +289,7 @@
   .plan :global(.u .bar7) { height: 10px; }
   .plan :global(.u .labels span) { font-size: var(--fs-micro); }
   .new { display: flex; gap: 8px; align-items: flex-end; padding: 4px 14px 6px; }
-  .new textarea { flex: 1; field-sizing: content; min-height: 38px; max-height: 140px; resize: none; padding: 9px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-body); }
+  .new textarea { flex: 1; field-sizing: content; min-height: 38px; max-height: 140px; resize: none; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r8); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-body); }
   .new .btn { height: 38px; padding: 0 16px; border-color: var(--accent); border-radius: 999px; font-size: var(--fs-body); }
   .grp { margin: 0; padding: 14px 14px 6px; color: var(--text-muted); font-size: var(--fs-micro); letter-spacing: 0.05em; text-transform: uppercase; }
   .grp.warn { color: var(--warn); }

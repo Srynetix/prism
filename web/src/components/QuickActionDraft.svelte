@@ -119,7 +119,7 @@
   :global(.qa.phone) b { font-size: var(--fs-head); }
   :global(.qa.phone) .body { padding: 4px 16px 16px; gap: 12px; font-size: var(--fs-title); }
   :global(.qa.phone) .f { grid-template-columns: 1fr; gap: 6px; }
-  :global(.qa.phone) :is(input:not([type='checkbox']), select, textarea) { min-height: 42px; padding: 8px 12px; border-radius: var(--r12); font-size: var(--fs-head); }
+  :global(.qa.phone) :is(input:not([type='checkbox']), select, textarea) { min-height: 42px; padding: 8px 12px; border-radius: var(--r8); font-size: var(--fs-head); }
   :global(.qa.phone) .seg > button { min-height: 38px; padding: 0 14px; font-size: var(--fs-body); }
   :global(.qa.phone) footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
   :global(.qa.phone) footer .grow { display: none; }

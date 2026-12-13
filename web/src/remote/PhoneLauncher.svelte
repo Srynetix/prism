@@ -499,7 +499,7 @@
   .origin { padding: 2px 8px; border-radius: var(--r10); background: var(--surface-muted); color: var(--info); font: 12px var(--mono); }
   .grow { flex: 1; min-width: 0; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 16px; padding: 4px 16px 16px; font-size: var(--fs-title); }
-  .prompt { border: 1px solid var(--border); border-radius: var(--r14); background: var(--surface); }
+  .prompt { border: 1px solid var(--border); border-radius: var(--r8); background: var(--surface); }
   .prompt:focus-within { border-color: var(--accent); }
   .prompt textarea { display: block; width: 100%; min-height: 84px; max-height: 40dvh; field-sizing: content; resize: none; padding: 12px 14px 4px; border: none; background: none; color: var(--text); font: inherit; font-size: var(--fs-head); line-height: 1.4; outline: none; }
   .tools { display: flex; align-items: center; gap: 4px; padding: 2px 6px 6px; color: var(--text-muted); }
@@ -540,7 +540,7 @@
   .step .sh { display: flex; align-items: center; gap: 8px; font-size: var(--fs-body); }
   .step .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-muted); font-size: var(--fs-tag); }
   .step .sh .btn { font-size: var(--fs-big); }
-  .step select, .step input { min-height: 40px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r9); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-head); }
+  .step select, .step input { min-height: 40px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r8); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-head); }
   .scroll .err { margin: 0; }
   footer { display: flex; gap: 10px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
   footer .btn { height: 54px; border-radius: var(--r14); }

@@ -147,6 +147,6 @@
   .blank { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; color: var(--text-muted); }
   .blank :global(svg) { color: var(--info); }
   .dock { display: flex; align-items: flex-end; gap: 8px; }
-  .dock textarea { flex: 1; min-height: 40px; max-height: 30dvh; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r12); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-head); resize: none; field-sizing: content; }
+  .dock textarea { flex: 1; min-height: 40px; max-height: 30dvh; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r8); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-head); resize: none; field-sizing: content; }
   .dock .btn { height: 40px; }
 </style>
