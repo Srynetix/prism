@@ -265,7 +265,7 @@ Un bloc personnalisé est testé avant d’être proposé : `prism_run_custom_b
 - **Agents hors de Prism** : `prism mcp install claude|codex|opencode` (ou **Ajouter** sur la page) écrit le serveur dans la config utilisateur de la CLI et la skill dans son dossier de skills ; `uninstall` les retire.
 - `[mcp] enabled` coupe le serveur ; `[mcp] proposals = false` le met en lecture seule stricte (l’agent donne le TOML à coller).
 
-Il joint le Prism du profil qui tourne par un socket local, réservé à son propriétaire ; Prism arrêté, seules l’aide, la référence et le schéma répondent. Il ne lit rien de votre travail (tickets, MR, mails) ni aucun secret.
+Il joint le Prism du profil qui tourne par un socket local, réservé à son propriétaire ; Prism arrêté, seules l’aide, la référence et le schéma répondent. Un redémarrage de Prism (nouvelle version, `prism restart`) ne l’arrête pas : il se reconnecte seul, aussitôt puis toutes les quelques secondes, et entre-temps les outils en direct répondent que Prism est indisponible et de réessayer ; l’agent garde ses outils sans `/mcp` ni nouvelle session. Un appel auquel Prism répondait quand il s’est arrêté échoue, en disant de vérifier s’il a été fait ; une proposition qui attendait votre réponse part avec ce Prism, et l’agent la propose de nouveau. Il ne lit rien de votre travail (tickets, MR, mails) ni aucun secret.
 
 [Ouvrir Réglages › Agents › Prism MCP](prism:settings/prism-mcp)
 

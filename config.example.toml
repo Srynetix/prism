@@ -514,7 +514,8 @@ refresh_token = true        # plan usage: run `claude doctor` when the token has
 # of every table, the config merged with its packs (no secret: tokens live in the keychain) and
 # Problems, and proposes changes, applied only from Prism's window (a diff, Apply in two clicks).
 # It talks to the running Prism of the profile through a local socket; Prism stopped, only the
-# docs and the schema answer. `prism mcp install claude|codex|opencode` adds it (and the skill)
+# docs and the schema answer. It outlives a restart of Prism: it reconnects by itself (at once,
+# then up to every 5 s), the live tools saying meanwhile that Prism is unavailable. `prism mcp install claude|codex|opencode` adds it (and the skill)
 # to a CLI outside Prism; [agents] prism_mcp to the agents Prism launches.
 [mcp]
 enabled = true              # false: `prism mcp` refuses to start

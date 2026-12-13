@@ -5,14 +5,16 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{atomic::AtomicU64, Arc},
+    time::{Duration, Instant},
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    sync::{oneshot, Mutex},
+    sync::{oneshot, watch, Mutex},
 };
 
 use super::docs;
@@ -20,36 +22,46 @@ use super::docs;
 /// The protocol versions it speaks, newest first.
 const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// The reconnection's pace, Prism gone: at once, then from `FIRST` doubled up to `MAX`.
+const FIRST: Duration = Duration::from_millis(200);
+const MAX: Duration = Duration::from_secs(5);
+/// How long a call waits for Prism while it may be coming back (starting, restarting).
+const GRACE: Duration = Duration::from_secs(2);
+/// Gone longer than this, Prism is stopped rather than restarting: a call says so at once.
+const RESTARTING: Duration = Duration::from_secs(10);
+
+/// The calls waiting for their answer, by id; `None` once Prism closed the connection.
+type Waiting = Arc<std::sync::Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
+
 /// The running Prism, reached on its socket: one connection, its answers matched by id.
 struct Link {
     write: Mutex<Box<dyn tokio::io::AsyncWrite + Send + Unpin>>,
-    pending: Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>>,
+    pending: Waiting,
     next: AtomicU64,
     hello: Value,
-    /// Prism closed the connection.
-    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Link {
-    async fn open(client: &str, aside: bool) -> Result<Self> {
-        let (read, write) = connect().await?;
-        let pending: Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>> = Arc::default();
+    /// Connected and greeted; with what resolves when Prism closes the connection.
+    async fn open(at: &Endpoint, client: &str, aside: bool) -> Result<(Self, oneshot::Receiver<()>)> {
+        let (read, write) = at.connect().await?;
+        let pending: Waiting = Arc::new(std::sync::Mutex::new(Some(HashMap::new())));
         let waiting = pending.clone();
-        let closed: Arc<std::sync::atomic::AtomicBool> = Arc::default();
-        let gone = closed.clone();
+        let (gone, closed) = oneshot::channel();
         tokio::spawn(async move {
             let mut lines = BufReader::new(read).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-                if let Some(tx) = v.get("id").and_then(Value::as_u64).and_then(|id| waiting.lock().unwrap().remove(&id)) {
+                let tx = v.get("id").and_then(Value::as_u64).and_then(|id| waiting.lock().unwrap().as_mut()?.remove(&id));
+                if let Some(tx) = tx {
                     let _ = tx.send(v);
                 }
             }
-            // Prism went: whoever waits learns it.
-            gone.store(true, std::sync::atomic::Ordering::SeqCst);
-            waiting.lock().unwrap().clear();
+            // Prism went: whoever waits learns it, and no call is taken any more.
+            waiting.lock().unwrap().take();
+            let _ = gone.send(());
         });
-        let mut link = Self { write: Mutex::new(write), pending, next: AtomicU64::new(1), hello: Value::Null, closed };
+        let mut link = Self { write: Mutex::new(write), pending, next: AtomicU64::new(1), hello: Value::Null };
         let mode = if aside {
             "aside"
         } else if in_assistant() {
@@ -58,16 +70,26 @@ impl Link {
             ""
         };
         link.hello = link.call("hello", json!({ "client": client, "agent": std::env::var("PRISM_AGENT").unwrap_or_default(), "key": std::env::var("PRISM_ASSISTANT_KEY").unwrap_or_default(), "mode": mode })).await?;
-        Ok(link)
+        Ok((link, closed))
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        let rx = {
+            let mut pending = self.pending.lock().unwrap();
+            let map = pending.as_mut().ok_or(Lost::Before)?;
+            let (tx, rx) = oneshot::channel();
+            map.insert(id, tx);
+            rx
+        };
         let line = format!("{}\n", json!({ "id": id, "method": method, "params": params }));
-        self.write.lock().await.write_all(line.as_bytes()).await.context("Prism stopped")?;
-        let answer = rx.await.context("Prism stopped while answering")?;
+        if self.write.lock().await.write_all(line.as_bytes()).await.is_err() {
+            if let Some(map) = self.pending.lock().unwrap().as_mut() {
+                map.remove(&id);
+            }
+            return Err(Lost::Before.into());
+        }
+        let answer = rx.await.map_err(|_| Lost::During)?;
         if let Some(e) = answer.get("error").and_then(Value::as_str) {
             bail!("{e}");
         }
@@ -75,44 +97,170 @@ impl Link {
     }
 
     fn alive(&self) -> bool {
-        !self.closed.load(std::sync::atomic::Ordering::SeqCst)
+        self.pending.lock().unwrap().is_some()
     }
 }
 
+/// The connection lost under a call: before Prism had it (safe to ask again once back), or while
+/// it was being answered (done or not, nobody knows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    Before,
+    During,
+}
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Lost::Before => "Prism closed the connection",
+            Lost::During => "Prism closed the connection while answering",
+        })
+    }
+}
+
+impl std::error::Error for Lost {}
+
 type Halves = (Box<dyn tokio::io::AsyncRead + Send + Unpin>, Box<dyn tokio::io::AsyncWrite + Send + Unpin>);
 
-/// The running Prism's socket (a named pipe on Windows), this account's only (`prism_sys::ipc`):
-/// another account's under our name never hears the agents, nor answers them.
-async fn connect() -> Result<Halves> {
-    let at = prism_core::mcp::endpoint();
-    let stream = match prism_sys::ipc::connect(&at, &prism_core::profile::data_base()).await {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(e.into()),
-        Err(e) => return Err(e).with_context(|| format!("Prism is not running for the profile {} (no {})", prism_core::profile::active(), at.display())),
-    };
-    let (read, write) = tokio::io::split(stream);
-    Ok((Box::new(read), Box::new(write)))
+/// Where the running Prism listens: the profile's socket (a named pipe on Windows), and the folder
+/// it must be private to (`prism_sys::ipc`).
+struct Endpoint {
+    at: PathBuf,
+    home: PathBuf,
 }
 
-/// The server's state across requests.
-struct Server {
-    client: std::sync::Mutex<String>,
-    /// `prism mcp aside`: the « in passing » tools only (`suggest_task`, `dismiss_task`, `done_task`).
+impl Endpoint {
+    fn profile() -> Self {
+        Self { at: prism_core::mcp::endpoint(), home: prism_core::profile::data_base() }
+    }
+
+    /// This account's only: another account's under our name never hears the agents, nor answers them.
+    async fn connect(&self) -> Result<Halves> {
+        let stream = match prism_sys::ipc::connect(&self.at, &self.home).await {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(e.into()),
+            Err(e) => return Err(e).with_context(|| format!("Prism is not running for the profile {} (no {})", prism_core::profile::active(), self.at.display())),
+        };
+        let (read, write) = tokio::io::split(stream);
+        Ok((Box::new(read), Box::new(write)))
+    }
+}
+
+/// Where the connection to Prism stands.
+#[derive(Clone)]
+enum State {
+    /// Not tried yet.
+    Idle,
+    Up(Arc<Link>),
+    /// Unreachable `since` then, for this reason; tried again in the background.
+    Down { since: Instant, why: String },
+}
+
+/// The connection to the running Prism, kept: opened at the first need, then opened again
+/// whenever Prism closes it (a restart, a new build), at a growing pace while it is away. The
+/// MCP server never ends for it: the live tools say Prism is away, the others answer.
+struct Conn {
+    at: Endpoint,
     aside: bool,
-    link: Mutex<Option<Arc<Link>>>,
-    out: Mutex<tokio::io::Stdout>,
+    client: std::sync::Mutex<String>,
+    state: watch::Sender<State>,
+    started: std::sync::atomic::AtomicBool,
+    /// Prism's language, as its last `hello` said.
+    language: std::sync::Mutex<String>,
 }
 
-impl Server {
-    /// The running Prism, connected now if it was not.
-    async fn link(&self) -> Result<Arc<Link>> {
-        let mut link = self.link.lock().await;
-        if let Some(l) = link.as_ref().filter(|l| l.alive()) {
-            return Ok(l.clone());
+impl Conn {
+    fn new(at: Endpoint, aside: bool, client: &str) -> Arc<Self> {
+        Arc::new(Self { at, aside, client: std::sync::Mutex::new(client.into()), state: watch::Sender::new(State::Idle), started: Default::default(), language: std::sync::Mutex::new("en".into()) })
+    }
+
+    /// The background reconnection, started once.
+    fn start(self: &Arc<Self>) {
+        if !self.started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            tokio::spawn(self.clone().keep());
         }
-        let client = self.client.lock().unwrap().clone();
-        let l = Arc::new(Link::open(&client, self.aside).await?);
-        if l.hello.get("enabled") == Some(&Value::Bool(false)) {
+    }
+
+    async fn keep(self: Arc<Self>) {
+        let mut pause = FIRST;
+        loop {
+            let client = self.client.lock().unwrap().clone();
+            match Link::open(&self.at, &client, self.aside).await {
+                Ok((link, closed)) => {
+                    if let Some(l) = link.hello.get("language").and_then(Value::as_str) {
+                        *self.language.lock().unwrap() = if l == "fr" { "fr" } else { "en" }.into();
+                    }
+                    self.state.send_replace(State::Up(Arc::new(link)));
+                    let _ = closed.await;
+                    self.state.send_replace(State::Down { since: Instant::now(), why: Lost::Before.to_string() });
+                    // Back at once if it was only a restart.
+                    pause = FIRST;
+                }
+                Err(e) => {
+                    self.state.send_modify(|s| {
+                        let since = match s {
+                            State::Down { since, .. } => *since,
+                            _ => Instant::now(),
+                        };
+                        *s = State::Down { since, why: format!("{e:#}") };
+                    });
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(MAX);
+                }
+            }
+        }
+    }
+
+    /// The running Prism: connected, or awaited a moment while it may be coming back.
+    async fn link(self: &Arc<Self>) -> Result<Arc<Link>> {
+        self.start();
+        let mut rx = self.state.subscribe();
+        let deadline = tokio::time::Instant::now() + GRACE;
+        loop {
+            let why = match &*rx.borrow_and_update() {
+                State::Up(l) if l.alive() => return Ok(l.clone()),
+                State::Down { since, why } if since.elapsed() > RESTARTING => return Err(self.away(why)),
+                State::Down { why, .. } => Some(why.clone()),
+                _ => None,
+            };
+            match tokio::time::timeout_at(deadline, rx.changed()).await {
+                Ok(Ok(())) => {}
+                _ => return Err(self.away(why.as_deref().unwrap_or("not answering yet"))),
+            }
+        }
+    }
+
+    /// Connected now, without waiting.
+    fn up(&self) -> bool {
+        matches!(&*self.state.borrow(), State::Up(l) if l.alive())
+    }
+
+    fn language(&self) -> String {
+        self.language.lock().unwrap().clone()
+    }
+
+    /// Prism away, as a tool says it: what to do, and why.
+    fn away(&self, why: &str) -> anyhow::Error {
+        if self.language() == "fr" {
+            anyhow!("Prism est indisponible, reconnexion en cours ({why}). Réessayez dans quelques secondes ; l’aide, la référence et le schéma répondent toujours.")
+        } else {
+            anyhow!("Prism is unavailable, reconnecting ({why}). Try again in a few seconds; the help, the reference and the schema still answer.")
+        }
+    }
+
+    /// The connection lost while Prism was answering: done or not, the agent checks; what waited
+    /// for the user (a proposal) went with that Prism.
+    fn lost(&self) -> anyhow::Error {
+        if self.language() == "fr" {
+            anyhow!("Prism s’est arrêté avant de répondre (redémarrage ?), reconnexion en cours. Cet appel a pu être fait ou non : vérifiez avant de le refaire. Une proposition en attente de l’utilisateur est perdue avec lui : proposez-la de nouveau si elle vaut encore.")
+        } else {
+            anyhow!("Prism stopped before answering (restarting?), reconnecting. This call may or may not have been done: check before making it again. A proposal waiting for the user is gone with it: propose it again if it still holds.")
+        }
+    }
+
+    async fn live(self: &Arc<Self>, method: &str, params: Value) -> Result<Value> {
+        let link = self.link().await?;
+        if link.hello.get("enabled") == Some(&Value::Bool(false)) {
             bail!(
                 "{}",
                 if self.aside {
@@ -124,19 +272,40 @@ impl Server {
                 }
             );
         }
-        *link = Some(l.clone());
-        Ok(l)
+        let mut answer = link.call(method, params.clone()).await;
+        // Never sent: asked again, once, of the Prism back meanwhile.
+        if answer.as_ref().err().and_then(|e| e.downcast_ref::<Lost>()) == Some(&Lost::Before) {
+            answer = self.link().await?.call(method, params).await;
+        }
+        answer.map_err(|e| match e.downcast_ref::<Lost>() {
+            Some(Lost::During) => self.lost(),
+            Some(Lost::Before) => self.away(&e.to_string()),
+            None => e,
+        })
+    }
+}
+
+/// The server's state across requests.
+struct Server {
+    /// `prism mcp aside`: the « in passing » tools only (`suggest_task`, `dismiss_task`, `done_task`).
+    aside: bool,
+    conn: Arc<Conn>,
+    out: Mutex<tokio::io::Stdout>,
+}
+
+impl Server {
+    fn new(at: Endpoint, aside: bool, client: &str) -> Self {
+        Self { aside, conn: Conn::new(at, aside, client), out: Mutex::new(tokio::io::stdout()) }
     }
 
     async fn live(&self, method: &str, params: Value) -> Result<Value> {
-        self.link().await?.call(method, params).await
+        self.conn.live(method, params).await
     }
 
-    async fn language(&self) -> String {
-        match self.link().await {
-            Ok(l) => l.hello.get("language").and_then(Value::as_str).filter(|l| *l == "fr").unwrap_or("en").to_string(),
-            Err(_) => "en".into(),
-        }
+    /// Prism's language: as it last said, without waiting for it (the docs answer Prism away).
+    fn language(&self) -> String {
+        self.conn.start();
+        self.conn.language()
     }
 
     async fn send(&self, msg: Value) {
@@ -147,9 +316,9 @@ impl Server {
 }
 
 /// Serves MCP on standard input and output until the CLI closes it; `aside`: the « in passing »
-/// tools only.
+/// tools only. Prism stopped or restarting does not end it (`Conn`).
 pub async fn run(aside: bool) -> Result<()> {
-    let server = Arc::new(Server { client: std::sync::Mutex::new("agent".into()), aside, link: Mutex::new(None), out: Mutex::new(tokio::io::stdout()) });
+    let server = Arc::new(Server::new(Endpoint::profile(), aside, "agent"));
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
@@ -180,7 +349,7 @@ impl Server {
         match method {
             "initialize" => {
                 if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str) {
-                    *self.client.lock().unwrap() = name.to_string();
+                    *self.conn.client.lock().unwrap() = name.to_string();
                 }
                 let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(VERSIONS[0]);
                 let version = VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(VERSIONS[0]);
@@ -246,7 +415,7 @@ impl Server {
                 if let Some(page) = other.strip_prefix("prism://help/") {
                     let (lang, page) = match page.split_once('/') {
                         Some((l, p)) if l.len() == 2 => (l.to_string(), p),
-                        _ => (self.language().await, page),
+                        _ => (self.language(), page),
                     };
                     (md, docs::help(&lang, page).with_context(|| format!("no help page {page}: {}", docs::help_pages().join(", ")))?.to_string())
                 } else if let Some(file) = other.strip_prefix("prism://guide/example-block/") {
@@ -276,7 +445,7 @@ impl Server {
             n if n.starts_with("assistant_") => self.live(n, args).await,
             "prism_search_docs" => {
                 let query = s("query").context("query")?;
-                let found = docs::search(&query, &self.language().await, super::schema(), 8);
+                let found = docs::search(&query, &self.language(), super::schema(), 8);
                 Ok(if found.is_empty() { json!("nothing found: other words, or read prism://config/example") } else { serde_json::to_value(found)? })
             }
             "prism_explain_key" => {
@@ -284,7 +453,7 @@ impl Server {
                 match self.live("explain_key", json!({ "path": path })).await {
                     Ok(v) => Ok(v),
                     // Prism stopped: what the schema alone tells.
-                    Err(e) if !self.running().await => {
+                    Err(e) if !self.conn.up() => {
                         let schema = super::schema();
                         let entry = prism_core::schema::key(schema, &path).with_context(|| format!("no key {path} in the schema"))?;
                         let table = path.split(['.', '[']).next().unwrap_or(&path);
@@ -303,10 +472,6 @@ impl Server {
             "prism_create_custom_block" => self.live("create_custom_block", args).await,
             other => bail!("no tool {other}"),
         }
-    }
-
-    async fn running(&self) -> bool {
-        self.link().await.is_ok()
     }
 }
 
@@ -439,8 +604,14 @@ fn resources() -> Value {
 mod tests {
     use super::*;
 
+    /// A Prism that is not there.
+    fn nowhere() -> Endpoint {
+        let dir = std::env::temp_dir().join(format!("prism-mcp-none-{}", std::process::id()));
+        Endpoint { at: dir.join("mcp.sock"), home: dir }
+    }
+
     fn server() -> Server {
-        Server { client: std::sync::Mutex::new("test".into()), aside: false, link: Mutex::new(None), out: Mutex::new(tokio::io::stdout()) }
+        Server::new(nowhere(), false, "test")
     }
 
     #[tokio::test]
@@ -462,7 +633,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_aside_mode_offers_its_own_tools_only() {
-        let s = Server { client: std::sync::Mutex::new("test".into()), aside: true, link: Mutex::new(None), out: Mutex::new(tokio::io::stdout()) };
+        let s = Server::new(nowhere(), true, "test");
         let init = s.request("initialize", json!({ "protocolVersion": "2025-06-18" })).await.ok().unwrap();
         assert!(init["instructions"].as_str().unwrap().contains("suggest_task"));
         let tools = s.request("tools/list", json!({})).await.ok().unwrap();
@@ -470,5 +641,111 @@ mod tests {
         assert_eq!(names, ["suggest_task", "dismiss_task", "done_task"]);
         let refused = s.request("tools/call", json!({ "name": "prism_problems" })).await.ok().unwrap();
         assert_eq!(refused["isError"], true);
+    }
+
+    /// A stand-in for the running Prism on a socket of its own: `hello`, `problems` answered,
+    /// `wait_proposal` never. Dropped, it is gone, its connections closed.
+    #[cfg(unix)]
+    struct FakePrism {
+        _tasks: tokio::task::JoinSet<()>,
+    }
+
+    #[cfg(unix)]
+    impl FakePrism {
+        fn start(at: &Endpoint) -> Self {
+            let mut listener = prism_sys::ipc::listen(&at.at, &at.home, prism_sys::ipc::Taken::Replace).expect("listen");
+            let mut tasks = tokio::task::JoinSet::new();
+            let conns = Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new()));
+            let held = conns.clone();
+            tasks.spawn(async move {
+                // Its connections end with it.
+                let _held = held;
+                while let Ok(stream) = listener.accept().await {
+                    conns.lock().unwrap().spawn(async move {
+                        let (read, mut write) = tokio::io::split(stream);
+                        let mut lines = BufReader::new(read).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let req: Value = serde_json::from_str(&line).unwrap();
+                            let result = match req["method"].as_str() {
+                                Some("hello") => json!({ "enabled": true, "language": "en" }),
+                                Some("problems") => json!("no problem"),
+                                _ => continue,
+                            };
+                            let _ = write.write_all(format!("{}\n", json!({ "id": req["id"], "result": result })).as_bytes()).await;
+                        }
+                    });
+                }
+            });
+            Self { _tasks: tasks }
+        }
+    }
+
+    #[cfg(unix)]
+    fn private_endpoint(name: &str) -> Endpoint {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("prism-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        Endpoint { at: dir.join("mcp.sock"), home: dir }
+    }
+
+    #[cfg(unix)]
+    async fn problems(s: &Server) -> (bool, String) {
+        let v = s.request("tools/call", json!({ "name": "prism_problems" })).await.ok().unwrap();
+        (v["isError"] == true, v["content"][0]["text"].as_str().unwrap().to_string())
+    }
+
+    /// Started before Prism, then through a restart of it: the same server answers again, alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn it_outlives_prism_and_reconnects() {
+        let at = private_endpoint("restart");
+        let path = at.at.clone();
+        let s = Server::new(at, false, "test");
+        // Prism not started yet: the live tools say so, the docs answer.
+        let (err, text) = problems(&s).await;
+        assert!(err && text.contains("Prism is unavailable, reconnecting"), "{text}");
+        let found = s.request("tools/call", json!({ "name": "prism_search_docs", "arguments": { "query": "pages" } })).await.ok().unwrap();
+        assert!(found.get("isError").is_none(), "{found}");
+
+        let endpoint = Endpoint { at: path.clone(), home: path.parent().unwrap().to_path_buf() };
+        let prism = FakePrism::start(&endpoint);
+        assert_eq!(problems(&s).await, (false, "no problem".into()), "found within the grace");
+        drop(prism);
+        // Gone: an error the agent can act on, the server still up.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (err, text) = problems(&s).await;
+        assert!(err && text.contains("reconnecting"), "{text}");
+
+        let _back = FakePrism::start(&endpoint);
+        let mut answered = false;
+        for _ in 0..50 {
+            if problems(&s).await == (false, "no problem".into()) {
+                answered = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(answered, "reconnected without a restart of prism mcp");
+    }
+
+    /// A call Prism was answering when it went fails at once, saying what to check: it is not
+    /// asked again of the next Prism (its proposal went with the former one).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_call_cut_by_a_restart_fails_cleanly() {
+        let at = private_endpoint("cut");
+        let endpoint = Endpoint { at: at.at.clone(), home: at.home.clone() };
+        let s = Arc::new(Server::new(at, false, "test"));
+        let prism = FakePrism::start(&endpoint);
+        assert!(!problems(&s).await.0);
+        let waiting = s.clone();
+        let call = tokio::spawn(async move { waiting.request("tools/call", json!({ "name": "prism_wait_proposal", "arguments": { "id": 1 } })).await.ok().unwrap() });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(prism);
+        let v = tokio::time::timeout(Duration::from_secs(5), call).await.expect("not left hanging").unwrap();
+        assert_eq!(v["isError"], true);
+        let text = v["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("stopped before answering") && text.contains("propose it again"), "{text}");
     }
 }

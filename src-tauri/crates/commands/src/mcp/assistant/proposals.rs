@@ -62,10 +62,12 @@ async fn await_answer(id: u64, rx: oneshot::Receiver<Value>) -> Result<Value> {
     }
 }
 
-pub(super) async fn wait(id: u64) -> Result<Value> {
+/// Waits again for a proposal of the connection `client`'s, or gives the answer already there:
+/// another connection's is not its to wait for nor to read.
+pub(super) async fn wait(client: u64, id: u64) -> Result<Value> {
     let rx = {
         let mut list = PENDING.lock().unwrap();
-        let p = list.iter_mut().find(|p| p.view.id == id).context("no such proposal (answered and read already, or gone)")?;
+        let p = list.iter_mut().find(|p| p.view.id == id && p.client == client).context("no such proposal (answered and read already, or gone)")?;
         if let Some(a) = p.answered.take() {
             list.retain(|p| p.view.id != id);
             return Ok(a);
@@ -125,3 +127,20 @@ pub fn answer(state: &AppState, id: u64, status: &str, detail: Value) -> Result<
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card's answer goes to the connection that proposed it only.
+    #[tokio::test]
+    async fn a_proposal_is_its_connections_to_wait_for() {
+        let id = NEXT.fetch_add(1, Ordering::SeqCst);
+        let view = AssistantProposal { id, action: ProposalAction::Note, agent: None, at: Utc::now(), repo: None, title: "t".into(), text: String::new(), ticket_type: None, launch: None, ticket: None, source: None, fact_kind: None, standing: None, why: String::new() };
+        PENDING.lock().unwrap().push(Pending { view, client: 1, reply: None, answered: Some(json!({ "status": "written" })) });
+        let refused = wait(2, id).await.unwrap_err();
+        assert!(refused.to_string().contains("no such proposal"), "{refused}");
+        assert_eq!(wait(1, id).await.unwrap()["status"], "written");
+        assert!(!PENDING.lock().unwrap().iter().any(|p| p.view.id == id), "read: gone");
+    }
+}
