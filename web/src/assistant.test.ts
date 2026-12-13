@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { byDay, conversations, conversationState, isAssistant, proposalsOf } from './assistant.svelte'
+import { byDay, conversations, conversationState, currentSession, isAssistant, proposalsOf, threadOf } from './assistant.svelte'
 import { sourceToAdd } from './clones.svelte'
 import type { Agent, Snapshot } from './types'
 import type { AssistantProposal } from './bindings/AssistantProposal'
@@ -15,6 +15,21 @@ describe('the assistant', () => {
     const other = agent({ id: 'x', launch: { title: 'Fix' } as Agent['launch'] })
     expect(isAssistant(other)).toBe(false)
     expect(conversations(snap([mine, other, later])).map((a) => a.id)).toEqual(['a2', 'a1'])
+  })
+
+  it('keeps its main thread out of its side threads, its last session current', () => {
+    const s1 = agent({ id: 's1', created_at: '2026-12-11T09:00:00Z' })
+    const s2 = agent({ id: 's2', created_at: '2026-12-12T09:00:00Z' })
+    const side = agent({ id: 'x1', created_at: '2026-12-12T10:00:00Z' })
+    const thread = { sessions: [{ agent: 's1', started_at: '2026-12-11T09:00:00Z', reason: 'first' }, { agent: 's2', started_at: '2026-12-12T09:00:00Z', reason: 'daily' }], sides: [{ agent: 'x1', title: 'Plan', at: '2026-12-12T10:00:00Z', session: 's2' }] }
+    const s = { agents: [s1, s2, side], assistant: { proposals: [], thread } } as unknown as Snapshot
+    expect(conversations(s).map((a) => a.id)).toEqual(['x1'])
+    expect(currentSession(s)?.id).toBe('s2')
+    // Its agent gone: no current session (the next words start one).
+    expect(currentSession({ ...s, agents: [s1, side] } as Snapshot)).toBeNull()
+    // Before the thread (an older Prism): empty.
+    expect(threadOf(snap([s1]))).toEqual({ sessions: [], sides: [] })
+    expect(currentSession(snap([s1]))).toBeNull()
   })
 
   it('says where a conversation stands: a proposal first', () => {

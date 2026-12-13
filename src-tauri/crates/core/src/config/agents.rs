@@ -200,11 +200,14 @@ pub struct AssistantConfig {
     pub dir: Option<std::path::PathBuf>,
     /// How long an exploration of a repository (its read-only subagent) may take, in seconds.
     pub explore_seconds: u32,
+    /// Its main thread goes on in a new session (the last words handed over) once the current
+    /// one's context is this full, in % (10–100); a new day starts one too.
+    pub context_percent: u8,
 }
 
 impl Default for AssistantConfig {
     fn default() -> Self {
-        Self { enabled: true, provider: None, model: None, effort: None, dir: None, explore_seconds: 240 }
+        Self { enabled: true, provider: None, model: None, effort: None, dir: None, explore_seconds: 240, context_percent: 70 }
     }
 }
 

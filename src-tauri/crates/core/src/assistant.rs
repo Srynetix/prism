@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, RepoConfig};
 
+pub mod thread;
+
 /// The folder it works in: `[agents.assistant] dir`, else `assistant/` in the profile's folder.
 pub fn dir(cfg: &Config) -> PathBuf {
     match &cfg.agents.assistant.dir {
@@ -399,11 +401,13 @@ pub fn write_home(cfg: &Config) -> Result<PathBuf> {
     Ok(home)
 }
 
-/// What the window shows of the assistant: its proposals waiting for a click.
+/// What the window shows of the assistant: its proposals waiting for a click, its main thread.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AssistantState {
     pub proposals: Vec<AssistantProposal>,
+    /// Its main thread: the sessions that make it, its side threads.
+    pub thread: thread::Thread,
 }
 
 /// What a proposal of the assistant does once applied.

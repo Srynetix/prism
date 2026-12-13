@@ -453,7 +453,7 @@ function askGroup(query: string, groups: Group[]): { group: Group; first: boolea
   if (!q || !assistantOn() || phone()) return null
   // A command and its words (`note buy milk`) is not a request.
   if (groups.length === 1 && groups[0].rows[0]?.words) return null
-  const entry: Entry = { id: 'ask:prism', kind: 'ask', title: t('Ask Prism: “{query}”', { query: q.length > 70 ? `${q.slice(0, 69)}…` : q }), hint: t('A new conversation with the assistant'), keys: keys('⌥↵'), run: () => void askPrism(q) }
+  const entry: Entry = { id: 'ask:prism', kind: 'ask', title: t('Ask Prism: “{query}”', { query: q.length > 70 ? `${q.slice(0, 69)}…` : q }), hint: t('In the assistant’s main thread'), keys: keys('⌥↵'), run: () => void askPrism(q) }
   return { group: { title: KIND_LABEL.ask, rows: [{ entry, at: [] }] }, first: q.split(/\s+/).length >= 3 || !groups.length }
 }
 

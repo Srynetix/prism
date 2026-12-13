@@ -104,6 +104,8 @@ impl AppState {
         state.adopt(started);
         host.serve(&state);
         notices(&state);
+        // The assistant's main thread, as last written.
+        crate::commands::assistant::load_thread(&state);
         // `config.toml` and its packs changed by hand (or by an agent) apply as they are saved.
         crate::commands::config::watch(state.clone());
         // Prism's MCP server for agents (`prism mcp`) reaches this Prism on the profile's socket.
