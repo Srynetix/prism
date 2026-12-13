@@ -71,6 +71,8 @@ commands! {
     }
     // Config, packs, tokens, updates: never from a phone.
     config::read_config: Never,
+    // Settings › Work › Tracker › Obsidian: the Kanban files of the repositories' clones.
+    tracker::obsidian_repo_boards: Never,
     // An agent's proposal applied from the window only (a custom block is trusted at the desk).
     config::mcp_proposal_answer: Never,
     config::mcp_installs: Never,

@@ -521,7 +521,10 @@ fn elsewhere_repos(cfg: &config::Config) -> Vec<(String, String)> {
 fn tracker_of(cfg: &config::Config, team_id: collectors::clickup::TeamId) -> collectors::tracker::Tracker {
     match cfg.tracker.provider {
         tracker::Provider::Clickup => collectors::tracker::Tracker::Clickup(collectors::clickup::Actions::new(team_id)),
-        tracker::Provider::Obsidian => collectors::tracker::Tracker::Obsidian(collectors::obsidian::Actions::new(&cfg.obsidian)),
+        tracker::Provider::Obsidian => {
+            let clones: Vec<(String, std::path::PathBuf)> = cfg.repositories().into_iter().filter_map(|r| Some((r.name, r.path?))).collect();
+            collectors::tracker::Tracker::Obsidian(collectors::obsidian::Actions::new(&cfg.obsidian, &clones))
+        }
         tracker::Provider::Jira => collectors::tracker::Tracker::Jira(collectors::jira::Actions::new(&cfg.jira)),
     }
 }

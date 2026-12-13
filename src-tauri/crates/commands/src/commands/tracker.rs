@@ -9,6 +9,27 @@ use crate::app::AppState;
 
 use super::Cmd;
 
+/// A Kanban board found in a repository's clone (`obsidian_repo_boards`).
+#[derive(serde::Serialize)]
+pub struct RepoBoard {
+    pub repo: String,
+    pub path: String,
+}
+
+/// Settings › Work › Tracker › Obsidian: the Kanban boards of the repositories' clones, to add as boards read
+/// with the code (`[[obsidian.boards]] in_repo`).
+#[prism_macros::command]
+pub async fn obsidian_repo_boards() -> Cmd<Vec<RepoBoard>> {
+    let cfg = crate::config::load(&crate::config_path())?;
+    let clones: Vec<(String, std::path::PathBuf)> = cfg.repositories().into_iter().filter_map(|r| Some((r.name, r.path?))).filter(|(_, p)| p.is_dir()).collect();
+    let found = tokio::task::spawn_blocking(move || {
+        clones.into_iter().flat_map(|(repo, clone)| crate::collectors::obsidian::kanban_files(&clone).into_iter().map(move |path| RepoBoard { repo: repo.clone(), path })).collect()
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(found)
+}
+
 /// ClickUp time entry. Only the app's webview can call it: no more open HTTP port.
 #[prism_macros::command]
 pub async fn log_time(state: State<'_, AppState>, entry: NewEntry) -> Cmd {

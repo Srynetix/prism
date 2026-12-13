@@ -19,6 +19,7 @@
   import RepoClones from './RepoClones.svelte'
   import RepoCards from './RepoCards.svelte'
   import RepoBlocks from './RepoBlocks.svelte'
+  import RepoBoardsFind from './RepoBoardsFind.svelte'
   import type { FieldSpec, SectionSpec } from '../../settings-schema'
   import { openWizard } from '../../wizard.svelte'
 
@@ -93,6 +94,7 @@
           <TableInput rows={valueOf<Record<string, unknown>[]>(path) ?? []} columns={f.columns ?? []} blank={f.blank ?? {}} onchange={(rows) => setValue(path, rows.length || hasInherited(path) ? rows : null)} />
         {/if}
         <span class="seeds">
+          {#if f.seed === 'repo-boards'}<RepoBoardsFind rows={valueOf<Record<string, unknown>[]>(path) ?? []} onchange={(rows) => setValue(path, rows)} />{/if}
           {#if f.seed === 'views'}<button class="btn sm seed" onclick={openWizard} title={t('The packs’ templates (or Prism’s starter pack): preview the pages and blocks before creating them')}>{t('Start from a template…')}</button>{/if}
         </span>
       </div>
