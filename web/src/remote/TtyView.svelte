@@ -218,6 +218,11 @@
     const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${remoteBase()}/api/tty?${params}`)
     ws = sock
     heard = Date.now()
+    // Not open within a few seconds (a tunnel not there yet, the phone just awake): a new one,
+    // rather than the watchdog's 25 s.
+    setTimeout(() => {
+      if (ws === sock && sock.readyState === WebSocket.CONNECTING) revive()
+    }, 6000)
     sock.binaryType = 'arraybuffer'
     sock.onmessage = (e) => {
       heard = Date.now()

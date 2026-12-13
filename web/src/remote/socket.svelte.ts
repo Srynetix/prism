@@ -59,11 +59,19 @@ const GRACE = 5000
 const WAIT_OPEN = 12_000
 /** The computer's sign of life comes every 10 s: nothing heard for this long, the socket is dead. */
 const SILENT = 30_000
+/**
+ * A socket not open after this long is given up for a new one: one opened into a tunnel that is
+ * not there yet (the phone just awake, the network just changed) may hang without a word.
+ */
+const OPEN_WITHIN = 6000
+/** The page back in the foreground pings its socket: nothing heard within this, it is dead. */
+const PONG_WITHIN = 3000
 
 /**
  * The remote's socket, as the page's transport (`bridge.useTransport`): commands become calls,
  * the `snapshot` event the snapshot it keeps up to date. It reconnects by itself, at once when
- * the page comes back to the foreground or the network returns, and when it has heard nothing
+ * the page comes back to the foreground or the network returns and its socket does not answer a
+ * ping at once, when a new socket does not open within a few seconds, and when it has heard nothing
  * for a while (a socket can die without a word: the phone asleep, a network change); a call made
  * meanwhile waits for it. A session that ended (`4401`) does not: the page asks for the passkey again.
  *
@@ -81,6 +89,8 @@ export function openSocket(onEnded: () => void, opts: { base?: string; state?: S
   let delay = 1000
   let heard = 0
   let retry: ReturnType<typeof setTimeout> | null = null
+  /** The ping sent on coming back to the foreground, waiting for its answer. */
+  let probe: ReturnType<typeof setTimeout> | null = null
   /** Attempts closed in a row without opening. */
   let failed = 0
   let grace: ReturnType<typeof setTimeout> | null = null
@@ -113,6 +123,9 @@ export function openSocket(onEnded: () => void, opts: { base?: string; state?: S
     const sock = new WebSocket(url)
     ws = sock
     heard = Date.now()
+    setTimeout(() => {
+      if (ws === sock && sock.readyState === WebSocket.CONNECTING) revive()
+    }, OPEN_WITHIN)
     sock.onopen = () => {
       heard = Date.now()
       socketState.connected = true
@@ -193,6 +206,8 @@ export function openSocket(onEnded: () => void, opts: { base?: string; state?: S
 
   /** A new socket, now: the old one may be dead without having said so. */
   const revive = () => {
+    if (probe) clearTimeout(probe)
+    probe = null
     if (socketState.ended) return
     const old = ws
     ws = null
@@ -201,20 +216,35 @@ export function openSocket(onEnded: () => void, opts: { base?: string; state?: S
     delay = 1000
     connect()
   }
-  /** Dead: open but silent past `quiet`, or still opening after 10 s (no answer, no error either). */
+  /** Dead: open but silent past `quiet`, or still opening past `OPEN_WITHIN` (no answer, no error either). */
   const dead = (quiet: number) => {
     const since = Date.now() - heard
-    return ws?.readyState === WebSocket.OPEN ? since > quiet : ws?.readyState === WebSocket.CONNECTING && since > 10_000
+    return ws?.readyState === WebSocket.OPEN ? since > quiet : ws?.readyState === WebSocket.CONNECTING && since > OPEN_WITHIN
   }
   setInterval(() => {
     if (document.visibilityState === 'visible' && dead(SILENT)) revive()
   }, 5000)
-  // Back in the foreground, or the network back: the socket is checked at once; one waiting to
-  // reconnect does at once.
+  // Back in the foreground, or the network back: an open socket is pinged, a new one opened if it
+  // does not answer at once (a socket the phone's sleep or a network change killed says nothing,
+  // and the computer's sign of life may be 10 s away); one waiting to reconnect does at once.
   const check = () => {
     if (document.visibilityState !== 'visible' || socketState.ended) return
-    if (dead(15_000)) revive()
+    if (dead(SILENT)) revive()
     else if (retry) connect()
+    else if (ws?.readyState === WebSocket.OPEN && !probe) {
+      const sock = ws
+      const sent = Date.now()
+      try {
+        sock.send(JSON.stringify({ t: 'ping' }))
+      } catch {
+        revive()
+        return
+      }
+      probe = setTimeout(() => {
+        probe = null
+        if (ws === sock && heard < sent) revive()
+      }, PONG_WITHIN)
+    }
   }
   document.addEventListener('visibilitychange', check)
   addEventListener('online', check)
