@@ -33,7 +33,7 @@
   import { armer } from '../armed.svelte'
   import { agentArtifacts, clearAgent, closeAgent, stopAgent, type AgentArtifact, type SideTab } from '../agents.svelte'
   import { unseen } from './web-seen.svelte'
-  import { toast, toastError } from '../toast.svelte'
+  import { copy, toast, toastError } from '../toast.svelte'
   import Sheet from '../components/ui/Sheet.svelte'
   import State from '../components/ui/State.svelte'
   import { cliEffort, effortOf, effortsOf, loadEffortsOf, pickEffort, takesEffort } from '../agent-effort'
@@ -509,6 +509,35 @@
     return () => clearInterval(t)
   })
 
+  /**
+   * Copy: the terminal's text, its history and its screen, as plain text in a sheet, where the
+   * phone's own selection works (a touch and hold), or copied whole. xterm's screen has no touch
+   * selection. An agent's CLI frame is left out (`cleanText`), a shell's text kept as it is.
+   */
+  let copyOpen = $state(false)
+  let copyText = $state('')
+  let copyPre: HTMLPreElement | undefined = $state()
+  async function openCopy() {
+    let lines: string[] = []
+    try {
+      const text = await invoke<string>('agent_history', { id, lines: 5000, screen: true })
+      lines = parse(text.replace(/\n+$/, '')).map((l) => l.segs.map((s) => s.text).join('').trimEnd())
+    } catch {
+      // Read below from the terminal here.
+    }
+    // No history (not read, or none kept): its screen at least, from the terminal here.
+    if (!lines.some((l) => l.trim())) {
+      lines = []
+      const b = term?.buffer.active
+      if (b) for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? '')
+    }
+    if (!shell) lines = cleanText(lines)
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+    copyText = lines.join('\n')
+    copyOpen = true
+    requestAnimationFrame(() => copyPre && (copyPre.scrollTop = copyPre.scrollHeight))
+  }
+
   const KEYS: [string, string][] = [['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['⏎', '\r'], ['^C', '\x03']]
 </script>
 
@@ -597,6 +626,15 @@
       </div>
     </Sheet>
   {/if}
+  {#if copyOpen}
+    <Sheet key="tty-copy" label={t('Copy the terminal’s text')} onclose={() => (copyOpen = false)} class="copy">
+      <header class="copyhead">
+        <span><strong>{t('Terminal text')}</strong><small>{t('Touch and hold to select a part')}</small></span>
+        <button class="btn sm primary" onclick={() => copy(copyText, t('Copied'))} disabled={!copyText}>{t('Copy all')}</button>
+      </header>
+      {#if copyText}<pre class="copytext selectable" bind:this={copyPre}>{copyText}</pre>{:else}<p class="note">{t('Nothing to copy yet')}</p>{/if}
+    </Sheet>
+  {/if}
   {#if isSide(tab)}
     {#if quickAgent}<div class="side"><AgentSide agent={quickAgent} bind:tab={() => tab as SideTab, (tb) => (picked = tb)} /></div>{/if}
   {:else if tab === 'shell' || tab === 'tasks' || tab === 'web'}
@@ -606,12 +644,13 @@
   {#if tab === 'chat'}
     <!-- The terminal stays under the conversation, sized: its last lines are the Chat's. -->
   {:else if control}
-    <div class="banner rw"><Icon name="edit" /> {shell ? t('Typing · the shell follows this size') : t('Typing · the agent’s window follows this size')}<span class="right"><button class="btn sm" onclick={release}>{t('Release')}</button></span></div>
+    <div class="banner rw"><Icon name="edit" /> {shell ? t('Typing · the shell follows this size') : t('Typing · the agent’s window follows this size')}<span class="right"><button class="btn sm" onclick={openCopy}>{t('Copy')}</button><button class="btn sm" onclick={release}>{t('Release')}</button></span></div>
   {:else}
     <div class="banner">
       <Icon name="show" /> {acts ? t('Answering through the box below') : t('Watching, read-only')}
       <span class="right">
         {#if withHistory && !atBottom}<button class="btn sm" onclick={toLive}>↓ {t('Live')}</button>{/if}
+        <button class="btn sm" onclick={openCopy} title={t('The terminal’s text, to select or copy')}>{t('Copy')}</button>
         {#if !sized}<button class="btn sm" onclick={() => (zoomed = !zoomed)}>{zoomed ? t('Fit') : tc('infra', 'Zoom')}</button>{/if}
         {#if typing}<button class="btn sm" onclick={take} disabled={busy} title={t('Type in the terminal, confirmed by this phone’s passkey')}>{t('Take')}</button>{/if}
       </span>
@@ -732,6 +771,11 @@
   .effort .levels .btn[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); font-weight: 600; }
   /* Its ⋯: a sheet, each action one line and a short why, in groups. */
   :global(.sheet.actions) { gap: 8px; overflow-y: auto; }
+  :global(.sheet.copy) { gap: 8px; }
+  .copyhead { display: flex; align-items: center; gap: 8px; }
+  .copyhead span { flex: 1; display: flex; flex-direction: column; }
+  .copyhead small { color: var(--text-muted); font-size: var(--fs-tag); }
+  .copytext { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 8px 10px; border-radius: var(--r8); background: var(--bg); font: 12px/1.4 var(--mono); white-space: pre; -webkit-touch-callout: default; }
   .head { margin: 0 4px; overflow: hidden; color: var(--text-muted); font-size: var(--fs-meta); text-overflow: ellipsis; white-space: nowrap; }
   .off { margin: 0 4px; color: var(--warn); font-size: var(--fs-tag); }
   .group { flex: none; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-layer); overflow: hidden; }
