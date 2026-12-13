@@ -41,6 +41,14 @@ const SETTLE: Duration = Duration::from_millis(200);
 struct BoardRef {
     /// The board's file.
     file: PathBuf,
+    /// Where its paths start and its notes are found: the vault, or its repository's clone.
+    root: PathBuf,
+    /// In a repository's clone (`in_repo`), not the vault.
+    in_repo: bool,
+    /// Its id in Prism (its list's, its cards' keys): its path in the vault, or `<repo>:<path>`.
+    id: String,
+    /// Why it cannot be read, known from the config (an `in_repo` board without a clone).
+    unusable: Option<String>,
     /// Its name in Prism: its repository's, or its folder's.
     name: String,
     repo: Option<String>,
@@ -78,18 +86,31 @@ pub struct Actions {
 }
 
 impl Actions {
-    pub fn new(cfg: &ObsidianConfig) -> Self {
+    /// `clones`: the repositories' clones (`[[repos]] name`, `path`), where `in_repo` boards are.
+    pub fn new(cfg: &ObsidianConfig, clones: &[(String, PathBuf)]) -> Self {
         let vault = crate::config::expand_home(Path::new(cfg.vault.trim()));
         let boards = cfg
             .boards
             .iter()
             .filter(|b| !b.path.trim().is_empty())
             .map(|b| {
-                let file = vault.join(b.path.trim());
+                let path = b.path.trim();
                 let repo = b.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(String::from);
+                let (root, id, unusable) = if b.in_repo {
+                    let clone = repo.as_deref().and_then(|r| clones.iter().find(|(n, _)| n == r)).map(|(_, p)| p.clone());
+                    let unusable = match (&repo, &clone) {
+                        (None, _) => Some(tr!("board {path}: in a repository, but which one (repo)", path = path)),
+                        (Some(r), None) => Some(tr!("board {path}: the repository {repo} has no clone (Repositories)", path = path, repo = r)),
+                        _ => None,
+                    };
+                    (clone.unwrap_or_default(), format!("{}:{path}", repo.as_deref().unwrap_or_default()), unusable)
+                } else {
+                    (vault.clone(), path.to_string(), None)
+                };
+                let file = root.join(path);
                 let folder = file.parent().and_then(Path::file_name).map(|f| f.to_string_lossy().into_owned());
                 let name = repo.clone().or(folder).unwrap_or_else(|| b.path.clone());
-                BoardRef { file, name, repo }
+                BoardRef { file, root, in_repo: b.in_repo, id, unusable, name, repo }
             })
             .collect();
         Self { shared: Arc::new(Shared { vault, boards, ..Default::default() }) }
@@ -137,7 +158,15 @@ impl Actions {
                 return None;
             }
         };
-        let mut folders: Vec<(PathBuf, RecursiveMode)> = self.shared.boards.iter().filter_map(|b| b.file.parent()).map(|d| (d.to_path_buf(), RecursiveMode::Recursive)).collect();
+        // A board at its clone's root: that folder alone, not the whole repository (its build, its
+        // dependencies); its notes elsewhere are read again at the fallback's pass.
+        let mut folders: Vec<(PathBuf, RecursiveMode)> = self
+            .shared
+            .boards
+            .iter()
+            .filter(|b| b.unusable.is_none())
+            .filter_map(|b| b.file.parent().map(|d| (d.to_path_buf(), if b.in_repo && d == b.root { RecursiveMode::NonRecursive } else { RecursiveMode::Recursive })))
+            .collect();
         folders.sort();
         folders.dedup_by(|a, b| a.0 == b.0);
         for (dir, mode) in &folders {
@@ -187,14 +216,17 @@ impl Actions {
         if sh.boards.is_empty() {
             bail!("{}", tr("no board: add [[obsidian.boards]]"));
         }
-        if !sh.vault.is_dir() {
+        if sh.boards.iter().any(|b| !b.in_repo) && !sh.vault.is_dir() {
             bail!("{}", tr!("vault not found: {path}", path = sh.vault.display()));
+        }
+        if let Some(why) = sh.boards.iter().find_map(|b| b.unusable.clone()) {
+            bail!("{why}");
         }
         let mut cards = Vec::new();
         let mut pick_boards = Vec::new();
         let mut statuses: Vec<StatusOption> = Vec::new();
         let mut boards = Vec::new();
-        let mut vault_index: Option<HashMap<String, PathBuf>> = None;
+        let mut root_index: HashMap<PathBuf, HashMap<String, PathBuf>> = HashMap::new();
         for board in &sh.boards {
             let text = std::fs::read_to_string(&board.file).with_context(|| tr!("reading {path}", path = board.file.display()))?;
             let lanes = parse_board(&text);
@@ -207,8 +239,8 @@ impl Actions {
                     statuses.push(s.clone());
                 }
             }
-            boards.push(SprintBoard { id: board.file.strip_prefix(&sh.vault).unwrap_or(&board.file).to_string_lossy().into_owned(), name: board.name.clone(), statuses: lane_statuses.clone() });
-            let dir = board.file.parent().unwrap_or(&sh.vault);
+            boards.push(SprintBoard { id: board.id.clone(), name: board.name.clone(), statuses: lane_statuses.clone() });
+            let dir = board.file.parent().unwrap_or(&board.root);
             let mut index: Option<HashMap<String, PathBuf>> = None;
             let mut to_pick = Vec::new();
             for (lane, status) in lanes.iter().zip(&lane_statuses) {
@@ -220,7 +252,7 @@ impl Actions {
                     if card.checked || status.closed {
                         continue;
                     }
-                    let note = link(&card.text).and_then(|target| self.resolve(&target, dir, &mut index, &mut vault_index));
+                    let note = link(&card.text).and_then(|target| resolve(&target, &board.root, dir, &mut index, &mut root_index));
                     let entry = self.entry(board, card, rank, &status.status, note, &lane_statuses);
                     if pick.contains(&status.status) {
                         to_pick.push(entry.ticket.clone());
@@ -235,7 +267,7 @@ impl Actions {
                     tone: "info".into(),
                     pick: true,
                     sync: false,
-                    url: self.url_of(Some(&board.file)),
+                    url: self.url_of(board, Some(&board.file)),
                     tickets: to_pick,
                     statuses: lane_statuses.clone(),
                 });
@@ -244,7 +276,7 @@ impl Actions {
         let sprint = Sprint {
             name: "Kanban".into(),
             list_id: String::new(),
-            url: self.url_of(None),
+            url: self.vault_url(),
             start: None,
             end: None,
             tickets: cards.iter().filter(|e| !pick.contains(&e.ticket.status)).map(|e| e.ticket.clone()).collect(),
@@ -254,22 +286,11 @@ impl Actions {
         Ok(Read { sprint, pickup: Pickup { statuses: pick.to_vec(), boards: pick_boards }, cards })
     }
 
-    /// The note a link names: a path in the vault, or a name found in the board's folder first.
-    fn resolve(&self, target: &str, dir: &Path, index: &mut Option<HashMap<String, PathBuf>>, vault_index: &mut Option<HashMap<String, PathBuf>>) -> Option<PathBuf> {
-        let vault = &self.shared.vault;
-        if target.contains('/') {
-            let p = vault.join(format!("{target}.md"));
-            return p.is_file().then_some(p);
-        }
-        let local = index.get_or_insert_with(|| markdown_files(dir)).get(target).cloned();
-        local.or_else(|| vault_index.get_or_insert_with(|| markdown_files(vault)).get(target).cloned())
-    }
-
     fn entry(&self, board: &BoardRef, card: &Card, nth: usize, status: &str, note: Option<PathBuf>, statuses: &[StatusOption]) -> Entry {
         let front = note.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| frontmatter(&t).0).unwrap_or_default();
         let tags = tags(&card.text);
         let field = |k: &str| front.get(k).map(String::as_str).filter(|v| !v.is_empty());
-        let rel = |p: &Path| p.strip_prefix(&self.shared.vault).unwrap_or(p).to_string_lossy().into_owned();
+        let rel = |p: &Path| p.strip_prefix(&board.root).unwrap_or(p).to_string_lossy().into_owned();
         let key = match &note {
             Some(n) => rel(n),
             None => card.text.clone(),
@@ -283,12 +304,12 @@ impl Actions {
             blocking: Vec::new(),
             id: field("id").map(String::from).or(titled_id).unwrap_or_default(),
             // Two cards reading the same: the later ones keyed by their rank too.
-            task_id: if nth == 0 { format!("{}#{key}", rel(&board.file)) } else { format!("{}#{key}#{nth}", rel(&board.file)) },
+            task_id: if nth == 0 { format!("{}#{key}", board.id) } else { format!("{}#{key}#{nth}", board.id) },
             parent: None,
             priority: field("priority").and_then(priority).or_else(|| tags.iter().find_map(|t| priority(t))),
             task_type: None,
             task_type_icon: None,
-            list: Some(ListRef { id: rel(&board.file), name: board.name.clone() }),
+            list: Some(ListRef { id: board.id.clone(), name: board.name.clone() }),
             repo: board.repo.clone(),
             description: None,
             time_estimate: None,
@@ -298,22 +319,31 @@ impl Actions {
             status: status.to_string(),
             closed: false,
             assignees: Vec::new(),
-            url: self.url_of(Some(note.as_deref().unwrap_or(&board.file))),
+            url: self.url_of(board, Some(note.as_deref().unwrap_or(&board.file))),
             created_at: field("created").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).and_then(|d| d.and_hms_opt(0, 0, 0)).map(|d| d.and_utc()),
             updated_at: updated,
         };
         Entry { ticket, board: board.file.clone(), card: card.text.clone(), nth, note, body: card.body.clone(), tags, statuses: statuses.to_vec() }
     }
 
-    /// `obsidian://open` on the vault, or on one of its files.
-    fn url_of(&self, file: Option<&Path>) -> String {
+    /// `obsidian://open` on the vault.
+    fn vault_url(&self) -> String {
         let vault = self.shared.vault.file_name().map(|v| v.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut url = format!("obsidian://open?vault={}", encode(&vault));
-        if let Some(f) = file {
-            let rel = f.strip_prefix(&self.shared.vault).unwrap_or(f).with_extension("");
-            url.push_str(&format!("&file={}", encode(&rel.to_string_lossy())));
+        format!("obsidian://open?vault={}", encode(&vault))
+    }
+
+    /// `obsidian://open` on a file of a board: in the vault, by its path there; in a repository's
+    /// clone, by its full path (Obsidian opens it if the clone, or a folder of it, is a vault of its own).
+    fn url_of(&self, board: &BoardRef, file: Option<&Path>) -> String {
+        match file {
+            Some(f) if board.in_repo => format!("obsidian://open?path={}", encode(&f.to_string_lossy())),
+            Some(f) => {
+                let rel = f.strip_prefix(&self.shared.vault).unwrap_or(f).with_extension("");
+                format!("{}&file={}", self.vault_url(), encode(&rel.to_string_lossy()))
+            }
+            None if board.in_repo => format!("obsidian://open?path={}", encode(&board.file.to_string_lossy())),
+            None => self.vault_url(),
         }
-        url
     }
 
     /// A card's preview: `id` is its key (`task_id`), or its displayed id (the first board's card
@@ -416,15 +446,15 @@ impl Actions {
     fn note_status(&self, board: &Path, status: &str) -> Option<String> {
         let mut boards: Vec<&BoardRef> = self.shared.boards.iter().filter(|b| b.file == board).collect();
         boards.extend(self.shared.boards.iter().filter(|b| b.file != board));
-        let mut vault_index = None;
+        let mut root_index = HashMap::new();
         for b in boards {
             let Ok(text) = std::fs::read_to_string(&b.file) else { continue };
-            let dir = b.file.parent().unwrap_or(&self.shared.vault);
+            let dir = b.file.parent().unwrap_or(&b.root);
             let mut index = None;
             let mut counts: HashMap<String, usize> = HashMap::new();
             let cards = parse_board(&text).into_iter().filter(|l| status_of(&l.name) == status).flat_map(|l| l.cards);
             for card in cards.take(10) {
-                let Some(note) = link(&card.text).and_then(|t| self.resolve(&t, dir, &mut index, &mut vault_index)) else { continue };
+                let Some(note) = link(&card.text).and_then(|t| resolve(&t, &b.root, dir, &mut index, &mut root_index)) else { continue };
                 let Ok(note) = std::fs::read_to_string(note) else { continue };
                 if let Some(v) = frontmatter(&note).0.remove("status").filter(|v| !v.is_empty()) {
                     *counts.entry(v).or_default() += 1;
@@ -479,7 +509,7 @@ impl Actions {
         let title = new.title.split_whitespace().collect::<Vec<_>>().join(" ");
         anyhow::ensure!(!title.is_empty(), "{}", tr("the card needs a title"));
         let sh = &self.shared;
-        let b = sh.boards.iter().find(|b| b.file.strip_prefix(&sh.vault).unwrap_or(&b.file).to_string_lossy() == board).with_context(|| tr!("no board \"{board}\"", board = board))?;
+        let b = sh.boards.iter().find(|b| b.id == board).with_context(|| tr!("no board \"{board}\"", board = board))?;
         let text = std::fs::read_to_string(&b.file).with_context(|| tr!("reading {path}", path = b.file.display()))?;
         anyhow::ensure!(parse_board(&text).iter().any(|l| status_of(&l.name) == status), "{}", tr!("no lane \"{lane}\" on {board}", lane = status, board = b.name));
         let created = Local::now().format("%Y-%m-%d").to_string();
@@ -507,7 +537,7 @@ impl Actions {
             None if !new.description.trim().is_empty() => {
                 let stem = file_safe(&title);
                 anyhow::ensure!(!stem.is_empty(), "{}", tr("the card needs a title"));
-                let folder = b.file.parent().unwrap_or(&sh.vault);
+                let folder = b.file.parent().unwrap_or(&b.root);
                 let fields = [("title", yaml_str(&title)), ("created", created)];
                 let path = folder.join(format!("{stem}.md"));
                 write_note(&path, &edit::new_note(None, &fields, &title, &new.description))?;
@@ -532,16 +562,28 @@ impl Actions {
 
     /// The folder of the notes a board's cards link (the most common one), if they link any.
     fn notes_folder(&self, board: &BoardRef, text: &str) -> Option<PathBuf> {
-        let dir = board.file.parent().unwrap_or(&self.shared.vault);
-        let (mut index, mut vault_index) = (None, None);
+        let dir = board.file.parent().unwrap_or(&board.root);
+        let (mut index, mut root_index) = (None, HashMap::new());
         let mut counts: HashMap<PathBuf, usize> = HashMap::new();
         for card in parse_board(text).iter().flat_map(|l| &l.cards) {
-            if let Some(folder) = link(&card.text).and_then(|t| self.resolve(&t, dir, &mut index, &mut vault_index)).and_then(|n| n.parent().map(Path::to_path_buf)) {
+            if let Some(folder) = link(&card.text).and_then(|t| resolve(&t, &board.root, dir, &mut index, &mut root_index)).and_then(|n| n.parent().map(Path::to_path_buf)) {
                 *counts.entry(folder).or_default() += 1;
             }
         }
         counts.into_iter().max_by_key(|(p, n)| (*n, std::cmp::Reverse(p.clone()))).map(|(p, _)| p)
     }
+}
+
+/// The note a link names: a path from the board's root (the vault, or its repository's clone), or
+/// a name found in the board's folder first, then anywhere under its root. `roots`: each root's
+/// notes by name, read once.
+fn resolve(target: &str, root: &Path, dir: &Path, index: &mut Option<HashMap<String, PathBuf>>, roots: &mut HashMap<PathBuf, HashMap<String, PathBuf>>) -> Option<PathBuf> {
+    if target.contains('/') {
+        let p = root.join(format!("{target}.md"));
+        return p.is_file().then_some(p);
+    }
+    let local = index.get_or_insert_with(|| markdown_files(dir)).get(target).cloned();
+    local.or_else(|| roots.entry(root.to_path_buf()).or_insert_with(|| markdown_files(root)).get(target).cloned())
 }
 
 /// A new note, never over another.
@@ -701,8 +743,48 @@ fn frontmatter(text: &str) -> (BTreeMap<String, String>, &str) {
     (fields, body)
 }
 
+/// The Kanban boards of a repository's clone (a Markdown file whose frontmatter has
+/// `kanban-plugin`), by their path there, `/`-separated, sorted: what Settings offers to add.
+/// Hidden and `BUILT` folders skipped, six levels deep at most.
+pub fn kanban_files(root: &Path) -> Vec<String> {
+    use std::io::Read;
+    let mut found = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((d, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = e.file_type() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            if kind.is_dir() {
+                if depth < 6 && !BUILT.contains(&name.as_str()) {
+                    stack.push((e.path(), depth + 1));
+                }
+            } else if kind.is_file() && name.ends_with(".md") {
+                // Its frontmatter only: the head of the file.
+                let mut head = [0u8; 1024];
+                let n = std::fs::File::open(e.path()).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+                let text = String::from_utf8_lossy(&head[..n]);
+                let front = text.strip_prefix("---").and_then(|t| t.split("\n---").next()).unwrap_or("");
+                if front.lines().any(|l| l.trim_start().starts_with("kanban-plugin:"))
+                    && let Ok(rel) = e.path().strip_prefix(root)
+                {
+                    found.push(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Folders of a repository's clone that hold no notes of its own: dependencies, builds.
+pub const BUILT: [&str; 6] = ["node_modules", "target", "dist", "build", "vendor", "__pycache__"];
+
 /// The Markdown files under a folder, by name without `.md` (the first found wins, as Obsidian's
-/// shortest-path links do). Hidden folders (`.obsidian`, `.git`, `.trash`) are skipped.
+/// shortest-path links do). Hidden folders (`.obsidian`, `.git`, `.trash`) and `BUILT` ones are skipped.
 fn markdown_files(dir: &Path) -> HashMap<String, PathBuf> {
     let mut found = HashMap::new();
     let mut stack = vec![(dir.to_path_buf(), 0)];
@@ -716,7 +798,9 @@ fn markdown_files(dir: &Path) -> HashMap<String, PathBuf> {
                 continue;
             }
             if path.is_dir() {
-                subdirs.push(path);
+                if !BUILT.contains(&name.as_str()) {
+                    subdirs.push(path);
+                }
             } else if let Some(stem) = name.strip_suffix(".md") {
                 found.entry(stem.to_string()).or_insert(path);
             }
@@ -800,7 +884,7 @@ mod tests {
         std::fs::write(vault.join("Projects/Things/Board.md"), BOARD).unwrap();
         std::fs::write(tickets.join("T-2.md"), "---\nid: T-2\ntitle: Parse the lanes\npriority: p2\ncreated: 2026-10-01\n---\nBody\n").unwrap();
         let cfg: ObsidianConfig = toml::from_str(&format!("vault = {:?}\n[[boards]]\npath = \"Projects/Things/Board.md\"\nrepo = \"Things\"\n", vault.to_string_lossy())).unwrap();
-        let actions = Actions::new(&cfg);
+        let actions = Actions::new(&cfg, &[]);
         let Read { sprint, cards, .. } = actions.read().unwrap();
         assert_eq!(sprint.tickets.len(), 3, "open cards only");
         let t = &sprint.tickets[0];
@@ -830,6 +914,45 @@ mod tests {
     /// Changes from the window land in the files: the card moves, its note's status follows the
     /// lane's other notes, the priority and the comments go where they live.
     #[test]
+    fn reads_and_writes_a_board_in_a_repository_s_clone() {
+        let base = std::env::temp_dir().join(format!("prism-obsidian-r-{}", std::process::id()));
+        let (vault, clone) = (base.join("Notes"), base.join("things"));
+        std::fs::create_dir_all(vault.join("V/Tickets")).unwrap();
+        std::fs::write(vault.join("V/Board.md"), "## Todo\n\n- [ ] [[T-1]]\n").unwrap();
+        std::fs::write(vault.join("V/Tickets/T-1.md"), "---\nid: T-1\ntitle: In the vault\n---\n").unwrap();
+        std::fs::create_dir_all(clone.join("docs/tickets")).unwrap();
+        std::fs::create_dir_all(clone.join("node_modules/x")).unwrap();
+        std::fs::write(clone.join("docs/Board.md"), "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] [[T-1]]\n\n## Doing\n\n").unwrap();
+        std::fs::write(clone.join("docs/tickets/T-1.md"), "---\nid: T-1\ntitle: In the repo\n---\nWith the code\n").unwrap();
+        std::fs::write(clone.join("node_modules/x/Board.md"), "---\nkanban-plugin: board\n---\n").unwrap();
+        std::fs::write(clone.join("README.md"), "# Things\n").unwrap();
+        assert_eq!(kanban_files(&clone), ["docs/Board.md"], "a dependency's board is not the repository's");
+
+        let cfg: ObsidianConfig = toml::from_str(&format!("vault = {:?}\n[[boards]]\npath = \"V/Board.md\"\nrepo = \"V\"\n[[boards]]\npath = \"docs/Board.md\"\nrepo = \"Things\"\nin_repo = true\n", vault.to_string_lossy())).unwrap();
+        let actions = Actions::new(&cfg, &[("Things".into(), clone.clone())]);
+        let hub = Hub::new();
+        actions.publish(&hub).unwrap();
+        let sprint = hub.subscribe().borrow().sprint.clone().unwrap();
+        assert_eq!(sprint.boards.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["V/Board.md", "Things:docs/Board.md"]);
+        let ours = sprint.tickets.iter().find(|t| t.repo.as_deref() == Some("Things")).unwrap();
+        assert_eq!((ours.name.as_str(), ours.task_id.as_str()), ("In the repo", "Things:docs/Board.md#docs/tickets/T-1.md"), "its note found in the clone, not the vault's T-1");
+        assert!(ours.url.starts_with("obsidian://open?path=") && ours.url.contains("tickets%2FT-1.md"), "{}", ours.url);
+
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(actions.set_status(&hub, &ours.task_id, "doing")).unwrap();
+        assert!(std::fs::read_to_string(clone.join("docs/Board.md")).unwrap().contains("## Doing\n\n- [ ] [[T-1]]"), "written in the clone");
+        assert!(std::fs::read_to_string(vault.join("V/Board.md")).unwrap().contains("## Todo\n\n- [ ] [[T-1]]"), "the vault's board untouched");
+        let made = rt.block_on(actions.create(&hub, &crate::tracker::NewTicket { board: "Things:docs/Board.md".into(), status: "todo".into(), title: "Next".into(), description: String::new(), ..Default::default() })).unwrap();
+        assert!(made.starts_with("Things:docs/Board.md#"), "{made}");
+        assert!(clone.join("docs/tickets").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("T-2")), "its note numbered beside the others, in the clone");
+
+        // A repository without a clone: said, not a board of the vault.
+        let lost = Actions::new(&cfg, &[]);
+        assert!(lost.read().err().unwrap().to_string().contains("Things"));
+        std::fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
     fn writes_back_to_the_vault() {
         let vault = std::env::temp_dir().join(format!("prism-obsidian-w-{}", std::process::id())).join("Notes");
         let tickets = vault.join("P/Tickets");
@@ -839,7 +962,7 @@ mod tests {
         std::fs::write(tickets.join("T-1.md"), "---\nid: T-1\ntitle: One\nstatus: todo\npriority: p3\n---\nBody\n").unwrap();
         std::fs::write(tickets.join("T-9.md"), "---\nid: T-9\nstatus: in-progress\n---\n").unwrap();
         let cfg: ObsidianConfig = toml::from_str(&format!("vault = {:?}\n[[boards]]\npath = \"P/Board.md\"\nrepo = \"P\"\n", vault.to_string_lossy())).unwrap();
-        let actions = Actions::new(&cfg);
+        let actions = Actions::new(&cfg, &[]);
         let hub = Hub::new();
         actions.publish(&hub).unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
@@ -884,7 +1007,7 @@ mod tests {
         std::fs::write(vault.join("Q.md"), "## Todo\n\n- [ ] C-1 — loose\n").unwrap();
         std::fs::write(tickets.join("T-008 — Old.md"), "---\nid: T-008\ntitle: Old\nstatus: todo\ntags: [x]\n---\n# Old\n\n## Context\n\nwhy\n").unwrap();
         let cfg: ObsidianConfig = toml::from_str(&format!("vault = {:?}\n[[boards]]\npath = \"P/Board.md\"\n[[boards]]\npath = \"Q.md\"\n", vault.to_string_lossy())).unwrap();
-        let actions = Actions::new(&cfg);
+        let actions = Actions::new(&cfg, &[]);
         let hub = Hub::new();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let key = rt.block_on(actions.create(&hub, &new("P/Board.md", "backlog", "Fix: the  parser", ""))).unwrap();
@@ -929,7 +1052,7 @@ mod tests {
         std::fs::write(vault.join("P/Board.md"), "## Todo\n\n- [ ] One\n").unwrap();
         let cfg: ObsidianConfig = toml::from_str(&format!("vault = {:?}\n[[boards]]\npath = \"P/Board.md\"\n", vault.to_string_lossy())).unwrap();
         let hub = Hub::new();
-        let reader = prism_base::rt::spawn(Actions::new(&cfg).run(hub.clone()));
+        let reader = prism_base::rt::spawn(Actions::new(&cfg, &[]).run(hub.clone()));
         let count = |hub: &Hub| hub.subscribe().borrow().sprint.as_ref().map_or(0, |s| s.tickets.len());
         let wait = |want: usize| {
             let hub = hub.clone();

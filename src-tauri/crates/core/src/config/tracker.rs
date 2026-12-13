@@ -270,12 +270,18 @@ fn default_jira_poll() -> u64 {
     60
 }
 
-/// An Obsidian Kanban board: a Markdown file of the vault, and the repository its tickets belong to.
+/// An Obsidian Kanban board: a Markdown file of the vault, or of a repository's clone (`in_repo`),
+/// and the repository its tickets belong to.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ObsidianBoard {
-    /// Path of the board's file, relative to the vault (`Projets/Things/Board.md`).
+    /// Path of the board's file, relative to the vault (`Projets/Things/Board.md`); with
+    /// `in_repo`, relative to its repository's clone (`docs/Board.md`).
     pub path: String,
+    /// The board is versioned with the code: its file and its cards' notes are in `repo`'s clone,
+    /// read and written there (a change is the clone's, to commit).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_repo: bool,
     /// The repository (`[[repos]] name`) its tickets are worked on in: their identifiers are
     /// resolved in it, and it names the board in Prism. Absent: the file's folder names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

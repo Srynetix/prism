@@ -59,8 +59,9 @@ export interface FieldSpec {
   /** Value of a new table row. */
   blank?: Record<string, unknown>
   check?: CheckSpec
-  /** `views`: a button opens the pages wizard and its templates. */
-  seed?: 'views'
+  /** `views`: a button opens the pages wizard and its templates. `repo-boards`: the Kanban boards
+   * of the repositories' clones offered (Obsidian). */
+  seed?: 'views' | 'repo-boards'
   /**
    * Other words the search finds it by, comma-separated, written in English and translated like
    * the label: « police » finds Font, « sombre » the theme.
@@ -522,11 +523,12 @@ export const SCHEMA: SectionSpec[] = [
     fields: [
       { key: 'vault', label: t('Vault'), hint: t('The vault’s folder: board paths start there, and its name opens the links in Obsidian.'), kind: 'path', check: 'directory' },
       {
-        key: 'boards', label: t('Boards'), kind: 'table', blank: { path: '' },
-        hint: t('One per repository. Its tickets’ ids resolve in that repository (worktrees, agents, MRs), so two projects can both have a T-12. Absent: the board’s folder names it. Id prefix: a pattern Prism adds -<number> to (T, [ABCLM] for A-07 to M-23, KB|TH), found in branches, MR titles and notes; no capturing group. Absent: Tracker › Ticket prefix.'),
+        key: 'boards', label: t('Boards'), kind: 'table', blank: { path: '' }, seed: 'repo-boards',
+        hint: t('One per repository. Its tickets’ ids resolve in that repository (worktrees, agents, MRs), so two projects can both have a T-12. Absent: the board’s folder names it. In the repository: the board is versioned with the code, its path and its notes in the repository’s clone, Prism’s changes left there to commit; Find in the repositories offers the Kanban boards found there. Id prefix: a pattern Prism adds -<number> to (T, [ABCLM] for A-07 to M-23, KB|TH), found in branches, MR titles and notes; no capturing group. Absent: Tracker › Ticket prefix.'),
         columns: [
           { key: 'path', label: t('Board'), kind: 'text', placeholder: 'Projects/Things/Board.md' },
           { key: 'repo', label: t('Repository'), kind: 'text', optional: true, placeholder: t('its [[repos]] name'), width: '160px' },
+          { key: 'in_repo', label: t('In the repository'), kind: 'toggle', width: '110px' },
           { key: 'prefix', label: t('Id prefix'), kind: 'text', optional: true, placeholder: t('T, or [ABCLM]'), width: '120px' },
         ],
       },

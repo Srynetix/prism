@@ -679,6 +679,14 @@ uses = ["time"]
 # repo = "Things"                     # its [[repos]] name: ids resolve in it; absent, the folder names it
 # prefix = "[ABCLM]"                  # its ids' prefix, a pattern Prism adds -<number> to (A-07 to M-23);
 #                                     # no capturing group. Absent: [tracker] ticket_prefix
+#
+# A board versioned with the code: its file and its cards' notes in the repository's clone
+# ([[repos]] path), read and written there (Prism's changes left in the clone, to commit).
+# Settings › Work › Tracker › Obsidian › Find in the repositories offers the Kanban files found there.
+# [[obsidian.boards]]
+# path = "docs/Board.md"              # relative to the repository's clone
+# repo = "Things"
+# in_repo = true
 
 # Jira Cloud as the tracker ([tracker] provider = "jira"): the active sprint of a Scrum board, or the
 # open issues of a Kanban one. An issue's status is its Jira status, lowercased (the flow statuses

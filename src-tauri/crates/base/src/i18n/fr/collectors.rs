@@ -69,6 +69,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no answer from Google within 5 minutes: sign in again", "pas de réponse de Google en 5 minutes : reconnectez-vous"),
     ("no board \"{board}\"", "pas de tableau « {board} »"),
     ("no board: add [[obsidian.boards]]", "aucun tableau : ajoutez [[obsidian.boards]]"),
+    ("board {path}: in a repository, but which one (repo)", "tableau {path} : dans un dépôt, mais lequel (repo)"),
+    ("board {path}: the repository {repo} has no clone (Repositories)", "tableau {path} : le dépôt {repo} n’a pas de clone (Dépôts)"),
     ("no board: set [jira] board", "aucun tableau : renseignez [jira] board"),
     ("no Claude Code credentials (.credentials.json)", "pas d’identifiants Claude Code (.credentials.json)"),
     ("no Claude Code credentials for {dir} in the keychain: log in once with that account", "pas d’identifiants Claude Code pour {dir} dans le trousseau : connectez-vous une fois avec ce compte"),
