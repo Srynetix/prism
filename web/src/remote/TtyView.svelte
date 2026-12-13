@@ -5,7 +5,7 @@
   import OverlapChip from '../components/OverlapChip.svelte'
   import AsideChip from '../components/AsideChip.svelte'
   import { overlapsOfAgent } from '../overlaps'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { t, tc } from '../i18n.svelte'
   import { Terminal } from '@xterm/xterm'
   import '@xterm/xterm/css/xterm.css'
@@ -22,7 +22,7 @@
   import { live } from '../live.svelte'
   import { parse, type Line } from '../ansi'
   import { cliOf } from '../agent-cli'
-  import { plans } from '../agents.svelte'
+  import { agentsView, plans } from '../agents.svelte'
   import ChatView from '../components/chat/ChatView.svelte'
   import SlashMenu from '../components/SlashMenu.svelte'
   import AttachButton from '../components/chat/AttachButton.svelte'
@@ -97,7 +97,9 @@
   })
   const TABS = $derived<[Tab, string][]>([...(chats ? [['chat', t('Chat')] as [Tab, string]] : []), ['terminal', t('Terminal')], ['diff', t('Diff')], ...(quickAgent && plans(quickAgent) ? [['plan', t('Plan')] as [Tab, string]] : []), ['files', t('Files')], ['shell', t('Shell')], ['tasks', t('Tasks')], ['web', newArtifacts ? `${t('Web')} · ${newArtifacts}` : t('Web')], ['activity', t('Activity')], ['launch', tc('infra', 'Launch')], ['notes', t('Notes')]])
   /** The tab picked; until then, its conversation when it has one. */
-  let picked = $state<Tab | null>(null)
+  // Asked from the assistant's « Terminal »: on its terminal from the start, once.
+  let picked = $state<Tab | null>(untrack(() => !shell && agentsView.onTerminal) ? 'terminal' : null)
+  agentsView.onTerminal = false
   const tab = $derived<Tab>(picked ?? (chats ? 'chat' : 'terminal'))
   /** The tabs always shown (and the one picked among the others); the others behind More. */
   const MAIN: Tab[] = ['chat', 'terminal', 'diff']

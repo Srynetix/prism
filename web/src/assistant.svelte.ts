@@ -23,7 +23,11 @@ import type { ToldLine } from './bindings/ToldLine'
 export type AssistantTab = 'thread' | 'conversations' | 'orders' | 'memory'
 
 /** `selected`: the side thread shown in the Side threads tab. */
-export const assistantView = $state({ open: false, selected: null as string | null, tab: 'thread' as AssistantTab, asking: false })
+/**
+ * `terminal`: the conversation shown in its terminal (its CLI's own screen: menus, a choice the
+ * Chat does not offer) instead of its Chat; kept from one conversation to the next.
+ */
+export const assistantView = $state({ open: false, selected: null as string | null, tab: 'thread' as AssistantTab, asking: false, terminal: false })
 
 /** The assistant can be asked: the app (agents run there), the agents on, the assistant on. */
 export const assistantOn = () => hasCore() && isDesktop() && assistantEnabled()

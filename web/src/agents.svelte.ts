@@ -59,6 +59,8 @@ export const agentsView = $state({
   fresh: 0,
   /** What to show as the view opens, asked from outside (`openAgents(…, 'waiting')`): taken by the view. */
   focus: null as AgentsFocus | null,
+  /** The phone's agent sheet opens on its terminal, not its Chat (the assistant's « Terminal »): taken by the sheet. */
+  onTerminal: false,
 })
 
 /** `waiting`: the Agents view by status, on the first agent waiting for me (the « À vous » badges). */
