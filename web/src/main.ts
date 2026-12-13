@@ -1,5 +1,5 @@
 import { mount, unmount } from 'svelte'
-import { hasCore, invoke, isDesktop, machine, profileWindow, useTransport } from './bridge'
+import { askWindow, hasCore, invoke, isDesktop, machine, profileWindow, useTransport } from './bridge'
 import { openLink } from './links'
 import './app.css'
 import { preload } from './persist'
@@ -64,5 +64,6 @@ await (await import('./i18n.svelte')).loadLanguage()
 await (await import('./modules/modules.svelte')).loadModules()
 const { initTheme } = await import('./theme.svelte')
 initTheme()
-const { default: App } = await import('./App.svelte')
+// The assistant's floating window (`ask`): its field and its thread's last words, not the app.
+const { default: App } = askWindow() ? await import('./components/assistant/AskWindow.svelte') : await import('./App.svelte')
 export default mount(App, { target: document.getElementById('app')! })

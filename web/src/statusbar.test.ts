@@ -7,7 +7,8 @@ describe('fullOrder', () => {
   })
   it('keeps the order given and puts back what it leaves out after its default neighbour', () => {
     const order = fullOrder(['clock', SIDE_BREAK, 'claude'])
-    expect(order[0]).toBe('clock')
+    // The assistant's dot, first by default, has no neighbour before it: first still.
+    expect(order.slice(0, 2)).toEqual(['assistant', 'clock'])
     expect(order.indexOf('claude')).toBeGreaterThan(order.indexOf(SIDE_BREAK))
     expect(order.indexOf('pipeline')).toBe(order.indexOf('claude') + 1)
     expect(new Set(order).size).toBe(DEFAULT_ORDER.length)
@@ -23,7 +24,7 @@ describe('fullOrder', () => {
 describe('former ids', () => {
   it('read update, packs and problems as the one prism item', () => {
     const order = fullOrder(['clock', 'update', 'problems', SIDE_BREAK, 'claude'])
-    expect(order.slice(0, 2)).toEqual(['clock', 'prism'])
+    expect(order.slice(0, 3)).toEqual(['assistant', 'clock', 'prism'])
     expect(order).not.toContain('update')
     expect(order).not.toContain('problems')
   })
@@ -36,7 +37,7 @@ describe('former ids', () => {
 describe('the default bar', () => {
   it('shows what waits for you, the work and the computer, and hides the rest', () => {
     const [left, right] = arrange([], DEFAULT_HIDDEN)
-    expect(left.zones.map((z) => [z.zone, z.items.map((i) => i.id)])).toEqual([['you', ['claude', 'pipeline', 'meeting']], ['work', ['repos', 'sprint']]])
+    expect(left.zones.map((z) => [z.zone, z.items.map((i) => i.id)])).toEqual([['you', ['assistant', 'claude', 'pipeline', 'meeting']], ['work', ['repos', 'sprint']]])
     expect(right.zones.map((z) => [z.zone, z.items.map((i) => i.id)])).toEqual([['machine', ['usage', 'prism', 'zoom', 'clock']]])
   })
 })
@@ -45,7 +46,7 @@ describe('arrange', () => {
   it('puts what waits for you first, in its own zone, and leaves hidden items out', () => {
     const [left, right] = arrange([], ['shells'])
     expect(left.zones[0].zone).toBe('you')
-    expect(left.zones[0].items[0].id).toBe('claude')
+    expect(left.zones[0].items.map((i) => i.id).slice(0, 2)).toEqual(['assistant', 'claude'])
     expect(left.zones.flatMap((z) => z.items.map((i) => i.id))).not.toContain('shells')
     expect(right.zones.at(-1)!.items.at(-1)!.id).toBe('clock')
   })

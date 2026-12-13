@@ -50,6 +50,9 @@ export const machineProfile = (): string | null => (globalThis as { __PRISM_MACH
  */
 export const profileWindow = (): string | null => (globalThis as { __PRISM_PROFILE_WINDOW__?: string }).__PRISM_PROFILE_WINDOW__ ?? null
 
+/** The assistant's floating window (`ask`: the global shortcut, `prism ask`), not the main one. */
+export const askWindow = (): boolean => (globalThis as { __PRISM_ASK__?: boolean }).__PRISM_ASK__ === true
+
 /**
  * The core runs on this computer: the paths it answers are this computer's, its apps and its file
  * manager too (pickers, Reveal in Finder, Open in…). A desktop window, not a machine's.
@@ -57,7 +60,7 @@ export const profileWindow = (): string | null => (globalThis as { __PRISM_PROFI
 export const isLocal = (): boolean => isDesktop() && machine() === null
 
 /** The app's main window: its own profile's, neither a machine's nor another profile's. */
-export const isMain = (): boolean => isLocal() && profileWindow() === null
+export const isMain = (): boolean => isLocal() && profileWindow() === null && !askWindow()
 
 /** Told of each command the core refused or failed (`problems.svelte.ts`), the caller still told too. */
 let failed: ((command: string, error: unknown) => void) | null = null

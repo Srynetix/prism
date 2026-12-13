@@ -304,6 +304,24 @@ pub fn ask_host(pid: u32, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// `prism ask` asked the app for the assistant's floating window (beside `host-open`).
+pub(super) fn ask_path() -> PathBuf {
+    data_base().join("host-ask")
+}
+
+/// Asks the app holding the windows (`pid`) for the assistant's floating window (`prism ask`).
+pub fn ask_assistant(pid: u32) -> Result<()> {
+    std::fs::create_dir_all(data_base())?;
+    std::fs::write(ask_path(), "")?;
+    wake(pid);
+    Ok(())
+}
+
+/// `prism ask` asked for the floating window since; the request taken.
+pub fn take_ask() -> bool {
+    std::fs::remove_file(ask_path()).is_ok()
+}
+
 /// The profiles asked since (`ask_host`), each once, those that exist.
 pub fn take_requests() -> Vec<String> {
     // Moved aside first: a request written meanwhile goes to a new file, never lost.

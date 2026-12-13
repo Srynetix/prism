@@ -53,8 +53,8 @@ const LOCAL = new Set([
   'update_install',
   'machine_list', 'machine_open', 'machine_token', 'machine_main', 'machine_pair',
 ])
-/** The main window's alone: its Dock icon and menu bar count. */
-const IGNORED = new Set(['set_tray'])
+/** The main window's alone: its Dock icon and menu bar count, the assistant's floating window. */
+const IGNORED = new Set(['set_tray', 'ask_hide', 'ask_thread'])
 /** An agent's terminal: its own socket, through this app (`machine_attach`…). */
 const TERMINAL = new Set(['agent_attach', 'agent_write', 'agent_resize', 'agent_detach'])
 /** Pushed by this computer's app (its menu bar, its player), not by the machine. */

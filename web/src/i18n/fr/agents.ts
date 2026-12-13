@@ -1451,4 +1451,13 @@ export default {
   '{n} cards to validate': '{n} cartes à valider',
   '{n} other unread': '{n} autre non lue',
   '{n} others unread': '{n} autres non lues',
+  'Assistant: a card waits for your click': 'Assistant : une carte attend votre clic',
+  'Assistant: at work': 'Assistant : au travail',
+  'Assistant: nothing to say · its thread': 'Assistant : rien à dire · son fil',
+  'Assistant: something to see': 'Assistant : quelque chose à voir',
+  'Open the thread': 'Ouvrir le fil',
+  'The whole thread, in Prism ({keys})': 'Le fil complet, dans Prism ({keys})',
+  'at work…': 'au travail…',
+  '{n} more cards in the thread': '{n} autres cartes dans le fil',
+  '↵ send · ⇧↵ a line · Esc close · {keys} the whole thread': '↵ envoyer · ⇧↵ une ligne · Échap fermer · {keys} le fil complet',
 } satisfies Dictionary

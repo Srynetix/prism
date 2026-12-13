@@ -60,6 +60,9 @@ pub enum Cmd {
     /// Restart the profile's Prism, rereading config.toml and its packs (started if not running)
     #[command(after_help = "Example:\n  prism --profile perso restart")]
     Restart,
+    /// Open the assistant's floating window over any app (for a key bound in your desktop, where Prism's shortcut is not possible)
+    #[command(after_help = "Example:\n  prism ask")]
+    Ask,
     /// The packs of config.toml, as in Settings › General › Packs
     #[command(subcommand)]
     Pack(Pack),
@@ -213,7 +216,7 @@ pub enum Service {
 fn absent(bin: Bin) -> &'static [&'static str] {
     match bin {
         Bin::App => &["serve"],
-        Bin::Server => &["engine"],
+        Bin::Server => &["engine", "ask"],
     }
 }
 

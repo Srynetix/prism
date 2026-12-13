@@ -74,6 +74,7 @@ fn subcommand(info: &Info, cmd: &Cmd) -> i32 {
         Cmd::Pair => block_on(pair()).map(|()| None),
         Cmd::Peer(action) => peer(action).map(|()| None),
         Cmd::Restart => crate::profile::restart().map(Some),
+        Cmd::Ask => ask().map(|()| None),
         Cmd::Watch => crate::profile::watch(),
         Cmd::Sessions => crate::agents::tmux::daemon::main().map(|()| None),
         Cmd::Pack(action) => pack(action).map(Some),
@@ -106,6 +107,14 @@ fn subcommand(info: &Info, cmd: &Cmd) -> i32 {
             1
         }
     }
+}
+
+/// `prism ask`: the app's assistant window, over whatever has the focus. The app must run (it
+/// holds the assistant); Windows has no app's place: the profile's Prism.
+fn ask() -> anyhow::Result<()> {
+    let pid = crate::profile::host().or_else(|| crate::profile::holder(crate::profile::active()));
+    let pid = pid.ok_or_else(|| anyhow::anyhow!("Prism is not open: start it, then ask again"))?;
+    crate::profile::ask_assistant(pid)
 }
 
 /// `prism pack import | update | remove`: config.toml's packs, as in Settings › General › Packs.

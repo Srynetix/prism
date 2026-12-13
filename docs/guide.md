@@ -456,6 +456,7 @@ keep-running job): not in the help.
 | `peer remove <name>` | Revoke a computer: its windows close within ten seconds | ✓ | ✓ |
 | `peer list` | The computers added, with their date | ✓ | ✓ |
 | `restart` | Restart the profile's Prism, rereading config.toml and its packs (started if not running) | ✓ | ✓ |
+| `ask` | Open the assistant's floating window over any app (for a key bound in your desktop, where Prism's shortcut is not possible) | ✓ | ✓ |
 | `pack import <source>` | Add a pack: a file, a repository's file at a ref, or a starter | ✓ | ✓ |
 | `pack update <name> [ref]` | Update a repository's pack, from its ref or the one given | ✓ | ✓ |
 | `pack remove <name>` | Remove a pack | ✓ | ✓ |

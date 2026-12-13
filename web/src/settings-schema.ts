@@ -255,6 +255,7 @@ export const SCHEMA: SectionSpec[] = [
       { key: 'quiet_hours', syn: t('do not disturb, silence, night'), label: t('Quiet hours'), hint: t('No batch in this span (local, 20:00-08:00): held until it ends. Empty: none.'), kind: 'text', optional: true, placeholder: '20:00-08:00' },
       { key: 'brief_morning', syn: t('brief, summary, morning'), label: t('Morning brief'), hint: t('What awaits you today, written in the thread at this time (HH:MM). Skipped when Prism opens more than three hours later. Empty: none.'), kind: 'text', optional: true, placeholder: '08:45' },
       { key: 'brief_evening', syn: t('wrap-up, summary, evening'), label: t('Evening wrap-up'), hint: t('What moved today and what is left pending, at this time (HH:MM). Empty: none.'), kind: 'text', optional: true, placeholder: '18:00' },
+      { key: 'hotkey', syn: t('shortcut, global, floating window, spotlight, prism ask'), label: t('Global shortcut'), hint: t('Opens its floating window over any app: a field, its last messages, the card that waits. Alt+Space, CmdOrCtrl+Shift+K… Empty: none. Where the system refuses it (Wayland), bind `prism ask` to a key of your desktop.'), kind: 'text', optional: true, placeholder: 'Alt+Space' },
       { key: 'explore_seconds', advanced: true, label: t('Exploration time'), hint: t('How long its read-only subagent may take to explore a repository. Codex: 280 s at most, its own limit for a tool.'), kind: 'number', unit: 'seconds' },
     ],
   },

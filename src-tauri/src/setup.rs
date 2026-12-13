@@ -30,10 +30,12 @@ pub fn run(app: &mut App, hub: state::Hub, time: collectors::time::TimeService, 
 
     // The other computers' Prism, for the status bar and the notifications.
     crate::machines::watch(hub.clone());
-    app::broadcast(app.handle().clone(), hub);
+    app::broadcast(app.handle().clone(), hub.clone());
     #[cfg(any(unix, windows))]
     app::listen_signals(app.handle());
     app::tray(app.handle())?;
+    // The assistant's shortcut and its dot on the menu bar's icon.
+    crate::ask::watch(app.handle().clone(), hub.clone());
     #[cfg(target_os = "macos")]
     menu::install(app.handle())?;
     // The profiles open in windows last time, back; then what launches asked meanwhile.

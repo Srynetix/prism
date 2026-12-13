@@ -1,4 +1,4 @@
-import { hasCore, invoke, isDesktop } from './bridge'
+import { hasCore, invoke, isDesktop, isMain, localListen } from './bridge'
 import { live } from './live.svelte'
 import { agentsEnabled, agentsSettings } from './agents.svelte'
 import { t } from './i18n.svelte'
@@ -41,6 +41,9 @@ export function openAssistant(selected?: string | null, tab?: AssistantTab) {
   assistantView.tab = tab ?? (selected && !inThread ? 'conversations' : 'thread')
   if (selected !== undefined && !inThread) assistantView.selected = selected
 }
+
+// The menu bar's dot or menu, or the floating window's ⌘↵ (`ask::open_thread`): its thread here.
+if (isMain()) void localListen('open-assistant', () => openAssistant(null, 'thread'))
 
 export const closeAssistant = () => (assistantView.open = false)
 export const toggleAssistant = () => (assistantView.open ? closeAssistant() : openAssistant())
@@ -122,6 +125,19 @@ export function markSeen(s: Snapshot | null | undefined) {
   void invoke<void>('assistant_seen')
     .catch(() => {})
     .finally(() => (seeing = false))
+}
+
+/**
+ * Its dot (the status bar's, the menu bar's: `prism_core::assistant::dot`): a card waits for your
+ * click, a line « to see » is unread, its current session is at work, or nothing to say.
+ */
+export type Dot = 'card' | 'notice' | 'working' | 'off'
+export function dotOf(s: Snapshot | null | undefined): Dot {
+  if (proposalsOf(s).length) return 'card'
+  if (unreadOf(s).some((l) => l.level === 'notice')) return 'notice'
+  const cur = currentSession(s)
+  if (cur?.state === 'running' && (cur.status === 'running' || cur.status === 'background')) return 'working'
+  return 'off'
 }
 
 /** The proposals waiting for a click, of one conversation or all. */
