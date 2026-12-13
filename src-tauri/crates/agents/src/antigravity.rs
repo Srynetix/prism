@@ -156,6 +156,129 @@ pub fn transcript_of(conversation: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+// Subagents. agy runs a subagent (`invoke_subagent`) as a conversation of its own, in the same
+// process: its hooks reach Prism as the agent's, and nothing in them names its parent. Its
+// `SessionStart` would make it the agent's conversation (its Chat, its Resume). agy writes the
+// link in its summaries' database (`parent_conversation_id`), once it has summed it up.
+
+/// agy's summaries of its conversations, where a subagent's names its parent.
+fn summaries() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".gemini/antigravity-cli/conversation_summaries.db")).filter(|p| p.is_file())
+}
+
+/// The conversation `conversation` is a subagent of, as agy's summaries say (`None`: none, or not
+/// summed up yet). Read only, never waiting on agy's lock.
+pub fn parent_of(conversation: &str) -> Option<String> {
+    parent_in(&summaries()?, conversation)
+}
+
+fn parent_in(db: &Path, conversation: &str) -> Option<String> {
+    use rusqlite::{Connection, OpenFlags};
+    let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let parent: String = c.query_row("SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?1", [conversation], |r| r.get(0)).ok()?;
+    Some(parent).filter(|p| !p.is_empty() && p != conversation)
+}
+
+/// The conversation a subagent's belongs to, through its parents (a subagent's own subagents
+/// included); the conversation itself when it has none. A link found is kept: it never changes.
+pub fn root_of(conversation: &str) -> String {
+    static ROOTS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+    if let Some(root) = ROOTS.lock().unwrap().get(conversation) {
+        return root.clone();
+    }
+    let Some(db) = summaries() else { return conversation.to_string() };
+    let root = root_in(&db, conversation);
+    if root != conversation {
+        ROOTS.lock().unwrap().insert(conversation.to_string(), root.clone());
+    }
+    root
+}
+
+fn root_in(db: &Path, conversation: &str) -> String {
+    let mut at = conversation.to_string();
+    for _ in 0..8 {
+        match parent_in(db, &at) {
+            Some(p) => at = p,
+            None => break,
+        }
+    }
+    at
+}
+
+/// The transcript the agent's Chat reads for `transcript`: its root conversation's, when it is a
+/// subagent's (an agent that took a subagent's `SessionStart` for its own, before Prism knew).
+pub fn main_transcript(transcript: &Path) -> PathBuf {
+    let conversation = transcript.ancestors().find(|p| p.parent().and_then(Path::file_name).is_some_and(|n| n == "brain")).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    match conversation {
+        Some(c) if root_of(&c) != c => transcript_of(&root_of(&c)).unwrap_or_else(|| transcript.to_path_buf()),
+        _ => transcript.to_path_buf(),
+    }
+}
+
+/// Whose an event is: the agent's own conversation's, or a subagent's.
+#[derive(Debug, PartialEq)]
+pub enum Role {
+    Own,
+    Sub,
+}
+
+/// What `role` remembers of an agent, beside its log (`<agent>.agy-main`): its conversation, whether
+/// its turn is on (a conversation starting then is a subagent's, not a `/clear`), its subagents'.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Main {
+    #[serde(default)]
+    main: Option<String>,
+    #[serde(default)]
+    busy: bool,
+    #[serde(default)]
+    subs: Vec<String>,
+}
+
+/// Whose `event` (in Claude Code's words, `translate`) of `conversation` is, for the agent `agent`:
+/// a conversation agy says is a subagent's, or one first heard of while the agent works, is a
+/// subagent's for good; another, heard of while it waits for you, its next (`/clear`). `background`:
+/// a `Stop` leaving work running. `parent`: agy's word (`parent_of`), asked only for a stranger.
+pub fn role(events: &Path, agent: &str, conversation: &str, event: &str, background: bool, parent: impl FnOnce(&str) -> Option<String>) -> Role {
+    if !valid_agent(agent) || conversation.is_empty() {
+        return Role::Own;
+    }
+    let file = events.join(format!("{agent}.agy-main"));
+    let mut m: Main = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let before = serde_json::to_vec(&m).unwrap_or_default();
+    let role = if m.main.as_deref() == Some(conversation) {
+        Role::Own
+    } else if m.subs.iter().any(|s| s == conversation) {
+        Role::Sub
+    } else if parent(conversation).is_some() || (m.main.is_some() && m.busy) {
+        m.subs.push(conversation.to_string());
+        // A few only: those of the last turns.
+        if m.subs.len() > 32 {
+            m.subs.remove(0);
+        }
+        Role::Sub
+    } else {
+        m.main = Some(conversation.to_string());
+        m.busy = false;
+        Role::Own
+    };
+    if role == Role::Own {
+        match event {
+            "UserPromptSubmit" | "PreToolUse" | "PermissionRequest" => m.busy = true,
+            "Stop" | "StopFailure" => m.busy = background,
+            _ => {}
+        }
+    }
+    let after = serde_json::to_vec(&m).unwrap_or_default();
+    if after != before {
+        // Beside it first: another hook reading meanwhile never reads half of it.
+        let tmp = events.join(format!("{agent}.agy-main.{}", std::process::id()));
+        if std::fs::create_dir_all(events).is_ok() && std::fs::write(&tmp, &after).is_ok() {
+            let _ = std::fs::rename(&tmp, &file);
+        }
+    }
+    role
+}
+
 /// The kind of API error (`prism_core::state::ERROR_KINDS`) that ended its turn: only when its reason says an
 /// error did (`error`, `ERROR`), not a turn cancelled or ended with a message; from its message,
 /// status codes matched as whole words. `None`: it ended well.
@@ -408,7 +531,7 @@ fn logged_context(events: &Path, id: &str) -> Option<u64> {
 /// before them, `.agy-context`).
 pub(crate) fn forget(events: &Path, id: &str) {
     let (status, line) = status_files(events, id);
-    for file in [status, line, events.join(format!("{id}.agy-context"))] {
+    for file in [status, line, events.join(format!("{id}.agy-context")), events.join(format!("{id}.agy-main"))] {
         let _ = std::fs::remove_file(file);
     }
 }
@@ -640,6 +763,54 @@ mod tests {
     fn claude_code_s_events_are_not_its() {
         assert!(!is_its(r#"{"session_id":"x","hook_event_name":"Stop"}"#));
         assert!(!is_its("not json"));
+    }
+
+    /// A subagent's conversation never becomes the agent's: known from agy's summaries, or
+    /// starting while the agent works; a conversation starting while it waits is its next one.
+    #[test]
+    fn tells_a_subagent_s_conversation_from_the_agent_s() {
+        let events = std::env::temp_dir().join(format!("prism-agy-role-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&events);
+        let agent = "0a1b-2c3d";
+        let none = |_: &str| None;
+        let role = |conv: &str, event: &str| role(&events, agent, conv, event, false, none);
+        assert_eq!(role("aaaa-1", "SessionStart"), Role::Own, "the first one is the agent's");
+        assert_eq!(role("aaaa-1", "UserPromptSubmit"), Role::Own);
+        assert_eq!(role("aaaa-1", "PreToolUse"), Role::Own);
+        assert_eq!(role("bbbb-2", "SessionStart"), Role::Sub, "started while the agent works");
+        assert_eq!(role("bbbb-2", "PreToolUse"), Role::Sub);
+        assert_eq!(role("aaaa-1", "PostToolUse"), Role::Own);
+        // Its turn over, work left running (the subagent): still working.
+        assert_eq!(super::role(&events, agent, "aaaa-1", "Stop", true, none), Role::Own);
+        assert_eq!(role("cccc-3", "SessionStart"), Role::Sub, "a subagent started in the background");
+        assert_eq!(role("bbbb-2", "Stop"), Role::Sub, "once a subagent's, always");
+        assert_eq!(role("aaaa-1", "Stop"), Role::Own);
+        assert_eq!(role("dddd-4", "SessionStart"), Role::Own, "waiting for you: /clear, its next conversation");
+        // agy's word, whatever the agent does.
+        assert_eq!(super::role(&events, agent, "eeee-5", "SessionStart", false, |_| Some("dddd-4".into())), Role::Sub);
+        assert_eq!(role("dddd-4", "UserPromptSubmit"), Role::Own);
+        forget(&events, agent);
+        assert!(!events.join(format!("{agent}.agy-main")).exists());
+        let _ = std::fs::remove_dir_all(&events);
+    }
+
+    /// agy's summaries name a subagent's parent: its Chat and Resume go back to the root.
+    #[test]
+    fn finds_a_subagent_s_root_in_agy_s_summaries() {
+        let dir = std::env::temp_dir().join(format!("prism-agy-db-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("conversation_summaries.db");
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, parent_conversation_id text NOT NULL DEFAULT '');
+            INSERT INTO conversation_summaries VALUES ('main', ''), ('sub', 'main'), ('subsub', 'sub');").unwrap();
+        drop(c);
+        assert_eq!(parent_in(&db, "sub").as_deref(), Some("main"));
+        assert_eq!(parent_in(&db, "main"), None);
+        assert_eq!(parent_in(&db, "unknown"), None, "not summed up yet");
+        assert_eq!(root_in(&db, "subsub"), "main");
+        assert_eq!(root_in(&db, "main"), "main");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

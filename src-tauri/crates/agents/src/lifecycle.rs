@@ -550,6 +550,8 @@ impl Agents {
         }
         let provider = record.provider;
         let (session, transcript) = self.inner.folds.lock().unwrap().get(id).map(|f| (f.session.clone(), f.transcript.clone())).unwrap_or_default();
+        // agy: a subagent's conversation taken for the agent's own resumes its root's.
+        let session = if record.provider == Provider::Antigravity { session.map(|s| crate::antigravity::root_of(&s)) } else { session };
         // Claude Code writes a conversation at its first message: an agent that quit before (its
         // worktree not created, a crash at startup) has none to resume, and `--resume` would fail.
         // It starts again instead, under the same id, with its prompt and, when its worktree is
