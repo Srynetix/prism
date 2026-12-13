@@ -898,6 +898,9 @@ mod tests {
         assert_eq!(hello["device"], "Pixel été", "the phone's name, as the hub knows it");
         assert_eq!(hello["classes"], json!(["read", "act", "critical"]), "the relayed profile's own rights");
         assert_eq!(call(&mut ws, 1, "mr_detail", json!({})).await["ok"]["by"], "perso");
+        // The page back in the foreground: its ping answered at once, through the hub.
+        ws.send(Message::Text(json!({ "t": "ping" }).to_string().into())).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), next(&mut ws, "pong")).await.expect("a pong, not the next sign of life");
 
         // Critical: the hub's passkey challenge, then the call again with its answer.
         let purpose = crate::server::purpose("merge_mr", &json!({ "iid": 7 }));

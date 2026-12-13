@@ -547,6 +547,9 @@ enum FromPage {
     /// `assertion`: the passkey's answer to a step-up this call asked for. `confirmed`: relayed,
     /// the purpose the hub checked the passkey's answer for (`relay`).
     Call { id: u64, command: String, #[serde(default)] args: Value, #[serde(default)] assertion: Option<Assertion>, #[serde(default)] confirmed: Option<String> },
+    /// The page back in the foreground asks whether its socket still lives: `pong` at once,
+    /// rather than the next sign of life, up to 10 s away.
+    Ping,
 }
 
 /// A call's answer: its value, or a step-up to pass first (the passkey's challenge; relayed, its
@@ -601,7 +604,11 @@ async fn converse(inner: Shared, socket: WebSocket, session: Session, device: St
             break;
         }
         let Message::Text(body) = msg else { continue };
-        let Ok(FromPage::Call { id, command, args, assertion, confirmed }) = serde_json::from_str::<FromPage>(&body) else { continue };
+        let Ok(from) = serde_json::from_str::<FromPage>(&body) else { continue };
+        let FromPage::Call { id, command, args, assertion, confirmed } = from else {
+            let _ = out.send(text(json!({ "t": "pong" }))).await;
+            continue;
+        };
         // Relayed, only the hub's word confirms; a phone's own `confirmed` never counts here.
         let proof = if via.relayed { Proof::Relayed(confirmed) } else { Proof::Phone(assertion) };
         let Ok(permit) = calls.clone().try_acquire_owned() else {
