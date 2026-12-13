@@ -20,7 +20,7 @@ import type { ToldLine } from './bindings/ToldLine'
  * a fact) are cards in its Chat, applied in a click (AssistantCard.svelte).
  */
 
-export type AssistantTab = 'thread' | 'conversations' | 'memory'
+export type AssistantTab = 'thread' | 'conversations' | 'orders' | 'memory'
 
 /** `selected`: the side thread shown in the Side threads tab. */
 export const assistantView = $state({ open: false, selected: null as string | null, tab: 'thread' as AssistantTab, asking: false })

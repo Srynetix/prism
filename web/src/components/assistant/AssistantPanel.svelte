@@ -4,6 +4,7 @@
   import AgentChat from '../AgentChat.svelte'
   import Drawer from '../ui/Drawer.svelte'
   import AssistantMemory from './AssistantMemory.svelte'
+  import AssistantOrders from './AssistantOrders.svelte'
   import AssistantThread from './AssistantThread.svelte'
   import AssistantQuiet from './AssistantQuiet.svelte'
   import { t, tn } from '../../i18n.svelte'
@@ -22,12 +23,14 @@
    * conversation whatever the sessions behind it. **Side threads**: the conversations of their
    * own opened for a big request (and those from before the thread), by day on the left, the
    * chosen one's Chat on the right (AgentChat: its proposals as cards); « Side thread » starts one.
-   * The Memory tab reads, changes and empties what it remembers.
+   * The Orders tab lists its standing orders, to pause or delete. The Memory tab reads, changes and
+   * empties what it remembers.
    * Its shell is Drawer's (Escape, a click outside); ⌥↵ closes it, from its question and its
    * Chat too; ⌘. interrupts the conversation shown. **Archive** takes a conversation out of the
    * list (`agents.archived`, as an agent's): **Archived · N** at its foot shows them, and one that
    * waits for you again comes back by itself, a proposal to validate too.
    */
+  const activeOrders = $derived((live.snapshot?.assistant?.standing ?? []).filter((o) => !o.ended && !o.paused).length)
   const all = $derived(conversations(live.snapshot))
   /** Out of the list: archived, and no proposal waiting for your click. */
   const parted = $derived.by(() => {
@@ -109,6 +112,7 @@
     <div class="seg" role="tablist">
       <button role="tab" class:on={assistantView.tab === 'thread'} aria-selected={assistantView.tab === 'thread'} onclick={() => (assistantView.tab = 'thread')}>{t('Thread')}</button>
       <button role="tab" class:on={assistantView.tab === 'conversations'} aria-selected={assistantView.tab === 'conversations'} onclick={() => (assistantView.tab = 'conversations')}>{t('Side threads')}{#if list.length} · {list.length}{/if}</button>
+      <button role="tab" class:on={assistantView.tab === 'orders'} aria-selected={assistantView.tab === 'orders'} onclick={() => (assistantView.tab = 'orders')}>{t('Orders')}{#if activeOrders} · {activeOrders}{/if}</button>
       <button role="tab" class:on={assistantView.tab === 'memory'} aria-selected={assistantView.tab === 'memory'} onclick={() => (assistantView.tab = 'memory')}>{t('Memory')}{#if memory.facts.length} · {memory.facts.length}{/if}</button>
     </div>
     <span class="grow"></span>
@@ -118,6 +122,8 @@
 
   {#if assistantView.tab === 'memory'}
     <div class="body"><AssistantMemory /></div>
+  {:else if assistantView.tab === 'orders'}
+    <div class="body"><AssistantOrders snap={live.snapshot} /></div>
   {:else if assistantView.tab === 'thread'}
     <AssistantThread />
   {:else}

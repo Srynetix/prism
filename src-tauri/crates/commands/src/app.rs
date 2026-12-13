@@ -111,9 +111,12 @@ impl AppState {
         notices(&state);
         // The assistant's main thread, as last written.
         crate::commands::assistant::load_thread(&state);
+        crate::commands::assistant::load_standing(&state);
         // What it follows on its own, told to its main thread in batches, and its briefs.
         if !demo {
             spawn(crate::commands::assistant::watch(state.clone()));
+            // Its standing orders, run by Prism on the snapshot.
+            spawn(crate::commands::assistant::standing_watch(state.clone()));
         }
         // `config.toml` and its packs changed by hand (or by an agent) apply as they are saved.
         crate::commands::config::watch(state.clone());
