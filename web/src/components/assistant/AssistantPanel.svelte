@@ -2,6 +2,8 @@
   import { tick, untrack } from 'svelte'
   import Icon from '../Icon.svelte'
   import AgentChat from '../AgentChat.svelte'
+  import Terminal from '../Terminal.svelte'
+  import ChatOrTerminal from './ChatOrTerminal.svelte'
   import Drawer from '../ui/Drawer.svelte'
   import AssistantMemory from './AssistantMemory.svelte'
   import AssistantOrders from './AssistantOrders.svelte'
@@ -11,7 +13,7 @@
   import { live } from '../../live.svelte'
   import { keys } from '../../platform'
   import { hit } from '../../shortcuts'
-  import { interruptAgent, openAgents, resumeAgent } from '../../agents.svelte'
+  import { interruptAgent, resumeAgent } from '../../agents.svelte'
   import { nameOf } from '../../agent-cli'
   import { toastError } from '../../toast.svelte'
   import { askSide, assistantView, byDay, closeAssistant, conversations, conversationState, currentSession, loadMemory, markSeen, memory, proposalsOf } from '../../assistant.svelte'
@@ -159,10 +161,14 @@
             {:else}
               <button class="btn sm ghost" onclick={() => archive(shown)} disabled={proposalsOf(live.snapshot, shown.id).length > 0} title={proposalsOf(live.snapshot, shown.id).length ? t('A proposal waits for your click: validate or dismiss it first') : t('Out of the list, nothing stopped nor removed; back by itself when it waits for you')}>{t('Archive')}</button>
             {/if}
-            <button class="btn sm ghost" onclick={() => { closeAssistant(); openAgents(shown.id) }} title={t('Its terminal and its tabs, in the Agents view')}>{t('Open as an agent')}</button>
+            <ChatOrTerminal />
           </div>
           {#key shown.id}
-            <div class="host"><AgentChat agent={shown} onterminal={() => { closeAssistant(); openAgents(shown.id) }} /></div>
+            {#if assistantView.terminal}
+              <div class="host term"><Terminal id={shown.id} /></div>
+            {:else}
+              <div class="host"><AgentChat agent={shown} onterminal={() => (assistantView.terminal = true)} /></div>
+            {/if}
           {/key}
         {:else}
           <div class="ask">
@@ -209,6 +215,7 @@
   .meta { color: var(--text-muted); font-size: var(--fs-meta); white-space: nowrap; }
   /* The Chat fills its host (`.achat` is absolute): positioned, or it would cover the whole drawer. */
   .host { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .host.term { padding: 4px 8px 8px; }
   .ask { max-width: 620px; margin: 8vh auto 0; padding: 0 20px; }
   .ask h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-big); }
   .ask h2 :global(svg) { color: var(--info); }
