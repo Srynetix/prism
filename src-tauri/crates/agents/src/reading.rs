@@ -123,6 +123,8 @@ impl Agents {
             None if provider == Provider::Antigravity => session.as_deref().and_then(crate::antigravity::transcript_of),
             None => None,
         };
+        // A subagent's conversation taken for the agent's own (agy, before Prism knew): its root's.
+        let transcript = if provider == Provider::Antigravity { transcript.map(|t| crate::antigravity::main_transcript(&t)) } else { transcript };
         Ok(transcript.filter(|t| t.is_file()))
     }
 

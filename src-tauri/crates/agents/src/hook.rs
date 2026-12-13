@@ -162,9 +162,20 @@ pub fn main(work: &Path) -> ExitCode {
         raw
     };
     let Ok(mut input) = serde_json::from_str::<Input>(&raw) else { return ExitCode::SUCCESS };
-    let conversation = keyed_by_agent(&mut input, std::env::var("PRISM_AGENT").ok());
     let t = chrono::Utc::now().timestamp_millis();
     let events = work.join("events");
+    // A subagent's conversation (agy runs it in the agent's process): its tools are the agent's
+    // subagent's, its start, prompt and end not the agent's own.
+    if agy && let Some(agent) = std::env::var("PRISM_AGENT").ok() {
+        let background = !input.background_tasks.is_empty();
+        if crate::antigravity::role(&events, &agent, &input.session_id, &input.hook_event_name, background, crate::antigravity::parent_of) == crate::antigravity::Role::Sub {
+            if matches!(input.hook_event_name.as_str(), "SessionStart" | "UserPromptSubmit" | "Stop" | "StopFailure") {
+                return ExitCode::SUCCESS;
+            }
+            input.agent_id = Some(input.session_id.clone());
+        }
+    }
+    let conversation = keyed_by_agent(&mut input, std::env::var("PRISM_AGENT").ok());
     match input.hook_event_name.as_str() {
         "WorktreeCreate" => worktree_create(work, &events, input, t),
         "WorktreeRemove" => worktree_remove(&events, input, t),
