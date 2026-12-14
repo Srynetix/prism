@@ -180,17 +180,26 @@ fn parent_in(db: &Path, conversation: &str) -> Option<String> {
 }
 
 /// The conversation a subagent's belongs to, through its parents (a subagent's own subagents
-/// included); the conversation itself when it has none. A link found is kept: it never changes.
+/// included); the conversation itself when it has none. A link found is kept: it never changes;
+/// none found is asked again only past `ASK_AGAIN` (the Chat reads it every second or so).
 pub fn root_of(conversation: &str) -> String {
-    static ROOTS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
-    if let Some(root) = ROOTS.lock().unwrap().get(conversation) {
+    const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+    /// Each conversation's root, and when it was found to have none (asked again later).
+    type Roots = HashMap<String, (String, Option<std::time::Instant>)>;
+    static ROOTS: std::sync::LazyLock<std::sync::Mutex<Roots>> = std::sync::LazyLock::new(Default::default);
+    if let Some((root, asked)) = ROOTS.lock().unwrap().get(conversation)
+        && asked.is_none_or(|at| at.elapsed() < ASK_AGAIN)
+    {
         return root.clone();
     }
-    let Some(db) = summaries() else { return conversation.to_string() };
-    let root = root_in(&db, conversation);
-    if root != conversation {
-        ROOTS.lock().unwrap().insert(conversation.to_string(), root.clone());
+    let root = summaries().map(|db| root_in(&db, conversation)).unwrap_or_else(|| conversation.to_string());
+    let asked = (root == conversation).then(std::time::Instant::now);
+    let mut roots = ROOTS.lock().unwrap();
+    // Those without a parent, a few hundred at most.
+    if roots.len() > 512 {
+        roots.retain(|_, (_, asked)| asked.is_none());
     }
+    roots.insert(conversation.to_string(), (root.clone(), asked));
     root
 }
 
@@ -243,6 +252,8 @@ pub fn role(events: &Path, agent: &str, conversation: &str, event: &str, backgro
         return Role::Own;
     }
     let file = events.join(format!("{agent}.agy-main"));
+    // One hook at a time (agy fires the subagent's beside the agent's): none loses the other's change.
+    let _lock = std::fs::create_dir_all(events).ok().and_then(|_| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(events.join(format!("{agent}.agy-main.lock"))).ok()).filter(|f| f.lock().is_ok());
     let mut m: Main = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let before = serde_json::to_vec(&m).unwrap_or_default();
     let role = if m.main.as_deref() == Some(conversation) {
@@ -531,7 +542,7 @@ fn logged_context(events: &Path, id: &str) -> Option<u64> {
 /// before them, `.agy-context`).
 pub(crate) fn forget(events: &Path, id: &str) {
     let (status, line) = status_files(events, id);
-    for file in [status, line, events.join(format!("{id}.agy-context")), events.join(format!("{id}.agy-main"))] {
+    for file in [status, line, events.join(format!("{id}.agy-context")), events.join(format!("{id}.agy-main")), events.join(format!("{id}.agy-main.lock"))] {
         let _ = std::fs::remove_file(file);
     }
 }
