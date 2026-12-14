@@ -68,6 +68,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("no access to Calendar", "pas d’accès au Calendrier"),
     ("no answer from Google within 5 minutes: sign in again", "pas de réponse de Google en 5 minutes : reconnectez-vous"),
     ("no board \"{board}\"", "pas de tableau « {board} »"),
+    ("outside its repository", "hors de son d\u{e9}p\u{f4}t"),
+    ("too large", "trop gros"),
     ("no board: add [[obsidian.boards]]", "aucun tableau : ajoutez [[obsidian.boards]]"),
     ("board {path}: in a repository, but which one (repo)", "tableau {path} : dans un dépôt, mais lequel (repo)"),
     ("board {path}: the repository {repo} has no clone (Repositories)", "tableau {path} : le dépôt {repo} n’a pas de clone (Dépôts)"),

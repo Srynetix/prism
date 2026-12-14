@@ -193,8 +193,9 @@ impl Conn {
                     self.state.send_replace(State::Up(Arc::new(link)));
                     let _ = closed.await;
                     self.state.send_replace(State::Down { since: Instant::now(), why: Lost::Before.to_string() });
-                    // Back at once if it was only a restart.
+                    // Back at once if it was only a restart; not in a loop if it closes as soon as open.
                     pause = FIRST;
+                    tokio::time::sleep(FIRST).await;
                 }
                 Err(e) => {
                     self.state.send_modify(|s| {

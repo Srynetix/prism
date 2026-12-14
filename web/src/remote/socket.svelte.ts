@@ -123,8 +123,10 @@ export function openSocket(onEnded: () => void, opts: { base?: string; state?: S
     const sock = new WebSocket(url)
     ws = sock
     heard = Date.now()
+    // Stuck opening: again at once while you look at it; hidden, left to the browser's own end
+    // (no socket every 6 s behind a computer out of reach).
     setTimeout(() => {
-      if (ws === sock && sock.readyState === WebSocket.CONNECTING) revive()
+      if (ws === sock && sock.readyState === WebSocket.CONNECTING && document.visibilityState === 'visible') revive()
     }, OPEN_WITHIN)
     sock.onopen = () => {
       heard = Date.now()

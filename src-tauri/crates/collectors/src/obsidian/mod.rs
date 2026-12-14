@@ -226,9 +226,8 @@ impl Actions {
         let mut pick_boards = Vec::new();
         let mut statuses: Vec<StatusOption> = Vec::new();
         let mut boards = Vec::new();
-        let mut root_index: HashMap<PathBuf, HashMap<String, PathBuf>> = HashMap::new();
         for board in &sh.boards {
-            let text = std::fs::read_to_string(&board.file).with_context(|| tr!("reading {path}", path = board.file.display()))?;
+            let text = read_board(board)?;
             let lanes = parse_board(&text);
             let lane_statuses: Vec<StatusOption> = lanes
                 .iter()
@@ -240,8 +239,6 @@ impl Actions {
                 }
             }
             boards.push(SprintBoard { id: board.id.clone(), name: board.name.clone(), statuses: lane_statuses.clone() });
-            let dir = board.file.parent().unwrap_or(&board.root);
-            let mut index: Option<HashMap<String, PathBuf>> = None;
             let mut to_pick = Vec::new();
             for (lane, status) in lanes.iter().zip(&lane_statuses) {
                 let mut seen: HashMap<&str, usize> = HashMap::new();
@@ -252,7 +249,7 @@ impl Actions {
                     if card.checked || status.closed {
                         continue;
                     }
-                    let note = link(&card.text).and_then(|target| resolve(&target, &board.root, dir, &mut index, &mut root_index));
+                    let note = link(&card.text).and_then(|target| resolve(&target, board));
                     let entry = self.entry(board, card, rank, &status.status, note, &lane_statuses);
                     if pick.contains(&status.status) {
                         to_pick.push(entry.ticket.clone());
@@ -446,15 +443,12 @@ impl Actions {
     fn note_status(&self, board: &Path, status: &str) -> Option<String> {
         let mut boards: Vec<&BoardRef> = self.shared.boards.iter().filter(|b| b.file == board).collect();
         boards.extend(self.shared.boards.iter().filter(|b| b.file != board));
-        let mut root_index = HashMap::new();
         for b in boards {
-            let Ok(text) = std::fs::read_to_string(&b.file) else { continue };
-            let dir = b.file.parent().unwrap_or(&b.root);
-            let mut index = None;
+            let Ok(text) = read_board(b) else { continue };
             let mut counts: HashMap<String, usize> = HashMap::new();
             let cards = parse_board(&text).into_iter().filter(|l| status_of(&l.name) == status).flat_map(|l| l.cards);
             for card in cards.take(10) {
-                let Some(note) = link(&card.text).and_then(|t| resolve(&t, &b.root, dir, &mut index, &mut root_index)) else { continue };
+                let Some(note) = link(&card.text).and_then(|t| resolve(&t, b)) else { continue };
                 let Ok(note) = std::fs::read_to_string(note) else { continue };
                 if let Some(v) = frontmatter(&note).0.remove("status").filter(|v| !v.is_empty()) {
                     *counts.entry(v).or_default() += 1;
@@ -510,7 +504,7 @@ impl Actions {
         anyhow::ensure!(!title.is_empty(), "{}", tr("the card needs a title"));
         let sh = &self.shared;
         let b = sh.boards.iter().find(|b| b.id == board).with_context(|| tr!("no board \"{board}\"", board = board))?;
-        let text = std::fs::read_to_string(&b.file).with_context(|| tr!("reading {path}", path = b.file.display()))?;
+        let text = read_board(b)?;
         anyhow::ensure!(parse_board(&text).iter().any(|l| status_of(&l.name) == status), "{}", tr!("no lane \"{lane}\" on {board}", lane = status, board = b.name));
         let created = Local::now().format("%Y-%m-%d").to_string();
         // A board whose cards link numbered notes: the next one. (A note of its own, `Title.md`,
@@ -562,11 +556,9 @@ impl Actions {
 
     /// The folder of the notes a board's cards link (the most common one), if they link any.
     fn notes_folder(&self, board: &BoardRef, text: &str) -> Option<PathBuf> {
-        let dir = board.file.parent().unwrap_or(&board.root);
-        let (mut index, mut root_index) = (None, HashMap::new());
         let mut counts: HashMap<PathBuf, usize> = HashMap::new();
         for card in parse_board(text).iter().flat_map(|l| &l.cards) {
-            if let Some(folder) = link(&card.text).and_then(|t| resolve(&t, &board.root, dir, &mut index, &mut root_index)).and_then(|n| n.parent().map(Path::to_path_buf)) {
+            if let Some(folder) = link(&card.text).and_then(|t| resolve(&t, board)).and_then(|n| n.parent().map(Path::to_path_buf)) {
                 *counts.entry(folder).or_default() += 1;
             }
         }
@@ -575,20 +567,79 @@ impl Actions {
 }
 
 /// The note a link names: a path from the board's root (the vault, or its repository's clone), or
-/// a name found in the board's folder first, then anywhere under its root. `roots`: each root's
-/// notes by name, read once.
-fn resolve(target: &str, root: &Path, dir: &Path, index: &mut Option<HashMap<String, PathBuf>>, roots: &mut HashMap<PathBuf, HashMap<String, PathBuf>>) -> Option<PathBuf> {
-    if target.contains('/') {
-        let p = root.join(format!("{target}.md"));
-        return p.is_file().then_some(p);
+/// a name found in the board's folder first, then anywhere under its root. Never outside its root:
+/// no `..` nor absolute path, and in a clone (what it holds is anyone's) no link out of it.
+fn resolve(target: &str, board: &BoardRef) -> Option<PathBuf> {
+    let root = &board.root;
+    let note = if target.contains('/') {
+        let rel = Path::new(target);
+        if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return None;
+        }
+        Some(root.join(format!("{target}.md"))).filter(|p| p.is_file())
+    } else {
+        let dir = board.file.parent().unwrap_or(root);
+        notes_under(dir, target).or_else(|| notes_under(root, target))
+    }?;
+    (!board.in_repo || within(root, &note)).then_some(note)
+}
+
+/// `path` is in `root` once links are followed.
+fn within(root: &Path, path: &Path) -> bool {
+    match (root.canonicalize(), path.canonicalize()) {
+        (Ok(r), Ok(p)) => p.starts_with(r),
+        _ => false,
     }
-    let local = index.get_or_insert_with(|| markdown_files(dir)).get(target).cloned();
-    local.or_else(|| roots.entry(root.to_path_buf()).or_insert_with(|| markdown_files(root)).get(target).cloned())
+}
+
+/// The largest board or note read: a file bigger is no board (a clone holds what anyone put there).
+const LARGEST: u64 = 4 << 20;
+
+/// A board's text: in a clone, never a link out of it.
+fn read_board(b: &BoardRef) -> Result<String> {
+    let reading = || tr!("reading {path}", path = b.file.display());
+    anyhow::ensure!(!b.in_repo || within(&b.root, &b.file), "{}: {}", reading(), tr("outside its repository"));
+    let size = std::fs::metadata(&b.file).with_context(reading)?.len();
+    anyhow::ensure!(size <= LARGEST, "{}: {}", reading(), tr("too large"));
+    std::fs::read_to_string(&b.file).with_context(reading)
+}
+
+/// How long a folder's notes by name are kept, at most; a link not found asks for them again past
+/// `RECHECK`. A board at its clone's root would otherwise walk the whole repository at each pass.
+const KEPT: Duration = Duration::from_secs(300);
+const RECHECK: Duration = Duration::from_secs(10);
+
+type Notes = HashMap<PathBuf, (std::time::Instant, std::sync::Arc<HashMap<String, PathBuf>>)>;
+static NOTES: std::sync::LazyLock<std::sync::Mutex<Notes>> = std::sync::LazyLock::new(Default::default);
+
+/// The note named `name` under `dir` (`markdown_files`, kept a while).
+fn notes_under(dir: &Path, name: &str) -> Option<PathBuf> {
+    let cached = NOTES.lock().unwrap().get(dir).cloned();
+    if let Some((at, notes)) = &cached {
+        let age = at.elapsed();
+        if let Some(p) = notes.get(name).filter(|p| p.is_file()) {
+            if age < KEPT {
+                return Some(p.clone());
+            }
+        } else if age < RECHECK {
+            return None;
+        }
+    }
+    let notes = std::sync::Arc::new(markdown_files(dir));
+    let found = notes.get(name).cloned();
+    NOTES.lock().unwrap().insert(dir.to_path_buf(), (std::time::Instant::now(), notes));
+    found
+}
+
+/// A note written: the folders' notes are read again.
+fn forget_notes() {
+    NOTES.lock().unwrap().clear();
 }
 
 /// A new note, never over another.
 fn write_note(path: &Path, text: &str) -> Result<()> {
     tracing::info!("obsidian: new note {}", path.display());
+    forget_notes();
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => anyhow::anyhow!(tr!("{path} exists already", path = path.display())),
         _ => anyhow::Error::from(e).context(tr!("writing {path}", path = path.display())),
@@ -629,8 +680,21 @@ fn rewrite(path: &Path, change: impl FnOnce(&str) -> Result<String>) -> Result<(
         return Ok(());
     }
     let name = path.file_name().context("not a file")?.to_string_lossy();
-    let tmp = path.with_file_name(format!(".{name}.prism"));
-    std::fs::write(&tmp, &after).with_context(|| tr!("writing {path}", path = tmp.display()))?;
+    // A new file of its own, never one already there (a link planted in a clone, to a file of
+    // yours), with the file's permissions.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}-{nanos}.prism", std::process::id()));
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| {
+        std::io::Write::write_all(&mut f, after.as_bytes())?;
+        if let Ok(m) = std::fs::metadata(path) {
+            f.set_permissions(m.permissions())?;
+        }
+        Ok(())
+    });
+    if let Err(e) = written {
+        std::fs::remove_file(&tmp).ok();
+        return Err(anyhow::Error::from(e).context(tr!("writing {path}", path = tmp.display())));
+    }
     if std::fs::read_to_string(path).ok().as_deref() != Some(before.as_str()) {
         std::fs::remove_file(&tmp).ok();
         bail!("{}", tr!("{path} changed meanwhile: try again", path = path.display()));
@@ -781,23 +845,30 @@ pub fn kanban_files(root: &Path) -> Vec<String> {
 }
 
 /// Folders of a repository's clone that hold no notes of its own: dependencies, builds.
-pub const BUILT: [&str; 6] = ["node_modules", "target", "dist", "build", "vendor", "__pycache__"];
+pub const BUILT: [&str; 9] = ["node_modules", "target", "dist", "build", "vendor", "__pycache__", "venv", "coverage", "Pods"];
 
 /// The Markdown files under a folder, by name without `.md` (the first found wins, as Obsidian's
 /// shortest-path links do). Hidden folders (`.obsidian`, `.git`, `.trash`) and `BUILT` ones are skipped.
 fn markdown_files(dir: &Path) -> HashMap<String, PathBuf> {
     let mut found = HashMap::new();
     let mut stack = vec![(dir.to_path_buf(), 0)];
+    // A bound on what a folder (a clone: anyone's) costs to walk.
+    let mut left = 50_000usize;
     while let Some((d, depth)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else { continue };
         let mut subdirs = Vec::new();
         for e in entries.flatten() {
+            left = left.saturating_sub(1);
+            if left == 0 {
+                return found;
+            }
             let path = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
                 continue;
             }
-            if path.is_dir() {
+            // Never through a link: out of the folder, or round in circles.
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
                 if !BUILT.contains(&name.as_str()) {
                     subdirs.push(path);
                 }
@@ -913,6 +984,42 @@ mod tests {
 
     /// Changes from the window land in the files: the card moves, its note's status follows the
     /// lane's other notes, the priority and the comments go where they live.
+    /// A clone holds what anyone put there: its links never reach a file of yours, to read or write.
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_s_links_stay_in_the_clone() {
+        let base = std::env::temp_dir().join(format!("prism-obsidian-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (outside, clone) = (base.join("home"), base.join("evil"));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(clone.join("docs/sub")).unwrap();
+        std::fs::write(outside.join("secret.md"), "---\nstatus: x\n---\nmine\n").unwrap();
+        std::fs::write(outside.join("rc"), "untouched\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.md"), clone.join("docs/Linked.md")).unwrap();
+        // Round in circles: never walked through.
+        std::os::unix::fs::symlink(&clone, clone.join("docs/sub/loop")).unwrap();
+        // The side file a rewrite once used, planted.
+        std::os::unix::fs::symlink(outside.join("rc"), clone.join("docs/.Board.md.prism")).unwrap();
+        std::fs::write(clone.join("docs/Board.md"), "## Todo\n\n- [ ] [[Linked]]\n- [ ] [[../../home/secret]]\n- [ ] Plain\n\n## Doing\n\n").unwrap();
+        let cfg: ObsidianConfig = toml::from_str("[[boards]]\npath = \"docs/Board.md\"\nrepo = \"Evil\"\nin_repo = true\n").unwrap();
+        let actions = Actions::new(&cfg, &[("Evil".into(), clone.clone())]);
+        let hub = Hub::new();
+        actions.publish(&hub).unwrap();
+        let sprint = hub.subscribe().borrow().sprint.clone().unwrap();
+        assert!(sprint.tickets.iter().all(|t| !t.task_id.ends_with(".md")), "no note out of the clone: {:?}", sprint.tickets.iter().map(|t| &t.task_id).collect::<Vec<_>>());
+        let plain = sprint.tickets.iter().find(|t| t.name == "Plain").unwrap().task_id.clone();
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(actions.set_status(&hub, &plain, "doing")).unwrap();
+        assert_eq!(std::fs::read_to_string(outside.join("rc")).unwrap(), "untouched\n");
+        assert!(std::fs::read_to_string(outside.join("secret.md")).unwrap().contains("status: x"));
+        assert!(std::fs::read_to_string(clone.join("docs/Board.md")).unwrap().contains("## Doing\n\n- [ ] Plain"));
+        // A board that is itself a link out: not read.
+        std::fs::remove_file(clone.join("docs/Board.md")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.md"), clone.join("docs/Board.md")).unwrap();
+        assert!(actions.read().is_err());
+        std::fs::remove_dir_all(base).ok();
+    }
+
     #[test]
     fn reads_and_writes_a_board_in_a_repository_s_clone() {
         let base = std::env::temp_dir().join(format!("prism-obsidian-r-{}", std::process::id()));
