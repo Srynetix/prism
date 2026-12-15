@@ -458,6 +458,8 @@ const SHARED_PREFS = new Set([
   'agents.comments',
   // Nor this: the agents and sessions archived, out of the lists on both.
   'agents.archived',
+  // The favorites, at the head of the lists on both.
+  'agents.favorites',
   // The worktrees archived, likewise; and the routines' agents opened, back in the lists (the core's
   // alerts read the three, `prism_core::alerts::Prefs`).
   'worktrees.archived', 'routines.opened',

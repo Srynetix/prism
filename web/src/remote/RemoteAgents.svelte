@@ -10,6 +10,7 @@
   import { cliOf } from '../agent-cli'
   import { isWorking, waitsForYou } from '../rules'
   import { isArchived, setArchived } from '../agent-archive.svelte'
+  import { isFavorite, setFavorite } from '../agent-favorites.svelte'
   import { canMarkRead, markRead } from '../session-read'
   import Usage from '../components/Usage.svelte'
   import Icon from '../components/Icon.svelte'
@@ -54,8 +55,10 @@
   const setBy = (b: 'status' | 'project') => setPref('agents.phoneBy', (by = b))
 
   const all = $derived([...(snap.agents ?? [])].sort((a, b) => (b.last_activity ?? b.created_at).localeCompare(a.last_activity ?? a.created_at)))
+  /** The favorites (`agent-favorites.svelte.ts`) at the head, whatever their state, out of the groups below. */
+  const favorites = $derived(all.filter(isFavorite).sort((a, b) => Number(waitsForYou(b.status) && b.state === 'running') - Number(waitsForYou(a.status) && a.state === 'running')))
   /** Archived ones (`agent-archive.svelte.ts`) fold apart, until they wait for you. */
-  const agents = $derived(all.filter((a) => !isArchived(a)))
+  const agents = $derived(all.filter((a) => !isArchived(a) && !isFavorite(a)))
   const archived = $derived(all.filter(isArchived))
   let showArchived = $state(false)
   const live = $derived(agents.filter((a) => a.state === 'running'))
@@ -119,12 +122,17 @@
   <button class="btn ghost sm icon arch" onclick={() => setArchived(a, !hidden)} aria-label={hidden ? t('Unarchive {title}', { title: a.title }) : t('Archive {title}', { title: a.title })} title={hidden ? t('Back in the list') : t('Out of the list until it waits for you')}><Icon name={hidden ? 'show' : 'hide'} size="14px" /></button>
 {/snippet}
 
+{#snippet starring(a: Agent)}
+  {@const fav = isFavorite(a)}
+  <button class="btn ghost sm icon arch star" class:on={fav} onclick={() => setFavorite(a, !fav)} aria-pressed={fav} aria-label={fav ? t('Remove {title} from favorites', { title: a.title }) : t('Add {title} to favorites', { title: a.title })} title={fav ? t('Back in its usual group') : t('At the head of the list, whatever its state')}><Icon name="star" size="14px" /></button>
+{/snippet}
+
 {#snippet card(a: Agent)}
   {@const [state, tone] = label(a)}
   {@const ports = agentPorts(a.id)}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions : its terminal opens from the title, a button -->
   <div class="ag" class:off={a.state !== 'running'} onclick={(e) => !(e.target as HTMLElement).closest('button') && openAgents(a.id)}>
-    <div class="h"><span class="dot {tone}"></span><span class="st {tone}">{state}</span><span class="grow"></span><span>{cliOf(a.provider).name.toLowerCase()}{#if a.model}{` · ${modelName(a.model)}`}{/if} · {ago(a.last_activity ?? a.created_at)}</span>{@render archiving(a)}</div>
+    <div class="h"><span class="dot {tone}"></span><span class="st {tone}">{state}</span><span class="grow"></span><span>{cliOf(a.provider).name.toLowerCase()}{#if a.model}{` · ${modelName(a.model)}`}{/if} · {ago(a.last_activity ?? a.created_at)}</span>{@render starring(a)}{@render archiving(a)}</div>
     <button class="title" onclick={() => openAgents(a.id)}>{a.title}</button>
     {#if a.state === 'running' && a.needs_action && waitsForYou(a.status)}
       <p class="q" class:tool={a.status === 'waiting_tool'}>{a.needs_action}</p>
@@ -223,6 +231,7 @@
       <button type="submit" class="btn">{prompt.trim() ? t('Next') : t('New')}</button>
     </form>
   {/if}
+  {#if favorites.length}<p class="grp fav"><Icon name="star" size="12px" /> {t('Favorites')} · {favorites.length}</p>{#each favorites as a (a.id)}{@render card(a)}{/each}{/if}
   {#if by === 'project'}
     {#each projects.active as p (p.name)}{@render project(p)}{/each}
     {#if elsewhere.length}<p class="grp">{t('Outside the repositories')} · {elsewhere.length}</p>{#each elsewhere as a (a.id)}{@render card(a)}{/each}{/if}
@@ -234,7 +243,7 @@
   {#if waiting.length}<p class="grp warn">{t('Waiting for you')} · {waiting.length}</p>{#each waiting as a (a.id)}{@render card(a)}{/each}{/if}
   {#if working.length}<p class="grp">{t('Working')} · {working.length}</p>{#each working as a (a.id)}{@render card(a)}{/each}{/if}
   {#if idle.length}<p class="grp">{t('Idle')} · {idle.length}</p>{#each idle as a (a.id)}{@render card(a)}{/each}{/if}
-  {#if !live.length}<State kind="empty" title={t('No agent running.')} />{/if}
+  {#if !live.length && !favorites.some((a) => a.state === 'running')}<State kind="empty" title={t('No agent running.')} />{/if}
   {#if stopped.length}
     <button class="fold" onclick={() => (showStopped = !showStopped)} aria-expanded={showStopped}><span>{t('Stopped')} · {stopped.length}</span><span>{showStopped ? '▾' : '▸'}</span></button>
     {#if showStopped}{#each stopped as a (a.id)}{@render card(a)}{/each}{/if}
@@ -249,6 +258,8 @@
 
 <style>
   .arch { margin: -6px -6px -6px 2px; }
+  .star.on, .grp.fav :global(svg) { color: var(--warn); }
+  .star.on :global(svg), .grp.fav :global(svg) { fill: currentColor; }
   /* Edge to edge: the remote's page pads its views. */
   .agents { width: calc(100% + 20px); max-width: none; margin: 0 -10px; padding-bottom: 8px; }
   .plan { margin: 0 10px 8px; border: 1px solid var(--border); border-radius: var(--r12); overflow: hidden; background: var(--surface); }

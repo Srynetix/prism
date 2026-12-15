@@ -37,6 +37,22 @@ describe('groupEntries', () => {
       ['Outside a project', ['ccc']],
     ])
   })
+
+  it('puts the favorites in a group of their own at the head, whatever the grouping and their state', () => {
+    const favorite = (e: { id: string }) => e.id === 'a' || e.id === 'ccc'
+    expect(groupEntries(list, { ...base, groupBy: 'status', favorite }).map((g) => [g.name, g.items.map((e) => e.id)])).toEqual([
+      ['Favorites', ['a', 'ccc']],
+      ['Waiting for you', ['bb']],
+    ])
+    expect(groupEntries(list, { ...base, groupBy: 'tag', favorite }).map((g) => [g.name, g.items.map((e) => e.id)])).toEqual([
+      ['Favorites', ['a', 'ccc']],
+      ['#api', ['bb']],
+    ])
+  })
+  it('puts what waits for me first among the favorites, and has no group without any', () => {
+    expect(groupEntries(list, { ...base, groupBy: 'category', favorite: () => true })[0].items.map((e) => e.id)).toEqual(['bb', 'a', 'ccc'])
+    expect(groupEntries(list, { ...base, groupBy: 'status', favorite: () => false }).map((g) => g.name)).not.toContain('Favorites')
+  })
 })
 
 describe('an entry in the rail', () => {

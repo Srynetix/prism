@@ -41,8 +41,10 @@ const NO_CATEGORY = 'No kind'
 const NO_TAG = 'No tag'
 const NO_REPO = 'Outside a project'
 const DESKTOP = 'Claude Desktop'
+/** The favorites' group (`agent-favorites.svelte.ts`), at the head whatever the grouping. */
+export const FAVORITES = 'Favorites'
 /** A group's name to show: those of Prism's own in the window's language (their English name is their key). */
-export const groupLabel = (name: string) => ([...GROUPS.map(([n]) => n), NO_CATEGORY, NO_TAG, NO_REPO].includes(name) ? t(name) : name)
+export const groupLabel = (name: string) => ([...GROUPS.map(([n]) => n), NO_CATEGORY, NO_TAG, NO_REPO, FAVORITES].includes(name) ? t(name) : name)
 
 export const where = (e: Entry) => (e.kind === 'agent' ? (e.a.branch ?? tildePath(e.a.cwd)) : (e.c.branch ?? e.c.folder))
 export const tagsOf = (e: Entry) => (e.kind === 'agent' ? (e.a.tags ?? []) : [])
@@ -66,8 +68,20 @@ export function byKey(sortBy: SortBy) {
  * suggested ones first; an agent with several tags shows in each of their groups. Grouping by
  * repository: the one each works in (`repoOf`, a Claude Desktop session's too), those of the
  * config in their order, then one removed from it, then those outside every repository.
+ * The favorites (`favorite`), whatever their state, in a group of their own ahead of all the
+ * others, what waits for you first among them (by last activity).
  */
-export function groupEntries(shown: Entry[], o: { groupBy: GroupBy; sortBy: SortBy; categories: string[]; tags: string[]; repos?: string[]; repoOf?: (e: Entry) => string | null }): Group[] {
+export function groupEntries(all: Entry[], o: { groupBy: GroupBy; sortBy: SortBy; categories: string[]; tags: string[]; repos?: string[]; repoOf?: (e: Entry) => string | null; favorite?: (e: Entry) => boolean }): Group[] {
+  // The favorites first, in a group of their own: out of the groups they would be in.
+  const favorites = o.favorite ? all.filter(o.favorite) : []
+  const shown = favorites.length ? all.filter((e) => !favorites.includes(e)) : all
+  const groups = grouped(shown, o)
+  if (!favorites.length) return groups
+  const inGroup = (x: Entry, y: Entry) => (o.sortBy === 'activity' ? rank(x) - rank(y) : 0) || byKey(o.sortBy)(x, y)
+  return [{ name: FAVORITES, items: favorites.sort(inGroup) }, ...groups]
+}
+
+function grouped(shown: Entry[], o: { groupBy: GroupBy; sortBy: SortBy; categories: string[]; tags: string[]; repos?: string[]; repoOf?: (e: Entry) => string | null }): Group[] {
   const sort = byKey(o.sortBy)
   if (o.groupBy === 'status') return GROUPS.map(([name, sts]) => ({ name, items: shown.filter((e) => sts.includes(e.status)).sort(sort) })).filter((g) => g.items.length)
   const inGroup = (x: Entry, y: Entry) => (o.sortBy === 'activity' ? rank(x) - rank(y) : 0) || sort(x, y)
