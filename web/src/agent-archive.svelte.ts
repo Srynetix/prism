@@ -12,6 +12,12 @@ import type { SessionStatus, Snapshot } from './types'
  * Shared computer ↔ phone (`agents.archived`): its id → its last activity when archived.
  */
 const KEY = 'agents.archived'
+/**
+ * The favorites (`agent-favorites.svelte.ts`): never archived, whatever their state; archiving one
+ * takes it out of them. Its key lives here so the two stay exclusive without importing each other.
+ */
+export const FAVORITES = 'agents.favorites'
+export const favoriteIds = () => pref<string[]>(FAVORITES, [])
 
 /** What tells whether it is archived still: an agent or a Desktop session. */
 interface Archivable {
@@ -30,6 +36,7 @@ const woke = (x: Archivable, at: string) => waitsForYou(x.status) && (x.last_act
 export function isArchived(x: Archivable): boolean {
   // An agent drafting a quick action's prompt: Prism's, closed once its prompt is read.
   if (x.launch?.from === DRAFTER) return true
+  if (favoriteIds().includes(x.id)) return false
   const at = archived()[x.id]
   if (at === undefined) return routineHidden(x)
   return !woke(x, at)
@@ -49,6 +56,7 @@ function routineHidden(x: Archivable): boolean {
 
 export function setArchived(x: Archivable, on: boolean) {
   if (!on && routineHidden(x)) setPref(ROUTINE_OPENED, [...pref<string[]>(ROUTINE_OPENED, []).slice(-199), x.id])
+  if (on && favoriteIds().includes(x.id)) setPref(FAVORITES, favoriteIds().filter((id) => id !== x.id))
   const { [x.id]: _, ...rest } = archived()
   setPref(KEY, on ? { ...rest, [x.id]: x.last_activity ?? '' } : rest)
 }
