@@ -18,6 +18,7 @@
   import Companion from './Companion.svelte'
   import AssistantIdentity from './AssistantIdentity.svelte'
   import ChatOrTerminal from './ChatOrTerminal.svelte'
+  import { silentReply } from '../chat/turns'
 
   /**
    * The assistant's main thread: one conversation, made of the sessions Prism takes turns with
@@ -54,10 +55,10 @@
       turns[s.agent] = 'none'
     }
   }
-  /** Its words: the text it wrote in the turn, its tools left out. */
+  /** Its words: the text it wrote in the turn, its tools and its « — » (nothing worth a word) left out. */
   const words = (turn: ConversationTurn) =>
     turn.entries
-      .filter((e) => e.type === 'text')
+      .filter((e) => e.type === 'text' && !silentReply(e))
       .map((e) => (e as { text: string }).text)
       .join('\n\n')
       .trim()
