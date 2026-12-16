@@ -371,7 +371,7 @@ fn lines(events: &[Event]) -> String {
 /// A batch, as the session reads it: a reminder the Chat folds, Prism's not the user's.
 pub fn batch_prompt(events: &[Event]) -> String {
     format!(
-        "<system-reminder>\nPrism: events since your last word, as Prism saw them (the user wrote none of this, and may not have read it). For each one worth the user's attention say one short line with its source; propose a card when an action would help; say nothing of the others. When none deserves a word, answer only « — ».\n{}\n</system-reminder>",
+        "<system-reminder>\nPrism: events since your last word, as Prism saw them (the user wrote none of this, and may not have read it). For each one worth the user's attention say one short line with its source by number and repository (« !142 · shop merged »), never its title; propose a card when an action would help; say nothing of the others. When none deserves a word, answer only « — ».\n{}\n</system-reminder>",
         lines(events)
     )
 }

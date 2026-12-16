@@ -87,8 +87,16 @@ export type Segment = { type: 'steps'; from: number; entries: ConversationEntry[
  */
 export const proposalCard = (e: ConversationEntry) => e.type === 'tool' && !!e.propose && (e.state === 'running' || /"status":"(applied|refused|applied_modified)"/.test(e.output ?? ''))
 
-/** Prism's « in passing » tools (`aside`) and its proposals have a card of their own: never folded. */
-const isStep = (e: ConversationEntry) => e.type === 'thinking' || (e.type === 'tool' && !e.ask && !e.proposal && !e.aside && !proposalCard(e) && e.kind !== 'agent')
+/** Prism's « in passing » tools (`aside`), its proposals and its assistant's actions (a card, a line told) have a place of their own: never folded. */
+const isStep = (e: ConversationEntry) => e.type === 'thinking' || (e.type === 'tool' && !e.ask && !e.proposal && !e.aside && !e.assistant && !proposalCard(e) && e.kind !== 'agent')
+
+/**
+ * A turn Prism started on its own in its assistant's thread (`core/src/assistant/events.rs`): a
+ * batch of events or a brief, a reminder opening « Prism: » and no words of the user's.
+ */
+export const fromPrism = (turn: Pick<ConversationTurn, 'prompt' | 'entries'>) => !turn.prompt.trim() && turn.entries.some((e) => e.type === 'reminder' && e.text.trimStart().startsWith('Prism: '))
+/** The assistant's « — »: nothing worth a word (its role), never shown. */
+export const silentReply = (e: ConversationEntry) => e.type === 'text' && /^[—–-]+$/.test(e.text.trim())
 
 /**
  * A turn's entries as runs of steps and entries of their own. A reminder shown where it came (a

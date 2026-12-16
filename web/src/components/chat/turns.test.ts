@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConversationTool, ConversationTurn } from '../../agents.svelte'
-import { matches, promptImages, proposalCard, segments, summarize, sumSteps } from './turns'
+import { fromPrism, matches, promptImages, proposalCard, segments, silentReply, summarize, sumSteps } from './turns'
 
 const tool = (t: Partial<ConversationTool>) => ({ type: 'tool' as const, tool: 'Edit', kind: 'write' as const, what: null, state: 'ok' as const, output: null, diff: [], added: 0, removed: 0, at: null, ms: null, ...t })
 
@@ -93,5 +93,23 @@ describe('a proposal of a change of Prism', () => {
     // Never folded with the steps around it.
     const segs = segments([tool({}), waiting, tool({}), invalid])
     expect(segs.map((s) => s.type)).toEqual(['steps', 'one', 'steps'])
+  })
+})
+
+describe("the assistant's thread", () => {
+  const reminder = (text: string) => ({ type: 'reminder' as const, source: 'harness' as const, text })
+  it('knows the turns Prism started on its own, never one with your words', () => {
+    expect(fromPrism({ prompt: '', entries: [reminder('Prism: events since your last word…')] })).toBe(true)
+    expect(fromPrism({ prompt: '', entries: [reminder('Prism: it is 08:30, the morning brief…')] })).toBe(true)
+    expect(fromPrism({ prompt: 'What awaits me?', entries: [reminder('Prism: events since your last word…')] })).toBe(false)
+    expect(fromPrism({ prompt: '', entries: [reminder('The date has changed.')] })).toBe(false)
+  })
+  it('leaves its « — » out, not a dash in its words', () => {
+    expect(silentReply({ type: 'text', text: '—' })).toBe(true)
+    expect(silentReply({ type: 'text', text: ' — \n' })).toBe(true)
+    expect(silentReply({ type: 'text', text: '— !142 merged' })).toBe(false)
+  })
+  it("keeps a line it told apart from the steps", () => {
+    expect(segments([{ type: 'thinking', text: 'hm' } as never, tool({ tool: 'mcp__prism__assistant_tell', kind: 'other' as never, assistant: 'tell', what: '!142 · shop merged' })]).map((s) => s.type)).toEqual(['steps', 'one'])
   })
 })

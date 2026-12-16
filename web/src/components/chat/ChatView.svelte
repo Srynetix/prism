@@ -9,12 +9,12 @@
   import Markdown from '../Markdown.svelte'
   import ChatLegs from './ChatLegs.svelte'
   import AgentChain from '../AgentChain.svelte'
-  import { agentAttachment, agentConversation, agentPastedImage, agentsSettings, chatFontSize, interruptAgent, modelName, type AgentConversation, type BackgroundTask, type ConversationEntry, type ConversationTool } from '../../agents.svelte'
+  import { agentAttachment, agentConversation, agentPastedImage, agentsSettings, chatFontSize, interruptAgent, modelName, type AgentConversation, type BackgroundTask, type ConversationEntry, type ConversationTool, type ConversationTurn } from '../../agents.svelte'
   import { chainActive, chainOf } from '../../agent-chains.svelte'
   import type { IconName } from '../../icons'
   import { span } from '../../time'
   import type { Agent } from '../../types'
-  import { base, matches, promptImages, proposalCard, segments, summarize, sumSteps } from './turns'
+  import { base, fromPrism, matches, promptImages, proposalCard, segments, silentReply, summarize, sumSteps } from './turns'
   import QuestionCard from './QuestionCard.svelte'
   import ProposalCard from './ProposalCard.svelte'
   import { live as shared } from '../../live.svelte'
@@ -22,7 +22,7 @@
   import PlanCard from './PlanCard.svelte'
   import AsideCard from '../AsideCard.svelte'
   import AssistantCard from '../assistant/AssistantCard.svelte'
-  import { proposalsOf as assistantProposals } from '../../assistant.svelte'
+  import { isAssistant, proposalsOf as assistantProposals } from '../../assistant.svelte'
   import type { AssistantProposal } from '../../bindings/AssistantProposal'
   import { asideOfCall, isDoneCall, isSuggest } from '../../asides.svelte'
   import CommentedAnswer from './CommentedAnswer.svelte'
@@ -287,7 +287,15 @@
    * never; `shown`, where they came (a call's in its detail).
    */
   const remindersMode = $derived(agentsSettings().chat_reminders ?? 'marker')
-  const told = (entries: ConversationEntry[]) => (remindersMode === 'shown' ? entries : entries.filter((e) => e.type !== 'reminder'))
+  /**
+   * Prism's assistant's thread: its « — » (nothing worth a word) never shows, nor do the turns
+   * Prism started on its own (a batch of events, a brief) beyond what it said in them — no header
+   * left alone, no reminder marker.
+   */
+  const assistantChat = $derived(!!agent && isAssistant(agent))
+  const told = (entries: ConversationEntry[]) => entries.filter((e) => (remindersMode === 'shown' || e.type !== 'reminder') && !(assistantChat && silentReply(e)))
+  /** A turn Prism started in its assistant's thread, with nothing said in it: left out once over. */
+  const unsaid = (turn: ConversationTurn) => assistantChat && fromPrism(turn) && !told(turn.entries).some((e) => e.type !== 'reminder' && e.type !== 'thinking')
   type Told = { what: string; label: string | null; text: string }
   /** A turn's reminders, its calls' included, in their order. */
   function remindersOf(entries: ConversationEntry[]): Told[] {
@@ -666,7 +674,9 @@
       {/if}
       {#each convo.turns as turn (turn.n)}
         {@const under = working && turn === convo.turns[convo.turns.length - 1]}
-        <div class="turnh" id="turn-{turn.n}"><b>#{turn.n}</b> {time(turn.at)}<span class="ln"></span>{#if under}<span>{tr('under way')}</span>{:else if took(turn)}<span>{took(turn)}</span>{/if}</div>
+        {@const prism = assistantChat && fromPrism(turn)}
+        {#if !(unsaid(turn) && !under)}
+        <div class="turnh" id="turn-{turn.n}"><b>#{turn.n}</b> {time(turn.at)}{#if prism}<span class="from">{tr('from Prism')}</span>{/if}<span class="ln"></span>{#if under}<span>{tr('under way')}</span>{:else if took(turn)}<span>{took(turn)}</span>{/if}</div>
         {#if turn.prompt}{@render prompt('me', turn.prompt, turn.pasted)}{/if}
         {#if !fold}
           {#each rows(turn.n, told(turn.entries)) as row (row.key)}{@render entryRow(row)}{/each}
@@ -702,13 +712,14 @@
             {/if}
           {/each}
         {/if}
-        {#if remindersMode === 'marker'}
+        {#if remindersMode === 'marker' && !prism}
           {@const rm = remindersOf(turn.entries)}
           {#if rm.length}
             {@const rk = `rm${turn.n}`}
             <button class="rmk" class:open={!!open[rk]} onclick={() => toggle(rk)} aria-expanded={!!open[rk]} title={tr('What Claude Code sent it besides your words: its reminders, a hook’s context')}>ⓘ {tn(rm.length, '{n} reminder', '{n} reminders')}</button>
             {#if open[rk]}<div class="rms">{#each rm as r, i (i)}{@render reminder(r, `${rk}:${i}`)}{/each}</div>{/if}
           {/if}
+        {/if}
         {/if}
       {/each}
       {#if pending}{@render prompt('me pending', pending)}{/if}
@@ -860,6 +871,7 @@
   /* A turn's line: its number and time, what it took. */
   .turnh { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: var(--fs-meta); color: var(--text-muted); }
   .turnh b { color: var(--text); font-weight: 600; }
+  .turnh .from { padding: 0 6px; border-radius: var(--r9); background: var(--surface-muted); font-size: var(--fs-tag); }
   .turnh .ln { flex: 1; height: 1px; background: var(--border); }
   /* Its steps between two answers, folded. */
   .work { border: 1px solid var(--border); border-radius: var(--r10); background: var(--chat-card); overflow: hidden; }
