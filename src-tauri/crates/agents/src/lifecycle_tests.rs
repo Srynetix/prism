@@ -383,6 +383,28 @@ async fn an_aside_is_answered_once() {
     assert_eq!(b.agents.suggest(Some("a1"), "claude", s("Remove the dead helper")).unwrap()["already"], "ticket");
 }
 
+/// Clear: the lines done, made a ticket, launched or dismissed among those named leave the list,
+/// the others stay.
+#[tokio::test]
+async fn clear_takes_only_what_was_dealt_with() {
+    let b = Bench::new();
+    b.agents.inner.settings.lock().unwrap().aside.enabled = true;
+    let s = |title: &str, file: &str| crate::asides::Suggest { title: title.into(), tldr: "t".into(), prompt: "p".into(), files: vec![file.into()], ..Default::default() };
+    let id = |v: serde_json::Value| v["task_id"].as_u64().unwrap();
+    let ticket = id(b.agents.suggest(Some("a1"), "claude", s("Remove the dead helper", "src/a.rs")).unwrap());
+    let open = id(b.agents.suggest(Some("a1"), "claude", s("Document the cache", "src/b.rs")).unwrap());
+    let dismissed = id(b.agents.suggest(Some("a1"), "claude", s("Rename the parser", "src/c.rs")).unwrap());
+    let other = id(b.agents.suggest(Some("a1"), "claude", s("Split the router", "src/d.rs")).unwrap());
+    b.agents.aside_ticket(ticket, "T-1").unwrap();
+    b.agents.aside_ticket(other, "T-2").unwrap();
+    b.agents.aside_action(dismissed, "dismiss", None, None).unwrap();
+    assert_eq!(b.agents.aside_clear(&[ticket, open, dismissed]), 2);
+    assert!(b.agents.aside(ticket).is_none() && b.agents.aside(dismissed).is_none());
+    assert!(b.agents.aside(open).is_some(), "open stays");
+    assert!(b.agents.aside(other).is_some(), "not named: stays");
+    assert_eq!(b.agents.aside_clear(&[ticket]), 0);
+}
+
 /// The launch of a proposal, as the launcher is given it: its prompt headed by where it comes from
 /// and its files, `from` naming it.
 #[tokio::test]

@@ -768,6 +768,12 @@ pub fn aside_action(state: State<'_, AppState>, id: u64, action: String, why: Op
     state.agents.aside_action(id, &action, why, target).map_err(Into::into)
 }
 
+/// The tasks flagged in passing done, made a ticket, launched or dismissed, among `ids`, out of the list: how many went.
+#[prism_macros::command]
+pub fn aside_clear(state: State<'_, AppState>, ids: Vec<u64>) -> Cmd<usize> {
+    Ok(state.agents.aside_clear(&ids))
+}
+
 /// The launch of a task flagged in passing, for the launcher: its prompt headed by where it comes
 /// from, a new worktree (from its agent's branch, or the base) or its agent's folder, its agent's
 /// CLI, model and effort, its kind.
