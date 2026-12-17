@@ -293,6 +293,20 @@ impl Agents {
         Ok(())
     }
 
+    /// Lines dealt with for good — done in their session, made a ticket — out of the list at once
+    /// (Clear, the list's button): those of `ids` in one of these states, the others left as
+    /// they are (one reopened meanwhile on another device). How many went.
+    pub fn aside_clear(&self, ids: &[u64]) -> usize {
+        let mut book = self.asides();
+        let before = book.items.len();
+        book.items.retain(|a| !(ids.contains(&a.id) && matches!(a.state, AsideState::Done | AsideState::Ticket)));
+        let gone = before - book.items.len();
+        if gone > 0 {
+            self.publish_asides(&book);
+        }
+        gone
+    }
+
     /// A ticket about to be created for it: the line as it is, if it is still open and no ticket is
     /// being created for it already. `end_ticket` once done, whatever came of it.
     pub fn begin_ticket(&self, id: u64) -> Result<Aside> {

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { live } from '../live.svelte'
   import { t, tn } from '../i18n.svelte'
-  import { asideView, asidesOf, byRepo, FILTERS, inFilter, isStale } from '../asides.svelte'
+  import { asideClear, asideView, asidesOf, byRepo, FILTERS, inFilter, isHandled, isStale } from '../asides.svelte'
+  import { armer } from '../armed.svelte'
+  import { toast, toastError } from '../toast.svelte'
   import AsideCard from './AsideCard.svelte'
   import Icon from './Icon.svelte'
 
@@ -20,6 +22,25 @@
   const fresh = $derived(shown.filter((a) => !isStale(a)))
   const older = $derived(shown.filter((a) => isStale(a)))
   let showOlder = $state(false)
+  /**
+   * Clear: the lines done or made a ticket (those of this agent only, from its chip) out of the
+   * list at once, on a second click; launched, chained or dismissed ones stay.
+   */
+  const handled = $derived(mine.filter(isHandled))
+  const armed = armer()
+  let clearing = $state(false)
+  async function clear() {
+    if (!armed.confirm()) return
+    clearing = true
+    try {
+      const n = await asideClear(handled)
+      toast(tn(n, '{n} line cleared', '{n} lines cleared'), 3000)
+    } catch (e) {
+      toastError(String(e))
+    } finally {
+      clearing = false
+    }
+  }
   const agentTitle = $derived(live.snapshot?.agents?.find((a) => a.id === agent)?.title ?? agent)
 </script>
 
@@ -30,6 +51,11 @@
       <button role="tab" class:on={asideView.filter === f} aria-selected={asideView.filter === f} onclick={() => (asideView.filter = f)}>{label} <span class="n">{n}</span></button>
     {/each}
   </div>
+  {#if handled.length}
+    <button class="btn sm ghost clear" class:armed={armed.is()} disabled={clearing} onclick={clear} title={t('Takes out of the list the lines done or made a ticket; the launched, chained and dismissed ones stay')}>
+      <Icon name="check" size={12} />{armed.is() ? t('Click again to confirm') : t('Clear handled ({n})', { n: handled.length })}
+    </button>
+  {/if}
   {#if agent}
     <div class="only"><span>{t('Seen by {agent}', { agent: agentTitle })}</span><button class="btn sm icon ghost" onclick={() => (asideView.agent = '')} aria-label={t('All agents')} title={t('All agents')}><Icon name="close" size={11} /></button></div>
   {/if}
@@ -50,6 +76,7 @@
 <style>
   .asides { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 10px; }
   .filters { flex-wrap: wrap; align-self: flex-start; }
+  .clear { align-self: flex-start; gap: 4px; }
   .only { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--r6); background: color-mix(in srgb, var(--info) 10%, transparent); color: var(--info); font-size: var(--fs-meta); }
   .only span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .only .btn { color: inherit; }
