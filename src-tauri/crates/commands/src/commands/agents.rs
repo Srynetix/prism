@@ -768,7 +768,7 @@ pub fn aside_action(state: State<'_, AppState>, id: u64, action: String, why: Op
     state.agents.aside_action(id, &action, why, target).map_err(Into::into)
 }
 
-/// The tasks flagged in passing done or made a ticket, among `ids`, out of the list: how many went.
+/// The tasks flagged in passing done, made a ticket, launched or dismissed, among `ids`, out of the list: how many went.
 #[prism_macros::command]
 pub fn aside_clear(state: State<'_, AppState>, ids: Vec<u64>) -> Cmd<usize> {
     Ok(state.agents.aside_clear(&ids))

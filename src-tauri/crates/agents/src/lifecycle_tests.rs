@@ -383,7 +383,8 @@ async fn an_aside_is_answered_once() {
     assert_eq!(b.agents.suggest(Some("a1"), "claude", s("Remove the dead helper")).unwrap()["already"], "ticket");
 }
 
-/// Clear: the lines done or made a ticket among those named leave the list, the others stay.
+/// Clear: the lines done, made a ticket, launched or dismissed among those named leave the list,
+/// the others stay.
 #[tokio::test]
 async fn clear_takes_only_what_was_dealt_with() {
     let b = Bench::new();
@@ -397,9 +398,9 @@ async fn clear_takes_only_what_was_dealt_with() {
     b.agents.aside_ticket(ticket, "T-1").unwrap();
     b.agents.aside_ticket(other, "T-2").unwrap();
     b.agents.aside_action(dismissed, "dismiss", None, None).unwrap();
-    assert_eq!(b.agents.aside_clear(&[ticket, open, dismissed]), 1);
-    assert!(b.agents.aside(ticket).is_none());
-    assert!(b.agents.aside(open).is_some() && b.agents.aside(dismissed).is_some(), "open and dismissed stay");
+    assert_eq!(b.agents.aside_clear(&[ticket, open, dismissed]), 2);
+    assert!(b.agents.aside(ticket).is_none() && b.agents.aside(dismissed).is_none());
+    assert!(b.agents.aside(open).is_some(), "open stays");
     assert!(b.agents.aside(other).is_some(), "not named: stays");
     assert_eq!(b.agents.aside_clear(&[ticket]), 0);
 }

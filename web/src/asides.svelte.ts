@@ -99,8 +99,8 @@ export const asideReopen = (a: Aside) => act(a.id, 'reopen')
 export const asideDismiss = (a: Aside, why = '') => act(a.id, 'dismiss', { why: why.trim() || undefined })
 export const asideForget = (a: Aside) => act(a.id, 'forget')
 /** Dealt with for good: done in its session, or made a ticket; Clear takes these out of the list. */
-export const isHandled = (a: Aside) => a.state === 'done' || a.state === 'ticket'
-/** Those of `list` done or made a ticket, out of the list at once: how many went. */
+export const isHandled = (a: Aside) => ['done', 'ticket', 'launched', 'dismissed'].includes(a.state)
+/** Those of `list` done, made a ticket, launched or dismissed, out of the list at once: how many went. */
 export const asideClear = (list: Aside[]) => invoke<number>('aside_clear', { ids: list.filter(isHandled).map((a) => a.id) })
 /** After this agent: a "Then" step of its chain, from its branch as it is then, or the base. */
 export const asideThen = (a: Aside, fromBranch: boolean) => invoke('aside_then', { id: a.id, fromBranch })

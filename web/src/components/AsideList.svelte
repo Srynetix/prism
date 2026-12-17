@@ -23,7 +23,7 @@
   const older = $derived(shown.filter((a) => isStale(a)))
   let showOlder = $state(false)
   /**
-   * Clear: the lines done or made a ticket (those of this agent only, from its chip) out of the
+   * Clear: the lines done, made a ticket, launched or dismissed (those of this agent only, from its chip) out of the
    * list at once, on a second click; launched, chained or dismissed ones stay.
    */
   const handled = $derived(mine.filter(isHandled))
@@ -52,7 +52,7 @@
     {/each}
   </div>
   {#if handled.length}
-    <button class="btn sm ghost clear" class:armed={armed.is()} disabled={clearing} onclick={clear} title={t('Takes out of the list the lines done or made a ticket; the launched, chained and dismissed ones stay')}>
+    <button class="btn sm ghost clear" class:armed={armed.is()} disabled={clearing} onclick={clear} title={t('Takes out of the list the lines done, made a ticket, launched or dismissed; the open and chained ones stay')}>
       <Icon name="check" size={12} />{armed.is() ? t('Click again to confirm') : t('Clear handled ({n})', { n: handled.length })}
     </button>
   {/if}

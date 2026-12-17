@@ -299,7 +299,7 @@ impl Agents {
     pub fn aside_clear(&self, ids: &[u64]) -> usize {
         let mut book = self.asides();
         let before = book.items.len();
-        book.items.retain(|a| !(ids.contains(&a.id) && matches!(a.state, AsideState::Done | AsideState::Ticket)));
+        book.items.retain(|a| !(ids.contains(&a.id) && matches!(a.state, AsideState::Done | AsideState::Ticket | AsideState::Launched | AsideState::Dismissed)));
         let gone = before - book.items.len();
         if gone > 0 {
             self.publish_asides(&book);

@@ -961,7 +961,7 @@ export default {
   'Older': 'Anciennes',
   'Out of the list for good': 'Hors de la liste pour de bon',
   'Clear handled ({n})': 'Effacer les traités ({n})',
-  'Takes out of the list the lines done or made a ticket; the launched, chained and dismissed ones stay': 'Retire de la liste les lignes faites ou devenues un ticket ; les lancées, enchaînées et écartées restent',
+  'Takes out of the list the lines done, made a ticket, launched or dismissed; the open and chained ones stay': 'Retire de la liste les lignes faites, devenues un ticket, lancées ou écartées ; les ouvertes et enchaînées restent',
   '{n} line cleared': '{n} ligne effacée',
   '{n} lines cleared': '{n} lignes effacées',
   'Runs after {agent}': 'Lancée après {agent}',
