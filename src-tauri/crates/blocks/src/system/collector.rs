@@ -135,6 +135,7 @@ pub async fn run(cfg: SystemConfig, agent: String, ctx: BlockCtx) {
             temps,
             heat,
             temp_alerts: cfg.temp_alerts,
+            battery_alerts: cfg.battery_alerts,
             battery,
             updated_at: Some(Utc::now()),
         });

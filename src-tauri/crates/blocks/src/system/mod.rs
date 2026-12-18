@@ -40,7 +40,7 @@ impl Block for System {
         let cfg: SystemConfig = super::section(config, "system")?;
         if cfg.enabled {
             // The block knows it is on before the first read answers.
-            ctx.publish(&SystemState { alerts: cfg.alerts, temp_alerts: cfg.temp_alerts, disk_limits: cfg.disk.clone(), ..Default::default() });
+            ctx.publish(&SystemState { alerts: cfg.alerts, temp_alerts: cfg.temp_alerts, battery_alerts: cfg.battery_alerts, disk_limits: cfg.disk.clone(), ..Default::default() });
             let agent = config.get("agents").and_then(|a| a.get("provider")).and_then(|p| p.as_str()).unwrap_or("claude").to_string();
             prism_base::rt::spawn(collector::run(cfg, agent, ctx));
         }
@@ -83,6 +83,10 @@ pub struct SystemConfig {
     /// `temps::LIMITS`).
     #[serde(default = "default_true")]
     pub temp_alerts: bool,
+    /// In Alerts too, with `alerts`: the battery running down under 20 %, then under 10 % (with a
+    /// notification).
+    #[serde(default = "default_true")]
+    pub battery_alerts: bool,
     /// When the home disk is getting full, then almost full.
     #[serde(flatten)]
     pub disk: DiskLimits,
@@ -136,6 +140,8 @@ pub struct SystemState {
     pub heat: Option<Heat>,
     /// `[system] temp_alerts`.
     pub temp_alerts: bool,
+    /// `[system] battery_alerts`.
+    pub battery_alerts: bool,
     /// None on a computer without one; read every 30 s.
     pub battery: Option<Battery>,
     /// The last 10 minutes, a point every 10 s or so.

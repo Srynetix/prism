@@ -226,6 +226,14 @@ pub fn system(s: &Value) -> Vec<Alert> {
             out.push(Alert::new(kind, Severity::Warn, tr!("{what} at {n} °C for {min} min", what = what, n = round(num(heat, "celsius").unwrap_or(0.0)), min = round(seconds / 60.0).max(2))).notify(false));
         }
     }
+    // The battery running down: orange under 20 %, red and notified under 10 %.
+    if let Some(b) = s.get("battery").filter(|b| flag(s, "battery_alerts") && b.is_object() && text(b, "charge") == "discharging") {
+        let percent = num(b, "percent").unwrap_or(100.0);
+        if percent < 20.0 {
+            let a = Alert::new(kind, if percent < 10.0 { Severity::Ko } else { Severity::Warn }, tr!("Battery at {n} %: plug the computer in", n = round(percent)));
+            out.push(if percent < 10.0 { a.notification("system:battery", tr("Battery low")) } else { a.notify(false) });
+        }
+    }
     if let Some(disk) = list(s, "disks").first() {
         let limits = s.get("disk_limits").filter(|l| l.is_object());
         let limit = |key: &str, default: f64| limits.and_then(|l| num(l, key)).unwrap_or(default);
@@ -504,6 +512,18 @@ mod tests {
         let list = system(&s);
         assert_eq!(list.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Memory pressure is critical: the computer is swapping, close something", "CPU at 93 % for 7 min", "Disk Macintosh HD: 8.0 GB free of 500 GB", "Network: 8 % of the handshakes lost over 5 min"]);
         assert_eq!(list[2].severity, Severity::Ko);
+    }
+
+    #[test]
+    fn the_battery_running_down() {
+        let batt = |percent: f64, charge: &str, on: bool| json!({ "alerts": true, "battery_alerts": on, "updated_at": "2026-12-18T10:00:00Z", "battery": { "percent": percent, "charge": charge, "minutes": 30, "plugged": charge != "discharging" } });
+        let low = system(&batt(15.2, "discharging", true));
+        assert_eq!((low[0].text.as_str(), low[0].severity, low[0].notification.is_some()), ("Battery at 15 %: plug the computer in", Severity::Warn, false));
+        let very = system(&batt(7.0, "discharging", true));
+        assert_eq!((very[0].severity, very[0].notification.as_ref().map(|n| n.title.as_str())), (Severity::Ko, Some("Battery low")));
+        assert!(system(&batt(7.0, "charging", true)).is_empty(), "plugged in");
+        assert!(system(&batt(7.0, "discharging", false)).is_empty(), "[system] battery_alerts = false");
+        assert!(system(&batt(40.0, "discharging", true)).is_empty());
     }
 
     #[test]

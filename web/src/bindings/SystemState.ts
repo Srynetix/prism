@@ -37,6 +37,10 @@ heat: SystemHeat | null,
  */
 temp_alerts: boolean, 
 /**
+ * `[system] battery_alerts`.
+ */
+battery_alerts: boolean, 
+/**
  * None on a computer without one; read every 30 s.
  */
 battery: SystemBattery | null, 

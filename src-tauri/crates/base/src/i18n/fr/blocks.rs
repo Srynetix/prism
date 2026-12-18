@@ -168,6 +168,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("{what} at {n} °C for {min} min", "{what} à {n} °C depuis {min} min"),
     ("Storage", "Stockage"),
     ("Battery", "Batterie"),
+    ("Battery at {n} %: plug the computer in", "Batterie à {n} % : branchez l’ordinateur"),
+    ("Battery low", "Batterie faible"),
     ("Disk {name}: {free} free of {total}", "Disque {name} : {free} libres sur {total}"),
     ("Disk almost full", "Disque presque plein"),
     ("Network: {n} % of the handshakes lost over 5 min", "Réseau : {n} % des handshakes perdus sur 5 min"),

@@ -47,6 +47,7 @@ pub fn state(now: DateTime<Utc>) -> SystemState {
         temps: Temps { cpu: Some(63.0), gpu: None, storage: Some(44.0), battery: Some(36.0) },
         heat: None,
         temp_alerts: true,
+        battery_alerts: true,
         battery: Some(Battery { percent: 64.0, charge: Charge::Discharging, minutes: Some(212), plugged: false }),
         history: History { cpu, memory, latency },
         alerts: true,

@@ -330,6 +330,7 @@ export const DEFAULT_KEYS: string[] = [
   "status.poll_seconds",
   "status.services",
   "system.alerts",
+  "system.battery_alerts",
   "system.disk_alert_gb",
   "system.disk_alert_percent",
   "system.disk_warn_gb",
