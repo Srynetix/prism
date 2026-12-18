@@ -185,6 +185,8 @@ pub fn status(s: &Value) -> Vec<Alert> {
 const HOT_SECONDS: f64 = 300.0;
 /// Beyond this share of the handshakes lost, the network is bad.
 const LOSS: f64 = 5.0;
+/// A temperature in the red this long, in seconds: past a burst under load.
+const HEAT_SECONDS: f64 = 120.0;
 const GIB: f64 = 1_073_741_824.0;
 
 /// `29.4 GB`, `840 MB`.
@@ -211,6 +213,18 @@ pub fn system(s: &Value) -> Vec<Alert> {
     let hot = num(cpu, "hot_seconds").unwrap_or(0.0);
     if hot >= HOT_SECONDS {
         out.push(Alert::new(kind, Severity::Warn, tr!("CPU at {n} % for {min} min", n = round(num(cpu, "usage").unwrap_or(0.0)), min = round(hot / 60.0))).notify(false));
+    }
+    if let Some(heat) = s.get("heat").filter(|h| flag(s, "temp_alerts") && h.is_object()) {
+        let seconds = num(heat, "seconds").unwrap_or(0.0);
+        if seconds >= HEAT_SECONDS {
+            let what = match text(heat, "kind") {
+                "storage" => tr("Storage"),
+                "battery" => tr("Battery"),
+                "gpu" => "GPU",
+                _ => "CPU",
+            };
+            out.push(Alert::new(kind, Severity::Warn, tr!("{what} at {n} °C for {min} min", what = what, n = round(num(heat, "celsius").unwrap_or(0.0)), min = round(seconds / 60.0).max(2))).notify(false));
+        }
     }
     if let Some(disk) = list(s, "disks").first() {
         let limits = s.get("disk_limits").filter(|l| l.is_object());
@@ -490,6 +504,14 @@ mod tests {
         let list = system(&s);
         assert_eq!(list.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Memory pressure is critical: the computer is swapping, close something", "CPU at 93 % for 7 min", "Disk Macintosh HD: 8.0 GB free of 500 GB", "Network: 8 % of the handshakes lost over 5 min"]);
         assert_eq!(list[2].severity, Severity::Ko);
+    }
+
+    #[test]
+    fn a_temperature_held_in_the_red_unless_turned_off() {
+        let heat = |seconds: u64, on: bool| json!({ "alerts": true, "temp_alerts": on, "updated_at": "2026-12-18T10:00:00Z", "heat": { "kind": "battery", "celsius": 46.4, "seconds": seconds } });
+        assert_eq!(system(&heat(200, true)).iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Battery at 46 °C for 3 min"]);
+        assert!(system(&heat(60, true)).is_empty(), "a burst");
+        assert!(system(&heat(200, false)).is_empty(), "[system] temp_alerts = false");
     }
 
     #[test]

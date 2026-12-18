@@ -10,6 +10,8 @@ export type { Pressure, SystemState, DiskLimits }
 /** CPU at 90 % or more this long, in seconds, is an alert; more than this % of handshakes lost, too. */
 export const HOT_SECONDS = 5 * 60
 export const LOSS = 5
+/** A temperature in the red this long, in seconds, is an alert (`[system] temp_alerts`). */
+export const HEAT_SECONDS = 2 * 60
 
 export type Tone = 'ok' | 'warn' | 'ko'
 
@@ -55,6 +57,26 @@ export function temps(s: Pick<SystemState, 'temps'>): { kind: TempKind; c: numbe
     const c = s.temps?.[kind]
     return c === null || c === undefined ? [] : [{ kind, c }]
   })
+}
+
+type Battery = NonNullable<SystemState['battery']>
+/** The battery's colour: red under 10 %, orange under 20 %, while it runs down. */
+export function batteryTone(b: Battery): Tone {
+  if (b.charge !== 'discharging') return 'ok'
+  return b.percent < 10 ? 'ko' : b.percent < 20 ? 'warn' : 'ok'
+}
+
+/** `4 h 33`, `52 min`. */
+export function duration(minutes: number): string {
+  return minutes >= 60 ? t('{h} h {mm}', { h: Math.floor(minutes / 60), mm: String(minutes % 60).padStart(2, '0') }) : t('{n} min', { n: minutes })
+}
+
+/** What the battery does: `4 h 33 left`, `charging · 1 h 05 to full`, `charged`, `on power`. */
+export function batteryDetail(b: Battery): string {
+  if (b.charge === 'discharging') return b.minutes ? t('{time} left', { time: duration(b.minutes) }) : t('on battery')
+  if (b.charge === 'charging') return b.minutes ? t('charging · {time} to full', { time: duration(b.minutes) }) : t('charging')
+  if (b.charge === 'full') return t('charged')
+  return t('on power, not charging')
 }
 
 /** `62 °C`. */

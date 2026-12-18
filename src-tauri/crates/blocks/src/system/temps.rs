@@ -32,6 +32,28 @@ fn kind(label: &str) -> Option<Kind> {
     }
 }
 
+/// When a temperature turns red, in °C: a processor throttles itself towards 100, an SSD slows
+/// down past 70, a battery ages fast past 45. The window's `tempTone` repeats them, orange 10 (5
+/// for the battery) below.
+const LIMITS: [(&str, f32); 4] = [("cpu", 95.0), ("gpu", 95.0), ("storage", 70.0), ("battery", 45.0)];
+
+/// The hottest kind at or past its red limit, by how far past (`kind`, °C).
+pub fn red(t: &Temps) -> Option<(&'static str, f32)> {
+    LIMITS
+        .iter()
+        .filter_map(|(kind, limit)| {
+            let c = match *kind {
+                "cpu" => t.cpu,
+                "gpu" => t.gpu,
+                "storage" => t.storage,
+                _ => t.battery,
+            }?;
+            (c >= *limit).then_some((*kind, c, c - limit))
+        })
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(k, c, _)| (k, c))
+}
+
 /// The hottest of each kind among `(label, °C)`; a reading out of reason (0 or less, over 150) is
 /// a sensor not answering.
 pub fn hottest<'a>(readings: impl IntoIterator<Item = (&'a str, f32)>) -> Temps {
@@ -74,5 +96,11 @@ mod tests {
         let t = hottest([("coretemp Package id 0", 72.0), ("coretemp Core 1", 70.0), ("nvme Composite", 41.0), ("amdgpu edge", 55.0), ("acpitz temp1", 27.8), ("iwlwifi_1 temp1", 40.0)]);
         assert_eq!(t, Temps { cpu: Some(72.0), gpu: Some(55.0), storage: Some(41.0), battery: None });
         assert_eq!(hottest([("k10temp Tctl", 300.0)]), Temps::default());
+    }
+
+    #[test]
+    fn red_is_the_kind_furthest_past_its_limit() {
+        assert_eq!(red(&Temps { cpu: Some(90.0), battery: Some(44.0), ..Default::default() }), None);
+        assert_eq!(red(&Temps { cpu: Some(96.0), battery: Some(48.0), ..Default::default() }), Some(("battery", 48.0)));
     }
 }

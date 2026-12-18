@@ -4,7 +4,7 @@
   import State from '../../components/ui/State.svelte'
   import { isCollapsed, isShort } from '../../layout.svelte'
   import type { BlockProps } from '../block'
-  import { bytes, celsius, diskTone, rate, spark, temps, tempTone, tones, type SystemState, type TempKind, type Tone } from './types'
+  import { batteryDetail, batteryTone, bytes, celsius, diskTone, rate, spark, temps, tempTone, tones, type SystemState, type TempKind, type Tone } from './types'
   import { t } from '../../i18n.svelte'
 
   /**
@@ -30,6 +30,7 @@
   const heat = $derived(sys ? temps(sys) : [])
   const cpuHeat = $derived(heat.find((h) => h.kind === 'cpu'))
   const TEMP_NAME: Record<TempKind, string> = { cpu: 'CPU', gpu: 'GPU', storage: t('Storage'), battery: t('Battery') }
+  const battery = $derived(sys?.battery ?? null)
   const heatPct = (c: number) => Math.max(4, Math.min(100, ((c - 20) / 80) * 100))
   const usedPct = (d: { total: number; available: number }) => (d.total ? (100 * (d.total - d.available)) / d.total : 0)
 </script>
@@ -49,6 +50,7 @@
     <div class="short">
       <div class="srow"><span class="k">CPU</span><span class="bar"><i style:width="{Math.min(100, sys.cpu.usage)}%" style:background={COLOR[tone.cpu]}></i></span><span class="n">{Math.round(sys.cpu.usage)} % · {t('load {n}', { n: sys.cpu.load[0].toFixed(1) })}</span></div>
       <div class="srow"><span class="k">{t('Memory')}</span><span class="bar"><i style:width="{memPct}%" style:background={COLOR[tone.memory]}></i></span><span class="n">{bytes(sys.memory.used)} / {bytes(sys.memory.total)}</span></div>
+      {#if battery}<div class="srow"><span class="k">{t('Battery')}</span><span class="bar"><i style:width="{battery.percent}%" style:background={COLOR[batteryTone(battery)]}></i></span><span class="n" title={batteryDetail(battery)}>{Math.round(battery.percent)} %{#if battery.charge === 'charging'}{' '}⚡{/if}</span></div>{/if}
       {#if cpuHeat}<div class="srow"><span class="k">{t('Temp.')}</span><span class="bar"><i style:width="{heatPct(cpuHeat.c)}%" style:background={COLOR[tempTone('cpu', cpuHeat.c)]}></i></span><span class="n">CPU {celsius(cpuHeat.c)}</span></div>{/if}
       {#if disk}<div class="srow"><span class="k">{t('Disk')}</span><span class="bar"><i style:width="{usedPct(disk)}%" style:background={COLOR[tone.disk]}></i></span><span class="n">{t('{size} free', { size: bytes(disk.available) })}</span></div>{/if}
       <div class="srow"><span class="k">{t('Network')}</span><span class="bar"><i style:width="{sys.network.latency_ms === null ? 0 : Math.max(8, 100 - sys.network.latency_ms / 3)}%" style:background={COLOR[tone.network]}></i></span><span class="n">{ms(sys.network.latency_ms)} · {Math.round(sys.network.loss)} %</span></div>
@@ -82,6 +84,14 @@
             <div class="v">{bytes(disk.available).replace(/ \S+$/, '')}<small>&nbsp;{t('{unit} free', { unit: bytes(disk.available).split(' ').at(-1) ?? '' })}</small></div>
             <div class="bar"><i style:width="{usedPct(disk)}%" style:background={COLOR[tone.disk]}></i></div>
             <div class="d">{t('{used} used of {total}', { used: bytes(disk.total - disk.available), total: bytes(disk.total) })}</div>
+          </div>
+        {/if}
+        {#if battery}
+          <div class="g">
+            <div class="l"><span>{t('Battery')}</span><span>{battery.plugged ? t('on power') : t('on battery')}</span></div>
+            <div class="v">{Math.round(battery.percent)}<small> %{#if battery.charge === 'charging'}{' '}⚡{/if}</small></div>
+            <div class="bar"><i style:width="{battery.percent}%" style:background={COLOR[batteryTone(battery)]}></i></div>
+            <div class="d">{batteryDetail(battery)}</div>
           </div>
         {/if}
         <div class="g">

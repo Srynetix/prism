@@ -337,6 +337,7 @@ export const DEFAULT_KEYS: string[] = [
   "system.enabled",
   "system.hosts",
   "system.poll_seconds",
+  "system.temp_alerts",
   "templates",
   "tokens.enabled",
   "tokens.keep_days",

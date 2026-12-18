@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::{Block, BlockCtx};
 use prism_core::remote::Class as RemoteClass;
 
+mod battery;
 mod collector;
 mod demo;
 mod probe;
@@ -39,7 +40,7 @@ impl Block for System {
         let cfg: SystemConfig = super::section(config, "system")?;
         if cfg.enabled {
             // The block knows it is on before the first read answers.
-            ctx.publish(&SystemState { alerts: cfg.alerts, disk_limits: cfg.disk.clone(), ..Default::default() });
+            ctx.publish(&SystemState { alerts: cfg.alerts, temp_alerts: cfg.temp_alerts, disk_limits: cfg.disk.clone(), ..Default::default() });
             let agent = config.get("agents").and_then(|a| a.get("provider")).and_then(|p| p.as_str()).unwrap_or("claude").to_string();
             prism_base::rt::spawn(collector::run(cfg, agent, ctx));
         }
@@ -78,6 +79,10 @@ pub struct SystemConfig {
     /// getting full, the CPU at 90 % or more for 5 minutes, more than 5 % of the handshakes lost.
     #[serde(default = "default_true")]
     pub alerts: bool,
+    /// In Alerts too, with `alerts`: a temperature in the red for 2 minutes (85 °C… see
+    /// `temps::LIMITS`).
+    #[serde(default = "default_true")]
+    pub temp_alerts: bool,
     /// When the home disk is getting full, then almost full.
     #[serde(flatten)]
     pub disk: DiskLimits,
@@ -127,6 +132,12 @@ pub struct SystemState {
     pub groups: Vec<Group>,
     /// What the sensors say, every 10 s or so.
     pub temps: Temps,
+    /// The hottest kind in the red, and for how long; none while all are below.
+    pub heat: Option<Heat>,
+    /// `[system] temp_alerts`.
+    pub temp_alerts: bool,
+    /// None on a computer without one; read every 30 s.
+    pub battery: Option<Battery>,
     /// The last 10 minutes, a point every 10 s or so.
     pub history: History,
     /// `[system] alerts`.
@@ -170,6 +181,44 @@ pub struct Temps {
     pub gpu: Option<f32>,
     pub storage: Option<f32>,
     pub battery: Option<f32>,
+}
+
+/// A temperature held in the red.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "SystemHeat"))]
+pub struct Heat {
+    #[cfg_attr(feature = "ts", ts(type = "'cpu' | 'gpu' | 'storage' | 'battery'"))]
+    pub kind: String,
+    pub celsius: f32,
+    pub seconds: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "SystemBattery"))]
+pub struct Battery {
+    /// 0 to 100.
+    pub percent: f32,
+    pub charge: Charge,
+    /// To empty while discharging, to full while charging; none while the system works it out.
+    pub minutes: Option<u32>,
+    /// On power.
+    pub plugged: bool,
+}
+
+/// Where the battery goes: down, up, full, or held on power below full (optimised charging, a
+/// charge limit).
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "SystemCharge"))]
+pub enum Charge {
+    #[default]
+    Discharging,
+    Charging,
+    Full,
+    Held,
 }
 
 /// macOS's own reading of the memory: normal, warn, critical.
