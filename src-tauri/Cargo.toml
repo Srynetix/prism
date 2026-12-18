@@ -78,7 +78,7 @@ uuid = { version = "1", features = ["v4"] }
 # An agent's files downloaded as a zip (Files tab).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # The System block: CPU, memory, processes and network counters, on every system.
-sysinfo = { version = "0.40", default-features = false, features = ["system", "network", "disk"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "network", "disk", "component"] }
 libc = "0.2"
 # `prism` and `prism-server`'s subcommands: their help, version, errors; and the shells' completions.
 clap = { version = "4.5", features = ["derive", "string", "wrap_help"] }
