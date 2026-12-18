@@ -16,6 +16,7 @@ use prism_core::remote::Class as RemoteClass;
 mod collector;
 mod demo;
 mod probe;
+mod temps;
 
 pub struct System;
 
@@ -124,6 +125,8 @@ pub struct SystemState {
     /// Who consumes: Prism's agents, Docker, the shells and dev servers, Prism, then the biggest
     /// other applications.
     pub groups: Vec<Group>,
+    /// What the sensors say, every 10 s or so.
+    pub temps: Temps,
     /// The last 10 minutes, a point every 10 s or so.
     pub history: History,
     /// `[system] alerts`.
@@ -155,6 +158,18 @@ pub struct Cpu {
     pub load: [f64; 3],
     /// How long it has stayed at 90 % or more, in seconds (0: below).
     pub hot_seconds: u64,
+}
+
+/// The computer's temperatures, in °C: the hottest sensor of each kind; absent, no sensor of that
+/// kind read (a desktop has no battery; a virtual machine, often nothing).
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "SystemTemps"))]
+pub struct Temps {
+    pub cpu: Option<f32>,
+    pub gpu: Option<f32>,
+    pub storage: Option<f32>,
+    pub battery: Option<f32>,
 }
 
 /// macOS's own reading of the memory: normal, warn, critical.

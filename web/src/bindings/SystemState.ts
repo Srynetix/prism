@@ -7,6 +7,7 @@ import type { SystemHistory } from "./SystemHistory";
 import type { SystemMachine } from "./SystemMachine";
 import type { SystemMemory } from "./SystemMemory";
 import type { SystemNetwork } from "./SystemNetwork";
+import type { SystemTemps } from "./SystemTemps";
 
 /**
  * What the block shows, every `poll_seconds`.
@@ -21,6 +22,10 @@ disks: Array<SystemDisk>,
  * other applications.
  */
 groups: Array<SystemGroup>, 
+/**
+ * What the sensors say, every 10 s or so.
+ */
+temps: SystemTemps, 
 /**
  * The last 10 minutes, a point every 10 s or so.
  */

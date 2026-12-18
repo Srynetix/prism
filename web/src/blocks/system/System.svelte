@@ -4,12 +4,13 @@
   import State from '../../components/ui/State.svelte'
   import { isCollapsed, isShort } from '../../layout.svelte'
   import type { BlockProps } from '../block'
-  import { bytes, diskTone, rate, spark, tones, type SystemState, type Tone } from './types'
+  import { bytes, celsius, diskTone, rate, spark, temps, tempTone, tones, type SystemState, type TempKind, type Tone } from './types'
   import { t } from '../../i18n.svelte'
 
   /**
    * System: four gauges (CPU, memory, disk, network), CPU, memory and network with their last 10
-   * minutes, who consumes them, grouped by what Prism knows, the disks, and the network's hosts.
+   * minutes, who consumes them, grouped by what Prism knows, the temperatures, the disks, and the
+   * network's hosts.
    * Short: a line each. Narrow (a phone, a thin column): the gauges two by two.
    */
   let { state: sys, error }: BlockProps<SystemState> = $props()
@@ -25,6 +26,11 @@
   const latMax = $derived(Math.max(60, ...(sys?.history.latency.filter((v): v is number => v !== null) ?? [])))
   const short = $derived(isShort('system'))
   const disk = $derived(sys?.disks?.[0])
+  /** The temperatures read, the CPU's beside its gauge too; a bar runs from 20 to 100 °C. */
+  const heat = $derived(sys ? temps(sys) : [])
+  const cpuHeat = $derived(heat.find((h) => h.kind === 'cpu'))
+  const TEMP_NAME: Record<TempKind, string> = { cpu: 'CPU', gpu: 'GPU', storage: t('Storage'), battery: t('Battery') }
+  const heatPct = (c: number) => Math.max(4, Math.min(100, ((c - 20) / 80) * 100))
   const usedPct = (d: { total: number; available: number }) => (d.total ? (100 * (d.total - d.available)) / d.total : 0)
 </script>
 
@@ -43,6 +49,7 @@
     <div class="short">
       <div class="srow"><span class="k">CPU</span><span class="bar"><i style:width="{Math.min(100, sys.cpu.usage)}%" style:background={COLOR[tone.cpu]}></i></span><span class="n">{Math.round(sys.cpu.usage)} % · {t('load {n}', { n: sys.cpu.load[0].toFixed(1) })}</span></div>
       <div class="srow"><span class="k">{t('Memory')}</span><span class="bar"><i style:width="{memPct}%" style:background={COLOR[tone.memory]}></i></span><span class="n">{bytes(sys.memory.used)} / {bytes(sys.memory.total)}</span></div>
+      {#if cpuHeat}<div class="srow"><span class="k">{t('Temp.')}</span><span class="bar"><i style:width="{heatPct(cpuHeat.c)}%" style:background={COLOR[tempTone('cpu', cpuHeat.c)]}></i></span><span class="n">CPU {celsius(cpuHeat.c)}</span></div>{/if}
       {#if disk}<div class="srow"><span class="k">{t('Disk')}</span><span class="bar"><i style:width="{usedPct(disk)}%" style:background={COLOR[tone.disk]}></i></span><span class="n">{t('{size} free', { size: bytes(disk.available) })}</span></div>{/if}
       <div class="srow"><span class="k">{t('Network')}</span><span class="bar"><i style:width="{sys.network.latency_ms === null ? 0 : Math.max(8, 100 - sys.network.latency_ms / 3)}%" style:background={COLOR[tone.network]}></i></span><span class="n">{ms(sys.network.latency_ms)} · {Math.round(sys.network.loss)} %</span></div>
     </div>
@@ -50,7 +57,7 @@
     <div class="scroll">
       <div class="gauges">
         <div class="g">
-          <div class="l"><span>CPU</span><span>10 min</span></div>
+          <div class="l"><span>CPU{#if cpuHeat}{' '}<b class="temp" style:color={COLOR[tempTone('cpu', cpuHeat.c)]} title={t('Its hottest sensor')}>{celsius(cpuHeat.c)}</b>{/if}</span><span>10 min</span></div>
           <div class="v">{Math.round(sys.cpu.usage)}<small> %</small></div>
           <div class="bar"><i style:width="{Math.min(100, sys.cpu.usage)}%" style:background={COLOR[tone.cpu]}></i></div>
           <div class="d" title={t('Load average over 1, 5 and 15 minutes')}>{t('load {n}', { n: sys.cpu.load.map((l) => l.toFixed(1)).join(' · ') })}</div>
@@ -96,6 +103,18 @@
           </div>
         {/each}
       </div>
+      {#if heat.length}
+        <div class="sec">
+          <h3>{t('Temperatures')} <span>{t('the hottest sensor of each kind')}</span></h3>
+          {#each heat as h (h.kind)}
+            <div class="disk">
+              <span class="nm"><b>{TEMP_NAME[h.kind]}</b></span>
+              <span class="bar"><i style:width="{heatPct(h.c)}%" style:background={COLOR[tempTone(h.kind, h.c)]}></i></span>
+              <span class="n" class:hot={tempTone(h.kind, h.c) !== 'ok'}>{celsius(h.c)}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
       {#if (sys.disks?.length ?? 0) > 1}
         <div class="sec">
           <h3>{t('Disks')} <span>{t('free space')}</span></h3>
@@ -170,6 +189,7 @@
   .proc b { font-weight: 550; }
   .n { font: var(--fs-tag) var(--mono); text-align: right; color: var(--text-muted); white-space: nowrap; }
   .n.hot { color: var(--warn); }
+  .l .temp { font: 500 var(--fs-tag) var(--mono); }
   .n.ko { color: var(--ko); }
   .net { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 3px 14px; margin-bottom: 6px; font-size: var(--fs-meta); }
   .net div { display: flex; justify-content: space-between; gap: 8px; }

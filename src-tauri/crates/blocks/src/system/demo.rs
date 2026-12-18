@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-use super::{Cpu, Disk, Group, History, Host, Machine, Memory, Network, Pressure, SystemState, Wifi};
+use super::{Cpu, Disk, Group, History, Host, Machine, Memory, Network, Pressure, SystemState, Temps, Wifi};
 
 const GB: u64 = 1 << 30;
 const MB: u64 = 1 << 20;
@@ -44,6 +44,7 @@ pub fn state(now: DateTime<Utc>) -> SystemState {
             group("app", "Google Chrome", "41 processes", 5.0, 4.9),
             group("app", "Slack", "6 processes", 1.0, 0.9),
         ],
+        temps: Temps { cpu: Some(63.0), gpu: None, storage: Some(44.0), battery: Some(36.0) },
         history: History { cpu, memory, latency },
         alerts: true,
         disk_limits: Default::default(),

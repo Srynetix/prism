@@ -2,6 +2,7 @@ import { t } from '../../i18n.svelte'
 import type { Pressure } from '../../bindings/Pressure'
 import type { SystemState } from '../../bindings/SystemState'
 import type { DiskLimits } from '../../bindings/DiskLimits'
+import type { SystemTemps } from '../../bindings/SystemTemps'
 
 /** The System block's state: Rust's types (`crates/blocks/src/system`), generated in `bindings/`. */
 export type { Pressure, SystemState, DiskLimits }
@@ -35,6 +36,29 @@ export function tones(s: SystemState): { cpu: Tone; memory: Tone; network: Tone;
   const disk: Tone = s.disks?.[0] ? diskTone(s.disks[0], s.disk_limits) : 'ok'
   return { cpu, memory, network, disk }
 }
+
+export type TempKind = keyof SystemTemps
+/**
+ * When a temperature turns orange, then red, in °C: a processor throttles itself towards 100, an
+ * SSD slows down past 70, a battery ages fast past 45.
+ */
+const TEMP_LIMITS: Record<TempKind, [number, number]> = { cpu: [85, 95], gpu: [85, 95], storage: [60, 70], battery: [40, 45] }
+export function tempTone(kind: TempKind, c: number): Tone {
+  const [warn, ko] = TEMP_LIMITS[kind]
+  return c >= ko ? 'ko' : c >= warn ? 'warn' : 'ok'
+}
+
+/** The temperatures read, in this order (none from a desktop with no sensor, nor from an older Prism). */
+export function temps(s: Pick<SystemState, 'temps'>): { kind: TempKind; c: number }[] {
+  const all: TempKind[] = ['cpu', 'gpu', 'storage', 'battery']
+  return all.flatMap((kind) => {
+    const c = s.temps?.[kind]
+    return c === null || c === undefined ? [] : [{ kind, c }]
+  })
+}
+
+/** `62 °C`. */
+export const celsius = (c: number) => `${Math.round(c)} °C`
 
 /** `29.4 GB`, `840 MB`. */
 export function bytes(n: number): string {
