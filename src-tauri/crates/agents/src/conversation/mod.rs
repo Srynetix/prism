@@ -240,6 +240,15 @@ pub struct Turn {
 pub struct Pasted {
     pub line: u64,
     pub count: u32,
+    /// In which file of a conversation continued from session to session (`read_chain`): how many
+    /// before the last one; 0, the last one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub part: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -489,7 +498,14 @@ pub fn read_chain(chain: &[(PathBuf, Option<String>)], cwd: Option<&Path>, turns
     if earlier.is_empty() || c.partial {
         return c;
     }
-    let before = read_chain(earlier, cwd, turns.saturating_sub(c.turns.len()).max(1));
+    let mut before = read_chain(earlier, cwd, turns.saturating_sub(c.turns.len()).max(1));
+    // Their images, one file further back from the last.
+    for t in &mut before.turns {
+        if let Some(p) = &mut t.pasted {
+            p.part += 1;
+            t.sig.clear();
+        }
+    }
     for t in &mut c.turns {
         t.n += before.total;
         t.sig.clear();

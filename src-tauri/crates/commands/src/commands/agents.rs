@@ -1075,8 +1075,8 @@ pub fn agent_attachment(state: State<'_, AppState>, id: String, path: String) ->
 /// Image `n` pasted in one of the agent's prompts (on its transcript's line at byte `line`), as a
 /// `data:` URL: its Chat shows it.
 #[prism_macros::command(async)]
-pub fn agent_pasted_image(state: State<'_, AppState>, id: String, line: u64, n: u32) -> Cmd<String> {
-    state.agents.pasted_image(&id, line, n as usize).map_err(Into::into)
+pub fn agent_pasted_image(state: State<'_, AppState>, id: String, line: u64, n: u32, part: Option<u32>) -> Cmd<String> {
+    state.agents.pasted_image(&id, line, n as usize, part.unwrap_or(0)).map_err(Into::into)
 }
 
 #[cfg(test)]

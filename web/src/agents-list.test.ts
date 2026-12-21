@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentEntry, groupEntries, shortOf, taskOf } from './agents-list'
+import { agentEntry, FAVORITES, groupEntries, groupLabel, shortOf, taskOf } from './agents-list'
 import type { Agent } from './types'
 
 const agent = (id: string, status: Agent['status'], extra: Partial<Agent> = {}) =>
@@ -41,17 +41,23 @@ describe('groupEntries', () => {
   it('puts the favorites in a group of their own at the head, whatever the grouping and their state', () => {
     const favorite = (e: { id: string }) => e.id === 'a' || e.id === 'ccc'
     expect(groupEntries(list, { ...base, groupBy: 'status', favorite }).map((g) => [g.name, g.items.map((e) => e.id)])).toEqual([
-      ['Favorites', ['a', 'ccc']],
+      [FAVORITES, ['a', 'ccc']],
       ['Waiting for you', ['bb']],
     ])
     expect(groupEntries(list, { ...base, groupBy: 'tag', favorite }).map((g) => [g.name, g.items.map((e) => e.id)])).toEqual([
-      ['Favorites', ['a', 'ccc']],
+      [FAVORITES, ['a', 'ccc']],
       ['#api', ['bb']],
     ])
   })
   it('puts what waits for me first among the favorites, and has no group without any', () => {
     expect(groupEntries(list, { ...base, groupBy: 'category', favorite: () => true })[0].items.map((e) => e.id)).toEqual(['bb', 'a', 'ccc'])
-    expect(groupEntries(list, { ...base, groupBy: 'status', favorite: () => false }).map((g) => g.name)).not.toContain('Favorites')
+    expect(groupEntries(list, { ...base, groupBy: 'status', favorite: () => false }).map((g) => g.name)).not.toContain(FAVORITES)
+  })
+  it('keys the favorites so that a group named Favorites stays another one', () => {
+    const repoOf = (e: { id: string }) => ({ bb: 'Favorites' })[e.id] ?? null
+    const names = groupEntries(list, { ...base, groupBy: 'repo', repos: ['Favorites'], repoOf, favorite: (e) => e.id === 'a' }).map((g) => g.name)
+    expect(new Set(names).size).toBe(names.length)
+    expect(groupLabel(FAVORITES)).toBe('Favorites')
   })
 })
 

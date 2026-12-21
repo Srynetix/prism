@@ -41,10 +41,13 @@ const NO_CATEGORY = 'No kind'
 const NO_TAG = 'No tag'
 const NO_REPO = 'Outside a project'
 const DESKTOP = 'Claude Desktop'
-/** The favorites' group (`agent-favorites.svelte.ts`), at the head whatever the grouping. */
-export const FAVORITES = 'Favorites'
+/**
+ * The favorites' group (`agent-favorites.svelte.ts`), at the head whatever the grouping. Its key
+ * no kind, tag or repository can be named (the groups are keyed by name).
+ */
+export const FAVORITES = '\u0000favorites'
 /** A group's name to show: those of Prism's own in the window's language (their English name is their key). */
-export const groupLabel = (name: string) => ([...GROUPS.map(([n]) => n), NO_CATEGORY, NO_TAG, NO_REPO, FAVORITES].includes(name) ? t(name) : name)
+export const groupLabel = (name: string) => (name === FAVORITES ? t('Favorites') : [...GROUPS.map(([n]) => n), NO_CATEGORY, NO_TAG, NO_REPO].includes(name) ? t(name) : name)
 
 export const where = (e: Entry) => (e.kind === 'agent' ? (e.a.branch ?? tildePath(e.a.cwd)) : (e.c.branch ?? e.c.folder))
 export const tagsOf = (e: Entry) => (e.kind === 'agent' ? (e.a.tags ?? []) : [])

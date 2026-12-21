@@ -149,7 +149,7 @@ impl Fold {
     /// The prompt just begun came with `count` images, on the line being folded.
     pub(super) fn pasted(&mut self, count: usize) {
         if let (Some(t), true) = (self.turns.last_mut(), count > 0) {
-            t.pasted = Some(Pasted { line: self.line, count: count as u32 });
+            t.pasted = Some(Pasted { line: self.line, count: count as u32, part: 0 });
         }
     }
 
