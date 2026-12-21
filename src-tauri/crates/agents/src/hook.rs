@@ -175,7 +175,8 @@ pub fn main(work: &Path) -> ExitCode {
             input.agent_id = Some(input.session_id.clone());
         }
     }
-    let conversation = keyed_by_agent(&mut input, std::env::var("PRISM_AGENT").ok());
+    let agent = if agy { std::env::var("PRISM_AGENT").ok() } else { owner(work, &input, std::env::var("PRISM_AGENT").ok()) };
+    let conversation = keyed_by_agent(&mut input, agent.clone());
     match input.hook_event_name.as_str() {
         "WorktreeCreate" => worktree_create(work, &events, input, t),
         "WorktreeRemove" => worktree_remove(&events, input, t),
@@ -208,7 +209,7 @@ pub fn main(work: &Path) -> ExitCode {
             }
             // What became of the tasks it proposed in passing: told now, in its context. Antigravity
             // CLI has no Prism MCP server to propose any, nor takes Claude Code's answer.
-            if let Some(out) = std::env::var("PRISM_AGENT").ok().filter(|_| !sub && !agy && takes_news(&event)).and_then(|agent| news_output(&event, crate::asides::take_news(&events, &agent))) {
+            if let Some(out) = agent.filter(|_| !sub && !agy && takes_news(&event)).and_then(|agent| news_output(&event, crate::asides::take_news(&events, &agent))) {
                 let _ = writeln!(std::io::stdout(), "{out}");
             }
             ExitCode::SUCCESS
@@ -340,6 +341,31 @@ fn valid_call(id: &str) -> bool {
 /// Logs the event under the Prism agent whose environment the hook inherits (`PRISM_AGENT`),
 /// rather than under the conversation: `/clear` starts a new one, with a new id, in the same
 /// agent. Returns the conversation's id when it is no longer the agent's: the one to resume.
+/// The agent a hook is for: the one named by `PRISM_AGENT`, unless its conversation continues
+/// another agent's (`continued`). Claude Code's background process taking a conversation over may
+/// have been started by another agent's CLI, and carries that agent's name. Found once a session
+/// (`routes/`): reading where a conversation comes from looks at the transcripts beside it.
+fn owner(work: &Path, input: &Input, named: Option<String>) -> Option<String> {
+    let named = named.filter(|a| valid_session(a))?;
+    let Some(transcript) = input.transcript_path.as_deref().filter(|t| t.is_absolute() && *t.file_stem().unwrap_or_default() == *input.session_id) else { return Some(named) };
+    if named == input.session_id || !valid_session(&input.session_id) {
+        return Some(named);
+    }
+    let routes = work.join("routes");
+    let route = routes.join(&input.session_id);
+    if let Some(known) = std::fs::read_to_string(&route).ok().map(|s| s.trim().to_string()) {
+        return Some(if valid_session(&known) && work.join("events").join(format!("{known}.jsonl")).is_file() { known } else { named });
+    }
+    let first = crate::continued::first_session(transcript).filter(|f| *f != input.session_id);
+    let found = first.filter(|f| work.join("events").join(format!("{f}.jsonl")).is_file());
+    // None found for a file just made: its forerunner may not have said so yet; asked again.
+    let settled = std::fs::metadata(transcript).and_then(|m| m.created().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 60);
+    if found.is_some() || settled {
+        let _ = std::fs::create_dir_all(&routes).and_then(|_| std::fs::write(&route, found.as_deref().unwrap_or("-")));
+    }
+    Some(found.unwrap_or(named))
+}
+
 fn keyed_by_agent(input: &mut Input, agent: Option<String>) -> Option<String> {
     let agent = agent.filter(|a| valid_session(a) && *a != input.session_id)?;
     let conversation = std::mem::replace(&mut input.session_id, agent);
@@ -732,5 +758,29 @@ mod tests {
         assert_eq!(timeout("WorktreeCreate"), Some(600));
         assert_eq!(timeout("WorktreeRemove"), Some(600));
         assert_eq!(timeout("PreToolUse"), Some(10));
+    }
+
+    /// A conversation continued by a Claude Code background process another agent's CLI started:
+    /// its hooks carry that agent's name, they go to the agent whose conversation it continues.
+    #[test]
+    fn a_continued_conversation_goes_to_its_agent() {
+        let work = std::env::temp_dir().join(format!("prism-owner-{}", std::process::id()));
+        let projects = work.join("projects");
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(work.join("events")).unwrap();
+        std::fs::create_dir_all(&projects).unwrap();
+        for agent in ["aa-1", "cc-3"] {
+            std::fs::write(work.join("events").join(format!("{agent}.jsonl")), "").unwrap();
+        }
+        std::fs::write(projects.join("aa-1.jsonl"), "{\"type\":\"continued-in\",\"timestamp\":\"t\",\"continuedInSessionId\":\"bb-2\"}\n").unwrap();
+        std::fs::write(projects.join("bb-2.jsonl"), "").unwrap();
+        std::fs::write(projects.join("dd-4.jsonl"), "").unwrap();
+        let input = |session: &str| serde_json::from_value::<Input>(serde_json::json!({ "session_id": session, "hook_event_name": "PreToolUse", "transcript_path": projects.join(format!("{session}.jsonl")) })).unwrap();
+        assert_eq!(owner(&work, &input("bb-2"), Some("cc-3".into())).as_deref(), Some("aa-1"), "the agent it continues");
+        assert_eq!(std::fs::read_to_string(work.join("routes/bb-2")).unwrap(), "aa-1", "found once");
+        assert_eq!(owner(&work, &input("dd-4"), Some("cc-3".into())).as_deref(), Some("cc-3"), "its own (a cleared conversation)");
+        assert_eq!(owner(&work, &input("aa-1"), Some("aa-1".into())).as_deref(), Some("aa-1"));
+        assert_eq!(owner(&work, &input("bb-2"), None), None, "not one of Prism's");
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

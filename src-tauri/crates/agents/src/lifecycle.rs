@@ -552,6 +552,11 @@ impl Agents {
         let (session, transcript) = self.inner.folds.lock().unwrap().get(id).map(|f| (f.session.clone(), f.transcript.clone())).unwrap_or_default();
         // agy: a subagent's conversation taken for the agent's own resumes its root's.
         let session = if record.provider == Provider::Antigravity { session.map(|s| crate::antigravity::root_of(&s)) } else { session };
+        // Claude Code moved it to another session (`continued`): that one is resumed.
+        let session = match self.transcript(id).ok().flatten().filter(|_| provider == Provider::Claude).and_then(|t| t.file_stem().map(|s| s.to_string_lossy().into_owned())) {
+            Some(last) if last != record.id && session.as_deref() != Some(&last) => Some(last),
+            _ => session,
+        };
         // Claude Code writes a conversation at its first message: an agent that quit before (its
         // worktree not created, a crash at startup) has none to resume, and `--resume` would fail.
         // It starts again instead, under the same id, with its prompt and, when its worktree is

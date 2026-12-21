@@ -125,13 +125,25 @@ impl Agents {
         };
         // A subagent's conversation taken for the agent's own (agy, before Prism knew): its root's.
         let transcript = if provider == Provider::Antigravity { transcript.map(|t| crate::antigravity::main_transcript(&t)) } else { transcript };
+        // Claude Code moved it to another session (an update, its background sessions): the last.
+        let transcript = if provider == Provider::Claude { transcript.map(|t| crate::continued::latest(&t)) } else { transcript };
         Ok(transcript.filter(|t| t.is_file()))
     }
 
     /// Image `n` pasted in one of its prompts (`Turn::pasted`), as a `data:` URL, for its Chat.
     pub fn pasted_image(&self, id: &str, line: u64, n: usize) -> Result<String> {
         let transcript = self.transcript(id)?.context("no transcript")?;
-        conversation::pasted_image(&transcript, line, n)
+        // A turn of a file the conversation continued from (`continued`): there, when not here.
+        let mut first = None;
+        for (t, _) in crate::continued::chain(&transcript).iter().rev() {
+            match conversation::pasted_image(t, line, n) {
+                Ok(image) => return Ok(image),
+                Err(e) => {
+                    first.get_or_insert(e);
+                }
+            }
+        }
+        Err(first.unwrap_or_else(|| anyhow::anyhow!("no transcript")))
     }
 
     /// The agent's conversation as a phone reads it (its Chat tab), its last `turns`: from Claude
@@ -151,7 +163,9 @@ impl Agents {
         // Signed off the async workers too: all of a long session's turns are tens of ms.
         let have = have.to_vec();
         let mut c = tokio::task::spawn_blocking(move || {
-            let mut c = transcript.map(|t| conversation::read(&t, cwd.as_deref(), turns)).unwrap_or_default();
+            // Moved by Claude Code from session to session: all of them, in order.
+            let chain = transcript.map(|t| crate::continued::chain(&t)).unwrap_or_default();
+            let mut c = if chain.len() > 1 { conversation::read_chain(&chain, cwd.as_deref(), turns) } else { chain.first().map(|(t, _)| conversation::read(t, cwd.as_deref(), turns)).unwrap_or_default() };
             if let Some(w) = waiting {
                 c.waiting(w);
             }
