@@ -131,19 +131,12 @@ impl Agents {
     }
 
     /// Image `n` pasted in one of its prompts (`Turn::pasted`), as a `data:` URL, for its Chat.
-    pub fn pasted_image(&self, id: &str, line: u64, n: usize) -> Result<String> {
+    pub fn pasted_image(&self, id: &str, line: u64, n: usize, part: u32) -> Result<String> {
         let transcript = self.transcript(id)?.context("no transcript")?;
-        // A turn of a file the conversation continued from (`continued`): there, when not here.
-        let mut first = None;
-        for (t, _) in crate::continued::chain(&transcript).iter().rev() {
-            match conversation::pasted_image(t, line, n) {
-                Ok(image) => return Ok(image),
-                Err(e) => {
-                    first.get_or_insert(e);
-                }
-            }
-        }
-        Err(first.unwrap_or_else(|| anyhow::anyhow!("no transcript")))
+        // A turn of a file the conversation continued from (`continued`): `part` files back.
+        let chain = crate::continued::chain(&transcript);
+        let (t, _) = chain.iter().rev().nth(part as usize).context("no such transcript")?;
+        conversation::pasted_image(t, line, n)
     }
 
     /// The agent's conversation as a phone reads it (its Chat tab), its last `turns`: from Claude

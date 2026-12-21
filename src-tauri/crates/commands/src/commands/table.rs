@@ -315,7 +315,7 @@ commands! {
     agents::agent_files_search: Read [phone: state, id: String, query: crate::agents::files::Query],
     agents::agent_files_stamps: Read [phone: state, id: String, paths: Vec<String>; sync],
     agents::agent_attachment: Read [phone: state, id: String, path: String; sync],
-    agents::agent_pasted_image: Read [phone: state, id: String, line: u64, n: u32; sync],
+    agents::agent_pasted_image: Read [phone: state, id: String, line: u64, n: u32, part: Option<u32>; sync],
     agents::agent_shells: Read [phone: state, id: String],
     agents::agent_set_effort: Act [phone: state, id: String, effort: Option<String>],
     agents::agent_conversation: Read [phone: state, id: String, turns: Option<u32>, have: Option<Vec<String>>],

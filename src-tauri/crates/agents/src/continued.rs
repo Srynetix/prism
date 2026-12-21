@@ -34,7 +34,8 @@ pub fn next(transcript: &Path) -> Option<Next> {
     f.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
-    let line = buf.split(|b| *b == b'\n').rev().find(|l| l.windows(14).any(|w| w == b"\"continued-in\""))?;
+    // Its last line only: resumed since (`--resume` of the old session), it goes on itself.
+    let line = buf.split(|b| *b == b'\n').rev().find(|l| !l.iter().all(u8::is_ascii_whitespace))?;
     let r: serde_json::Value = serde_json::from_slice(line).ok()?;
     if r.get("type").and_then(|t| t.as_str()) != Some("continued-in") {
         return None;
@@ -62,10 +63,16 @@ pub fn latest(transcript: &Path) -> PathBuf {
 pub fn previous(transcript: &Path) -> Option<(PathBuf, String)> {
     type Known = HashMap<PathBuf, Option<(PathBuf, String)>>;
     static FOUND: Mutex<Option<Known>> = Mutex::new(None);
+    // Not found lately, when it may still come (its making time unknown): looked for again later.
+    static MISSED: Mutex<Option<HashMap<PathBuf, std::time::Instant>>> = Mutex::new(None);
     if let Some(known) = FOUND.lock().unwrap().get_or_insert_with(HashMap::new).get(transcript) {
         return known.clone();
     }
-    let made = std::fs::metadata(transcript).ok().and_then(|m| m.created().or_else(|_| m.modified()).ok());
+    if MISSED.lock().unwrap().get_or_insert_with(HashMap::new).get(transcript).is_some_and(|t| t.elapsed() < SETTLED) {
+        return None;
+    }
+    // When it was made; a filesystem that does not keep it (overlayfs): every file beside it looked at.
+    let made = std::fs::metadata(transcript).ok().and_then(|m| m.created().ok());
     let since = made.and_then(|m| m.checked_sub(AROUND)).unwrap_or(SystemTime::UNIX_EPOCH);
     let found = transcript.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != transcript && p.extension().is_some_and(|e| e == "jsonl")).filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|m| m >= since)).find_map(|p| {
         let n = next(&p)?;
@@ -74,6 +81,8 @@ pub fn previous(transcript: &Path) -> Option<(PathBuf, String)> {
     let settled = made.and_then(|m| m.elapsed().ok()).is_some_and(|age| age > SETTLED);
     if found.is_some() || settled {
         FOUND.lock().unwrap().get_or_insert_with(HashMap::new).insert(transcript.to_path_buf(), found.clone());
+    } else {
+        MISSED.lock().unwrap().get_or_insert_with(HashMap::new).insert(transcript.to_path_buf(), std::time::Instant::now());
     }
     found
 }
@@ -148,6 +157,14 @@ mod tests {
         assert_eq!(latest(&a), a, "not a session's name");
         continued(&a, "dd-4", "t");
         assert_eq!(latest(&a), a, "no such file beside it");
+        // Continued, then resumed: it goes on itself.
+        std::fs::write(d.join("ee-5.jsonl"), "").unwrap();
+        continued(&a, "ee-5", "t");
+        assert_eq!(latest(&a), d.join("ee-5.jsonl"));
+        let mut s = std::fs::read_to_string(&a).unwrap();
+        s.push_str("{\"type\":\"user\"}\n");
+        std::fs::write(&a, s).unwrap();
+        assert_eq!(latest(&a), a, "resumed since");
         std::fs::remove_dir_all(&d).ok();
     }
 }

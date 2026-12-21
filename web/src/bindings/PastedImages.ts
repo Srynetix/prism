@@ -3,4 +3,9 @@
 /**
  * Where a prompt's pasted images are: the transcript line it is on (its first byte), and how many.
  */
-export type PastedImages = { line: number, count: number, };
+export type PastedImages = { line: number, count: number, 
+/**
+ * In which file of a conversation continued from session to session (`read_chain`): how many
+ * before the last one; 0, the last one.
+ */
+part?: number, };

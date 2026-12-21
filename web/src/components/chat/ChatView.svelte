@@ -442,7 +442,7 @@
     const p = promptImages(text)
     const images: PromptImage[] = p.images.map((path) => ({ key: path, name: base(path), load: () => agentAttachment(id, path) }))
     if (!pasted) return { text: p.text, images }
-    for (let n = 0; n < pasted.count; n++) images.push({ key: `#${n}`, name: tr('Image #{n}', { n: n + 1 }), load: () => agentPastedImage(id, pasted.line, n) })
+    for (let n = 0; n < pasted.count; n++) images.push({ key: `#${n}`, name: tr('Image #{n}', { n: n + 1 }), load: () => agentPastedImage(id, pasted.line, n, pasted.part ?? 0) })
     return { text: p.text.replace(/\[Image #\d+\] ?/g, '').trim(), images }
   }
   /** What a turn took, once over, and the model that answered it. */

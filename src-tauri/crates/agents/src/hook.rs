@@ -359,7 +359,8 @@ fn owner(work: &Path, input: &Input, named: Option<String>) -> Option<String> {
     let first = crate::continued::first_session(transcript).filter(|f| *f != input.session_id);
     let found = first.filter(|f| work.join("events").join(format!("{f}.jsonl")).is_file());
     // None found for a file just made: its forerunner may not have said so yet; asked again.
-    let settled = std::fs::metadata(transcript).and_then(|m| m.created().or_else(|_| m.modified())).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 60);
+    // When it was made; unknown (overlayfs), never settled.
+    let settled = std::fs::metadata(transcript).and_then(|m| m.created()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 60);
     if found.is_some() || settled {
         let _ = std::fs::create_dir_all(&routes).and_then(|_| std::fs::write(&route, found.as_deref().unwrap_or("-")));
     }

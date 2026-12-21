@@ -638,7 +638,7 @@ export const agentFilePreview = (id: string, path: string) => invoke<FilePreview
 /** An image attached to one of its prompts (its path as typed there), as a `data:` URL; once per path. */
 export const agentAttachment = (id: string, path: string) => once(`${id}\n${path}`, () => invoke<string>('agent_attachment', { id, path }))
 /** Image `n` pasted in one of its prompts (`ConversationTurn.pasted`), as a `data:` URL; once per image. */
-export const agentPastedImage = (id: string, line: number, n: number) => once(`${id}\n${line}:${n}`, () => invoke<string>('agent_pasted_image', { id, line, n }))
+export const agentPastedImage = (id: string, line: number, n: number, part = 0) => once(`${id}\n${part}:${line}:${n}`, () => invoke<string>('agent_pasted_image', { id, line, n, part }))
 /** The images read last, the oldest out past `IMAGES` (an attachment can be 10 MB as a `data:` URL). */
 const images = new Map<string, Promise<string>>()
 const IMAGES = 24
