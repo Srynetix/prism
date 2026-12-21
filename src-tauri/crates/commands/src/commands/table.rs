@@ -404,6 +404,8 @@ commands! {
     // agent, it launches one on the computer later (the passkey, as launching one).
     agents::aside_launch: Read [phone: state, id: u64, from_branch: bool],
     agents::aside_action: Act [phone: state, id: u64, action: String, why: Option<String>, target: Option<String>; sync],
+    // Those done, made a ticket, launched or dismissed, out of the list at once.
+    agents::aside_clear: Act [phone: state, ids: Vec<u64>; sync],
     agents::aside_then: Critical [phone: state, id: u64, from_branch: bool; sync],
     agents::aside_ticket: Act [phone: state, id: u64],
     // Back to its agent's session: an agent's prompt run (resumed first if exited), the passkey as After this agent.
