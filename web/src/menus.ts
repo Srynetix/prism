@@ -27,6 +27,7 @@ import { addToSprint, canPreview, changeStatus, openTicket, setMine, setPriority
 import { openTimeDraft } from './timeDraft.svelte'
 import { copy, toast } from './toast.svelte'
 import { isArchived, setArchived } from './agent-archive.svelte'
+import { isFavorite, setFavorite } from './agent-favorites.svelte'
 import { canMarkRead, markRead } from './session-read'
 import { openSwitch } from './agent-switch.svelte'
 import { openQuickActionDraft } from './quick-action-draft.svelte'
@@ -293,6 +294,9 @@ export function agentMenu(a: Agent, rename: () => void): MenuSection[] {
   const session: MenuItem[] = [
     ...(a.state === 'running' && canMarkRead(a) ? [{ key: 'read', icon: 'check', label: tr('Mark as read'), hint: tr('it waits for you no more, until its next turn'), run: () => markRead([a.id]) } satisfies MenuItem] : []),
     ...(reusable ? [{ key: 'quick-action', icon: 'quick', label: tr('Create a quick action…'), hint: tr('from this session'), run: () => openQuickActionDraft({ agent: a.id }) } satisfies MenuItem] : []),
+    isFavorite(a)
+      ? { key: 'unfavorite', icon: 'star', label: tr('Remove from favorites'), hint: tr('back in its usual group'), run: () => setFavorite(a, false) }
+      : { key: 'favorite', icon: 'star', label: tr('Add to favorites'), hint: tr('at the head of the list, whatever its state'), run: () => setFavorite(a, true) },
     hidden
       ? { key: 'unarchive', icon: 'show', label: tr('Unarchive'), hint: tr('back in the list'), run: () => setArchived(a, false) }
       : { key: 'archive', icon: 'hide', label: tr('Archive'), hint: tr('out of the list until it waits for you'), run: () => { setArchived(a, true); if (isScratch(a)) toast(tr('Archived: its folder stays, Delete its folder in its ⋯ removes it'), 5000) } },

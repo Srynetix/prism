@@ -44,10 +44,11 @@
   import { AgentPanes, LAYOUTS, layoutHint, TEMPLATE } from '../agent-panes.svelte'
   import { agentRepo } from '../repositories'
   import { isArchived, setArchived } from '../agent-archive.svelte'
+  import { isFavorite, setFavorite } from '../agent-favorites.svelte'
   import { openQuickActionDraft } from '../quick-action-draft.svelte'
   import { setPollsShown } from '../polls.svelte'
   import { isAssistant } from '../assistant.svelte'
-  import { agentEntry, desktopEntry, groupEntries, groupLabel, GROUP_BY, shortOf, SORTS, tagsOf, taskOf, TASK_ICON, where, type Entry, type Filter, type GroupBy, type SortBy } from '../agents-list'
+  import { agentEntry, desktopEntry, FAVORITES, groupEntries, groupLabel, GROUP_BY, shortOf, SORTS, tagsOf, taskOf, TASK_ICON, where, type Entry, type Filter, type GroupBy, type SortBy } from '../agents-list'
   import { t, tn, tc } from '../i18n.svelte'
   import { projectsOf, type Project } from '../projects'
   import { implement, newAgentIn, nextOf, reopenLeft } from '../project-actions'
@@ -119,15 +120,17 @@
   /** An agent's overlaps with the other agents and worktrees: its chip. */
   const overlapsOf = (a: Agent) => (live.snapshot ? overlapsOfAgent(live.snapshot, a) : [])
   const repoOf = (e: Entry) => agentRepo(e.kind === 'agent' ? e.a : { cwd: e.c.folder, worktree: e.c.worktree }, live.snapshot)
-  const groups = $derived(groupEntries(shown, { groupBy, sortBy, categories, tags: allTags(), repos, repoOf }))
+  const groups = $derived(groupEntries(shown, { groupBy, sortBy, categories, tags: allTags(), repos, repoOf, favorite: isFavorite }))
   /**
    * By repository, each one of the config as a project (`projects.ts`): its agents, or where it was
    * left and its next ticket, a + for a new agent in it; those resting folded. Not while the list
    * is narrowed (a tag, the archived, Desktop only, the header's filter): only what it finds then.
    */
   const projects = $derived(groupBy === 'repo' && !tagOn && !showArchived && filter !== 'desktop' && !queried ? projectsOf({ groups: groups.filter((g) => repos.includes(g.name)), repos, left: live.snapshot?.left ?? [], next: nextOf, now: Date.now(), kept: namedByQuickAction }) : null)
+  /** Above the projects: the favorites (`agent-favorites.svelte.ts`), out of their project. */
+  const favorites = $derived(projects ? groups.find((g) => g.name === FAVORITES) : undefined)
   /** Beside the projects: agents outside every repository, Claude Desktop's. */
-  const others = $derived(projects ? groups.filter((g) => !repos.includes(g.name)) : groups)
+  const others = $derived(projects ? groups.filter((g) => !repos.includes(g.name) && g.name !== FAVORITES) : groups)
   let showResting = $state(false)
 
   /**
@@ -556,7 +559,7 @@
         {@const fold = isFolded(g.name)}
         <div class="gh">
           <button class="grp" onclick={() => toggleFold(g.name)} aria-expanded={!fold} title={fold ? t('Show {name}', { name: groupLabel(g.name) }) : t('Fold {name}', { name: groupLabel(g.name) })}>
-            <Icon name={fold ? 'chevronRight' : 'chevronDown'} size={11} />{groupLabel(g.name)}
+            <Icon name={fold ? 'chevronRight' : 'chevronDown'} size={11} />{#if g.name === FAVORITES}<span class="fav"><Icon name="star" size={11} /></span>{/if}{groupLabel(g.name)}
             {#if fold && g.items.some((e) => waitsForYou(e.status))}<i class="wait" title={t('An agent of this group waits for you')}></i>{/if}
             <span>{g.items.length}</span>
           </button>
@@ -566,7 +569,7 @@
           {@const at = grid.count > 1 ? grid.visible.indexOf(e.id) : -1}
           <button class="ag {e.kind}" class:on={!agentsView.creating && e.id === current?.id} class:shown={at >= 0} onclick={(ev) => grid.pick(ev, e.id)} draggable={e.kind === 'agent' && grid.count > 1} ondragstart={(ev) => ev.dataTransfer?.setData(PANE_DRAG, e.id)} title={e.kind === 'desktop' ? t('Claude Desktop session') : grid.count > 1 ? keys(t('⌘-click or drag: into another pane')) : undefined}>
             <span class="st {e.status}"></span>
-            <span class="t">{#if at >= 0}<span class="slot" title={t('In pane {n}', { n: at + 1 })}>{at + 1}</span>{/if}{e.title}</span>
+            <span class="t">{#if at >= 0}<span class="slot" title={t('In pane {n}', { n: at + 1 })}>{at + 1}</span>{/if}{#if isFavorite(e)}<span class="fav" title={t('In favorites')}><Icon name="star" size={11} /></span>{/if}{e.title}</span>
             <span class="tm">{ago(e.when)}</span>
             {#if e.kind === 'agent' && waitsForYou(e.status)}
               {#if e.status === 'failed'}
@@ -706,6 +709,7 @@
       <!-- The routines' runs that wait for you ("To review"), at the head of the list. -->
       {#if !showArchived}<RoutineReview compact />{/if}
       {#if projects}
+        {#if favorites}{@render group(favorites)}{/if}
         {#each projects.active as p (p.name)}{@render project(p)}{/each}
         {#each others as g (g.name)}{@render group(g)}{/each}
         {#if projects.resting.length}
@@ -732,6 +736,7 @@
     {:else if current.kind === 'desktop'}
       {@const c = current.c}
       {@const hidden = isArchived(c)}
+      {@const fav = isFavorite(c)}
       <header>
         <span class="st {c.status}"></span>
         <b class="title">{c.title}</b>
@@ -741,6 +746,7 @@
         <span class="path">{c.branch ?? c.folder}</span>
         {#if canMarkRead(c)}<button class="quiet" onclick={() => act(() => markRead([c.id]))} title={keys(t('Seen: it waits for you no more until its next turn (⌘E)'))}><Icon name="check" />{t('Mark as read')}</button>{/if}
         <button class="quiet" onclick={() => void openQuickActionDraft({ desktop: c.id })} title={t('A quick action from this session: its prompt and settings, to read over')}><Icon name="quick" />{t('Quick action…')}</button>
+        <button class="quiet" class:fav onclick={() => setFavorite(c, !fav)} aria-pressed={fav} title={fav ? t('Back in its usual group') : t('At the head of the list, whatever its state')}><Icon name="star" />{fav ? t('Remove from favorites') : t('Add to favorites')}</button>
         <button class="quiet" onclick={() => setArchived(c, !hidden)} title={hidden ? t('Back in the list') : t('Out of the list until it waits for you; Desktop keeps it as it is')}><Icon name={hidden ? 'show' : 'hide'} />{hidden ? t('Unarchive') : t('Archive')}</button>
       </header>
       <div class="deskpane">
@@ -1066,6 +1072,11 @@
   .rest:hover { color: var(--text); }
   .grp .wait { width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--warn); }
   .grp span { margin-left: auto; font-variant-numeric: tabular-nums; }
+  /* The favorites: a star, on their group and their cards. */
+  .grp .fav { margin-left: 0; }
+  .fav { display: inline-flex; vertical-align: -1px; margin-right: 4px; color: var(--warn); }
+  .fav :global(svg) { fill: currentColor; }
+  .quiet.fav :global(svg) { color: var(--warn); fill: currentColor; }
   .ag { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; padding: 7px 8px; border: 1px solid transparent; border-radius: var(--r8); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
   .ag:hover { background: var(--surface-muted); }
   .ag.on { background: color-mix(in srgb, var(--src-claude) 13%, transparent); border-color: color-mix(in srgb, var(--src-claude) 35%, transparent); }
