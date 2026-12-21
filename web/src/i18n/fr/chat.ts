@@ -277,6 +277,7 @@ export default {
   '↑ Earlier turns': '↑ Tours précédents',
   'Its oldest turns are beyond what Prism reads.': 'Ses plus anciens tours sont au-delà de ce que Prism lit.',
   'under way': 'en cours',
+  'from Prism': 'de Prism',
   'Fold its steps': 'Replier ses étapes',
   'Show each of its steps': 'Afficher chacune de ses étapes',
   '{n} step': '{n} étape',
