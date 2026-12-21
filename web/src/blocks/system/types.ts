@@ -2,6 +2,7 @@ import { t } from '../../i18n.svelte'
 import type { Pressure } from '../../bindings/Pressure'
 import type { SystemState } from '../../bindings/SystemState'
 import type { DiskLimits } from '../../bindings/DiskLimits'
+import type { SystemTemps } from '../../bindings/SystemTemps'
 
 /** The System block's state: Rust's types (`crates/blocks/src/system`), generated in `bindings/`. */
 export type { Pressure, SystemState, DiskLimits }
@@ -9,6 +10,8 @@ export type { Pressure, SystemState, DiskLimits }
 /** CPU at 90 % or more this long, in seconds, is an alert; more than this % of handshakes lost, too. */
 export const HOT_SECONDS = 5 * 60
 export const LOSS = 5
+/** A temperature in the red this long, in seconds, is an alert (`[system] temp_alerts`). */
+export const HEAT_SECONDS = 2 * 60
 
 export type Tone = 'ok' | 'warn' | 'ko'
 
@@ -35,6 +38,49 @@ export function tones(s: SystemState): { cpu: Tone; memory: Tone; network: Tone;
   const disk: Tone = s.disks?.[0] ? diskTone(s.disks[0], s.disk_limits) : 'ok'
   return { cpu, memory, network, disk }
 }
+
+export type TempKind = keyof SystemTemps
+/**
+ * When a temperature turns orange, then red, in °C: a processor throttles itself towards 100, an
+ * SSD slows down past 70, a battery ages fast past 45.
+ */
+const TEMP_LIMITS: Record<TempKind, [number, number]> = { cpu: [85, 95], gpu: [85, 95], storage: [60, 70], battery: [40, 45] }
+export function tempTone(kind: TempKind, c: number): Tone {
+  const [warn, ko] = TEMP_LIMITS[kind]
+  return c >= ko ? 'ko' : c >= warn ? 'warn' : 'ok'
+}
+
+/** The temperatures read, in this order (none from a desktop with no sensor, nor from an older Prism). */
+export function temps(s: Pick<SystemState, 'temps'>): { kind: TempKind; c: number }[] {
+  const all: TempKind[] = ['cpu', 'gpu', 'storage', 'battery']
+  return all.flatMap((kind) => {
+    const c = s.temps?.[kind]
+    return c === null || c === undefined ? [] : [{ kind, c }]
+  })
+}
+
+type Battery = NonNullable<SystemState['battery']>
+/** The battery's colour: red under 10 %, orange under 20 %, while it runs down. */
+export function batteryTone(b: Battery): Tone {
+  if (b.charge !== 'discharging') return 'ok'
+  return b.percent < 10 ? 'ko' : b.percent < 20 ? 'warn' : 'ok'
+}
+
+/** `4 h 33`, `52 min`. */
+export function duration(minutes: number): string {
+  return minutes >= 60 ? t('{h} h {mm}', { h: Math.floor(minutes / 60), mm: String(minutes % 60).padStart(2, '0') }) : t('{n} min', { n: minutes })
+}
+
+/** What the battery does: `4 h 33 left`, `charging · 1 h 05 to full`, `charged`, `on power`. */
+export function batteryDetail(b: Battery): string {
+  if (b.charge === 'discharging') return b.minutes ? t('{time} left', { time: duration(b.minutes) }) : t('on battery')
+  if (b.charge === 'charging') return b.minutes ? t('charging · {time} to full', { time: duration(b.minutes) }) : t('charging')
+  if (b.charge === 'full') return t('charged')
+  return t('on power, not charging')
+}
+
+/** `62 °C`. */
+export const celsius = (c: number) => `${Math.round(c)} °C`
 
 /** `29.4 GB`, `840 MB`. */
 export function bytes(n: number): string {

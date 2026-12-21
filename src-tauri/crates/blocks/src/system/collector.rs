@@ -11,7 +11,7 @@ use chrono::Utc;
 use sysinfo::{Disks, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::probe::{self, Probes};
-use super::{Cpu, Disk, Group, History, Machine, Memory, Network, SystemConfig, SystemState};
+use super::{battery, temps, Battery, Heat, Cpu, Disk, Group, History, Machine, Memory, Network, SystemConfig, SystemState, Temps};
 use crate::BlockCtx;
 
 /// A point of history every so often, for 10 minutes.
@@ -23,6 +23,10 @@ const HOT: f32 = 90.0;
 const OTHERS: usize = 3;
 /// The disks' list and free space are read again this often.
 const DISKS_EVERY: Duration = Duration::from_secs(60);
+/// The temperatures are read this often: 40 ms a read on a Mac, and they move slowly.
+const TEMPS_EVERY: Duration = Duration::from_secs(10);
+/// The battery is read this often (`pmset` on a Mac).
+const BATTERY_EVERY: Duration = Duration::from_secs(30);
 
 pub async fn run(cfg: SystemConfig, agent: String, ctx: BlockCtx) {
     let every = Duration::from_secs(cfg.poll_seconds.max(2));
@@ -45,6 +49,12 @@ pub async fn run(cfg: SystemConfig, agent: String, ctx: BlockCtx) {
     let mut history = Points::default();
     let mut hot_since: Option<Instant> = None;
     let mut disks_read: Option<Instant> = None;
+    let mut sensors = tokio::task::spawn_blocking(temps::sensors).await.ok().flatten();
+    let mut temps_read: Option<Instant> = None;
+    let mut temps = Temps::default();
+    let mut red_since: Option<Instant> = None;
+    let mut battery_read: Option<Instant> = None;
+    let mut battery: Option<Battery> = None;
     // The first CPU reading, the machine's and each process's, needs one before it.
     sys.refresh_cpu_usage();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu());
@@ -53,6 +63,7 @@ pub async fn run(cfg: SystemConfig, agent: String, ctx: BlockCtx) {
         // The list of volumes again: one plugged in or ejected since. Once a minute: a volume
         // query takes 15–50 ms (measured), whatever is asked of it, and free space moves slowly.
         let read_disks = disks_read.is_none_or(|t| t.elapsed() >= DISKS_EVERY);
+        let read_temps = sensors.is_some() && temps_read.is_none_or(|t| t.elapsed() >= TEMPS_EVERY);
         // Off the async threads: every process read is 15 ms, the volumes 40–60 ms, which held a
         // worker, and whatever waited on it, that long.
         let refreshed = tokio::task::spawn_blocking(move || {
@@ -63,13 +74,24 @@ pub async fn run(cfg: SystemConfig, agent: String, ctx: BlockCtx) {
             if read_disks {
                 disks.refresh(true);
             }
-            (sys, nets, disks)
+            let read = sensors.as_mut().filter(|_| read_temps).map(temps::read);
+            (sys, nets, disks, sensors, read)
         })
         .await;
         let Ok(r) = refreshed else { return };
-        (sys, nets, disks) = r;
+        let read;
+        (sys, nets, disks, sensors, read) = r;
         if read_disks {
             disks_read = Some(Instant::now());
+        }
+        if let Some(t) = read {
+            (temps, temps_read) = (t, Some(Instant::now()));
+        }
+        let red = temps::red(&temps);
+        red_since = red.and(red_since.or(Some(Instant::now())));
+        let heat = red.zip(red_since).map(|((kind, celsius), since)| Heat { kind: kind.into(), celsius, seconds: since.elapsed().as_secs() });
+        if battery_read.is_none_or(|t| t.elapsed() >= BATTERY_EVERY) {
+            (battery, battery_read) = (battery::read().await, Some(Instant::now()));
         }
         let elapsed = last_net.elapsed().as_secs_f64().max(0.001);
         last_net = Instant::now();
@@ -110,6 +132,11 @@ pub async fn run(cfg: SystemConfig, agent: String, ctx: BlockCtx) {
             history: history.snapshot(),
             alerts: cfg.alerts,
             disk_limits: cfg.disk.clone(),
+            temps,
+            heat,
+            temp_alerts: cfg.temp_alerts,
+            battery_alerts: cfg.battery_alerts,
+            battery,
             updated_at: Some(Utc::now()),
         });
         ctx.set_error(None);
