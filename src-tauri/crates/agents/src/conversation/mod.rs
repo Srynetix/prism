@@ -475,6 +475,35 @@ impl Reading {
 /// The transcript's last `turns` turns; `cwd`: the agent's folder, cut from the paths named.
 /// Read once, then only what was written since; further back when more turns are asked than read.
 pub fn read(transcript: &Path, cwd: Option<&Path>, turns: usize) -> Conversation {
+    read_after(transcript, cwd, turns, None)
+}
+
+/// A conversation Claude Code moved from session to session (`continued`), its files oldest
+/// first, each with when the one before continued in it: the last `turns` turns of them all, those
+/// a file copied from the one before (written until then) taken once. Plan, background tasks and
+/// model: the last file's.
+pub fn read_chain(chain: &[(PathBuf, Option<String>)], cwd: Option<&Path>, turns: usize) -> Conversation {
+    let Some(((last, after), earlier)) = chain.split_last() else { return Conversation::default() };
+    let mut c = read_after(last, cwd, turns, after.as_deref());
+    // Read from its start: the turns before are the earlier files'.
+    if earlier.is_empty() || c.partial {
+        return c;
+    }
+    let before = read_chain(earlier, cwd, turns.saturating_sub(c.turns.len()).max(1));
+    for t in &mut c.turns {
+        t.n += before.total;
+        t.sig.clear();
+    }
+    let room = turns.saturating_sub(c.turns.len());
+    let from = before.turns.len().saturating_sub(room);
+    c.turns.splice(0..0, before.turns.into_iter().skip(from));
+    c.total += before.total;
+    c.partial = before.partial;
+    c
+}
+
+/// `read`, the turns written until `after` (ISO 8601) left out: a copy of the file before's.
+fn read_after(transcript: &Path, cwd: Option<&Path>, turns: usize, after: Option<&str>) -> Conversation {
     let Ok(mut f) = std::fs::File::open(transcript) else { return Conversation::default() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let prefix = cwd.map(|c| format!("{}/", c.display()));
@@ -501,14 +530,23 @@ pub fn read(transcript: &Path, cwd: Option<&Path>, turns: usize) -> Conversation
         }
         window = far.max(TAIL_BYTES).saturating_mul(4).min(MAX_BYTES);
     };
+    // Those copied from the file it continues (`read_chain`): at its start, written until `after`.
+    let copied = after.map_or(0, |a| reading.fold.turns.iter().take_while(|t| t.at.as_deref().is_none_or(|at| at <= a)).count());
     // The turns unchanged since the last read keep their signature (64–90 ms for 5000 turns).
-    let range = reading.fold.turns.len().saturating_sub(turns.max(1))..reading.fold.turns.len();
+    let range = reading.fold.turns.len().saturating_sub(turns.max(1)).max(copied)..reading.fold.turns.len();
     reading.fold.turns.sign(range.clone(), filled_elsewhere);
     let fold = &reading.fold;
-    let total = fold.turns.len() as u32;
+    let total = (fold.turns.len() - copied) as u32;
     let mut keep = fold.turns[range].to_vec();
     for t in keep.iter_mut().filter(|t| filled_elsewhere(t)) {
         t.sig.clear();
+    }
+    // Numbered from the first of its own.
+    if copied > 0 {
+        for t in &mut keep {
+            t.n -= copied as u32;
+            t.sig.clear();
+        }
     }
     subagents(transcript, &mut keep, &fold.names, &fold.background);
     waiting_plan(&mut keep);

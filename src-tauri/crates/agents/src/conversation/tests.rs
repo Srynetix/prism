@@ -838,3 +838,28 @@ fn finds_a_subagent_whose_prompt_came_with_a_reminder() {
     assert_eq!(first_prompt(&path).as_deref().map(str::trim), Some("find the export"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A conversation Claude Code moved to another session: the new file copies the old one's last
+/// stretch, then goes on; read as one, each turn once, numbered on.
+#[test]
+fn a_continued_conversation_reads_as_one() {
+    let dir = std::env::temp_dir().join(format!("prism-chain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let user = |at: &str, text: &str| json!({ "type": "user", "timestamp": at, "message": { "content": text } }).to_string();
+    let said = |at: &str, text: &str| json!({ "type": "assistant", "timestamp": at, "message": { "model": "claude-opus-5-5", "content": [{ "type": "text", "text": text }] } }).to_string();
+    let lines = |l: &[String]| l.join("\n") + "\n";
+    let (a, b) = (dir.join("aa-1.jsonl"), dir.join("bb-2.jsonl"));
+    std::fs::write(&a, lines(&[user("2026-12-18T10:00:00Z", "first"), said("2026-12-18T10:00:05Z", "one"), user("2026-12-18T12:00:00Z", "second"), said("2026-12-18T12:00:05Z", "two"), json!({ "type": "continued-in", "timestamp": "2026-12-18T20:03:28Z", "continuedInSessionId": "bb-2" }).to_string()])).unwrap();
+    // Its copy of the stretch since the last compaction, then today's.
+    std::fs::write(&b, lines(&[user("2026-12-18T12:00:00Z", "second"), said("2026-12-18T12:00:05Z", "two"), user("2026-12-21T09:06:37Z", "third"), said("2026-12-21T09:06:40Z", "three")])).unwrap();
+    let chain = crate::continued::chain(&b);
+    assert_eq!(chain.len(), 2);
+    let c = read_chain(&chain, None, 50);
+    assert_eq!(c.turns.iter().map(|t| (t.n, t.prompt.as_str())).collect::<Vec<_>>(), [(1, "first"), (2, "second"), (3, "third")]);
+    assert_eq!((c.total, c.partial), (3, false));
+    // The last turns only: the new file's.
+    let c = read_chain(&chain, None, 1);
+    assert_eq!(c.turns.iter().map(|t| (t.n, t.prompt.as_str())).collect::<Vec<_>>(), [(3, "third")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

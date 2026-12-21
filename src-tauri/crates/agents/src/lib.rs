@@ -11,6 +11,7 @@ pub mod breakdown;
 pub mod chain;
 mod chains;
 pub mod conversation;
+mod continued;
 mod costs;
 pub mod draft;
 pub mod explore;
@@ -628,7 +629,15 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         let finds = !r.prepared && r.provider.finds_transcript();
         locate(fold.transcript.as_deref().map(Path::new), &mut u.located, &mut u.searched, finds, || usage::find_transcript(home, session));
         if let Some(path) = u.located.clone() {
-            u.read(&path);
+            // Claude Code moved it from session to session (`continued`): every file, each reply
+            // once (the new file's copy of the former's last stretch included).
+            if r.provider == Provider::Claude {
+                for (p, _) in continued::chain(&continued::latest(&path)) {
+                    u.read(&p);
+                }
+            } else {
+                u.read(&path);
+            }
         }
         if let Some(at) = u.interrupted {
             fold.interrupted(at);

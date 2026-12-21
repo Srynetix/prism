@@ -76,6 +76,12 @@ pub struct Fold {
 }
 
 /// What an agent asking a permission waits for (`needs_action`): Allow, the tool, what it touches.
+/// A conversation's file in another folder than the agent's (none known: not foreign).
+fn foreign(ours: Option<&str>, theirs: Option<&str>) -> bool {
+    let dir = |t: &str| std::path::Path::new(t).parent().map(std::path::Path::to_path_buf);
+    matches!((ours.and_then(dir), theirs.and_then(dir)), (Some(a), Some(b)) if a != b)
+}
+
 pub(crate) fn allow_text(tool: Option<&str>, what: Option<&str>) -> String {
     let tool = tool.unwrap_or("a tool");
     match what {
@@ -158,6 +164,11 @@ impl Fold {
             if let Some(session) = l.session.clone().filter(|s| valid_session(s)) {
                 self.session = Some(session);
             }
+            return;
+        }
+        // Another conversation continued by the same Claude Code background process (it was started
+        // by this agent, and carries its name): written in another folder, not the agent's.
+        if l.event == "SessionStart" && l.reason.as_deref() == Some("fork") && foreign(self.transcript.as_deref(), l.transcript.as_deref()) {
             return;
         }
         // Another CLI takes the agent on (Continue with…): the former one's conversation is over
@@ -361,6 +372,18 @@ mod tests {
         // Its successor reports its own, read again from the log's start as well.
         f.apply(&Line { session: Some("019a-codex".into()), ..line("SessionStart") });
         assert_eq!(f.session.as_deref(), Some("019a-codex"));
+    }
+
+    /// Claude Code continued it in another session (`fork`): followed; another agent's continued
+    /// by the same background process, in another folder, logged here by mistake: ignored.
+    #[test]
+    fn a_fork_from_another_folder_is_not_its_own() {
+        let mut f = Fold::default();
+        f.apply(&Line { transcript: Some("/p/mono/aa-1.jsonl".into()), reason: Some("startup".into()), ..line("SessionStart") });
+        f.apply(&Line { session: Some("bb-2".into()), transcript: Some("/p/mono/bb-2.jsonl".into()), reason: Some("fork".into()), ..line("SessionStart") });
+        assert_eq!((f.session.as_deref(), f.transcript.as_deref()), (Some("bb-2"), Some("/p/mono/bb-2.jsonl")));
+        f.apply(&Line { session: Some("cc-3".into()), transcript: Some("/p/data/cc-3.jsonl".into()), reason: Some("fork".into()), ..line("SessionStart") });
+        assert_eq!((f.session.as_deref(), f.transcript.as_deref()), (Some("bb-2"), Some("/p/mono/bb-2.jsonl")));
     }
 
     /// An API error ends the turn in error, with its kind; the next prompt works again, and a
