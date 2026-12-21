@@ -417,6 +417,27 @@ fn reads_a_plan_its_versions_and_their_answers() {
     assert_eq!(plans[1].text, "# Fix\n1. Change the operator.\n2. Add a test in tests/test_calc.py.", "its file as edited, not the call's stale plan");
 }
 
+/// As Claude Code writes it with the Claude Docs connector: the plan in a Doc beside the chat,
+/// `ExitPlanMode` without it; a plan file written before is no longer the plan.
+#[test]
+fn reads_a_plan_written_in_a_claude_doc() {
+    let tool = |id: &str, name: &str, input: Value| assistant(json!([{ "type": "tool_use", "id": id, "name": name, "input": input }]));
+    let result = |id: &str, content: &str| json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": content }] }, "toolUseResult": {} });
+    let doc = json!({ "batch": [], "container": { "kind": "project", "create": { "name": "Fix add", "doc": { "markdown": "# Fix add\n1. Change the operator." } } } });
+    let lines = vec![
+        user("Plan the fix"),
+        tool("w1", "Write", json!({ "file_path": "/Users/x/.claude/plans/old.md", "content": "# Old" })),
+        result("w1", "File created"),
+        tool("d1", "mcp__claude_ai_Claude_Docs__batch", doc),
+        result("d1", "Doc created: https://claude.ai/artifact/5e0c-77aa. Open it with your Artifact tool."),
+        tool("p1", "ExitPlanMode", json!({})),
+    ];
+    let c = read(&file("plan-doc", &lines), None, 5);
+    let p = c.turns[0].entries.iter().find_map(|e| match e { Entry::Tool(t) => t.proposal.clone(), _ => None }).unwrap();
+    assert_eq!((p.call.as_str(), p.verdict, p.text.as_str()), ("p1", "waiting", "# Fix add\n1. Change the operator."));
+    assert_eq!(p.doc.as_deref(), Some("https://claude.ai/artifact/5e0c-77aa"));
+}
+
 #[test]
 fn reads_a_question_and_its_answers() {
     let input = json!({ "questions": [{ "question": "Which pet?", "header": "Pet", "multiSelect": false, "options": [{ "label": "Cat", "description": "" }, { "label": "Dog", "description": "" }] }] });

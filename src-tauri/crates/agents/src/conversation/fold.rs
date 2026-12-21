@@ -71,6 +71,9 @@ pub(super) struct Fold {
     /// the one in use; and the plans proposed so far.
     pub(super) plan_files: HashMap<String, String>,
     pub(super) plan_file: Option<String>,
+    /// The plan written in a Claude Doc instead, the last one: its creation call, its Markdown,
+    /// its link once answered.
+    pub(super) plan_doc: Option<(String, String, Option<String>)>,
     pub(super) proposals: u32,
     /// Where the line being folded starts in the transcript.
     pub(super) line: u64,
@@ -82,7 +85,7 @@ pub(super) struct Fold {
 
 impl Fold {
     pub(super) fn new(names: Names) -> Self {
-        Self { names, turns: Turns::default(), calls: HashMap::new(), replies: HashSet::new(), plan: Vec::new(), launching: HashMap::new(), background: Vec::new(), notifications: HashSet::new(), model: None, codex_total: 0, plan_files: HashMap::new(), plan_file: None, proposals: 0, line: 0, early: Vec::new(), agy_calls: Default::default() }
+        Self { names, turns: Turns::default(), calls: HashMap::new(), replies: HashSet::new(), plan: Vec::new(), launching: HashMap::new(), background: Vec::new(), notifications: HashSet::new(), model: None, codex_total: 0, plan_files: HashMap::new(), plan_file: None, plan_doc: None, proposals: 0, line: 0, early: Vec::new(), agy_calls: Default::default() }
     }
 
     /// The turn under way; one without a prompt when the transcript starts with the agent's words.
@@ -217,15 +220,34 @@ impl Fold {
             }
         }
         self.plan_file = Some(path.to_string());
+        self.plan_doc = None;
+    }
+
+    /// A plan written in a Claude Doc (`crate::plan::doc_plan`): the plan from now on.
+    pub(super) fn plan_doc_written(&mut self, name: &str, id: Option<&str>, input: &Value) {
+        if let Some(text) = crate::plan::doc_plan(name, input) {
+            self.plan_doc = Some((id.unwrap_or_default().to_string(), text.to_string(), None));
+            self.plan_file = None;
+        }
+    }
+
+    /// The answer to its Doc's creation: the Doc's link.
+    pub(super) fn plan_doc_answered(&mut self, id: Option<&str>, output: &str) {
+        if let Some((_, _, link)) = self.plan_doc.as_mut().filter(|(call, ..)| !call.is_empty() && Some(call.as_str()) == id) {
+            *link = crate::plan::doc_link(output);
+        }
     }
 
     /// A plan proposed: its file as last written, failing that the call's own `plan` (which may
-    /// lag behind its file).
+    /// lag behind its file), failing that its Claude Doc as created (`ExitPlanMode` then has none).
     pub(super) fn proposed(&mut self, call: &str, input: &Value) -> crate::plan::Proposal {
         self.proposals += 1;
         let file = self.plan_file.clone();
-        let text = file.as_ref().and_then(|f| self.plan_files.get(f)).cloned().or_else(|| input.get("plan").and_then(Value::as_str).map(String::from)).unwrap_or_default();
-        crate::plan::Proposal { call: call.to_string(), text: cut(text.trim(), TEXT_CHARS), version: self.proposals, verdict: "waiting", feedback: None, file }
+        let own = input.get("plan").and_then(Value::as_str).filter(|p| !p.trim().is_empty()).map(String::from);
+        let doc = self.plan_doc.as_ref().filter(|_| file.is_none());
+        let text = file.as_ref().and_then(|f| self.plan_files.get(f)).cloned().or(own).or_else(|| doc.map(|(_, text, _)| text.clone())).unwrap_or_default();
+        let doc = doc.map(|(_, _, link)| link.clone().unwrap_or_default());
+        crate::plan::Proposal { call: call.to_string(), text: cut(text.trim(), TEXT_CHARS), version: self.proposals, verdict: "waiting", feedback: None, file, doc }
     }
 
     pub(super) fn proposal(&mut self, id: &str) -> Option<&mut crate::plan::Proposal> {

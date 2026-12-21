@@ -14,6 +14,7 @@
   import DictateButton from './DictateButton.svelte'
   import DictationBar from './DictationBar.svelte'
   import { filesOfAgent } from '../../dictation.svelte'
+  import { openLink } from '../../links'
 
   /**
    * A plan the agent proposes (plan mode's `ExitPlanMode`), in its Chat or its Plan tab: the plan,
@@ -105,6 +106,12 @@
   </div>
   {#if open}
     <div class="body">
+      {#if plan.doc !== undefined}
+        <p class="doc">
+          <Icon name="external" size={12} /><span>{t('Written in a Claude Doc: shown as created, changes made in the Doc do not show here.')}</span>
+          {#if plan.doc}<button class="btn sm ghost lnk" onclick={() => openLink(plan.doc ?? '')}>{t('Open the Doc')}</button>{/if}
+        </p>
+      {/if}
       {#if !plan.text}
         <p class="muted">{t('Its plan was written before what Prism read of its conversation.')}</p>
       {:else if changes && previous !== null}
@@ -177,6 +184,9 @@
   .chg { color: var(--text-muted); }
   .chg.on { border-color: var(--info); color: var(--info); }
   .body { padding: 8px 12px 10px; font-size: var(--fs-title); line-height: 1.5; }
+  .doc { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--text-muted); font-size: var(--fs-body); }
+  .doc span { flex: 1; min-width: 0; }
+  .doc .btn { color: var(--info); }
   .muted { margin: 0; color: var(--text-muted); font-size: var(--fs-title); }
   .diff { font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
   .diff .add { background: var(--ok-bg); color: var(--ok); }
