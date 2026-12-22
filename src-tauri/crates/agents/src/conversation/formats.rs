@@ -69,6 +69,7 @@ impl Fold {
                                         self.answered(b.get("tool_use_id").and_then(Value::as_str), answers);
                                     }
                                     let id = b.get("tool_use_id").and_then(Value::as_str);
+                                    self.plan_doc_answered(id, &output);
                                     if self.plan_answered(id, failed, &output, r.pointer("/toolUseResult/plan").and_then(Value::as_str)) && !failed {
                                         approved = id.and_then(|id| self.calls.get(id).copied());
                                     }
@@ -149,6 +150,7 @@ impl Fold {
                                 tool.ask = crate::question::parse(id.unwrap_or_default(), input);
                             }
                             self.plan_written(name, input);
+                            self.plan_doc_written(name, id, input);
                             if name == "ExitPlanMode" {
                                 tool.proposal = Some(self.proposed(id.unwrap_or_default(), input));
                             }

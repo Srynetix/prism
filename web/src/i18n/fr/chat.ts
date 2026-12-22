@@ -319,6 +319,8 @@ export default {
   'Changes': 'Changements',
   'Open in its Plan tab': 'Ouvrir dans son onglet Plan',
   'Its plan was written before what Prism read of its conversation.': 'Son plan a été écrit avant ce que Prism a lu de sa conversation.',
+  'Written in a Claude Doc: shown as created, changes made in the Doc do not show here.': 'Écrit dans un Claude Doc : montré tel que créé, les changements faits dans le Doc n’apparaissent pas ici.',
+  'Open the Doc': 'Ouvrir le Doc',
   'Approved with your words': 'Approuvé avec vos mots',
   'Your words': 'Vos mots',
   '{n} comment addressed:': '{n} commentaire traité :',

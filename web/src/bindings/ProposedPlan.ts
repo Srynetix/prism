@@ -23,4 +23,10 @@ verdict: 'waiting' | 'approved' | 'changes' | 'refused',
 /**
  * Your words with the answer: what to change, or what came with the approval.
  */
-feedback: string | null, };
+feedback: string | null, 
+/**
+ * Written in a Claude Doc (`Claude_Docs__batch`, the plan beside the chat): its link, empty
+ * when its creation's answer gave none. Its text is the Doc as created: changed there (by you
+ * or the agent), the transcript does not say so.
+ */
+doc?: string, };

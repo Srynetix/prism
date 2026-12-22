@@ -120,7 +120,7 @@ impl Conversation {
                     return;
                 }
                 let version = tools().filter(|t| t.proposal.is_some()).count() as u32 + 1;
-                let proposal = crate::plan::Proposal { call, text: cut(text.trim(), TEXT_CHARS), version, verdict: "waiting", feedback: None, file: None };
+                let proposal = crate::plan::Proposal { call, text: cut(text.trim(), TEXT_CHARS), version, verdict: "waiting", feedback: None, file: None, doc: None };
                 Tool { tool: "ExitPlanMode".into(), proposal: Some(proposal), ..Tool::default() }
             }
         };

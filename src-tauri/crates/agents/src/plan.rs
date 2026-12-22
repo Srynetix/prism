@@ -37,6 +37,12 @@ pub struct Proposal {
     /// Its file, read when its writing came before what Prism read.
     #[serde(skip)]
     pub file: Option<String>,
+    /// Written in a Claude Doc (`Claude_Docs__batch`, the plan beside the chat): its link, empty
+    /// when its creation's answer gave none. Its text is the Doc as created: changed there (by you
+    /// or the agent), the transcript does not say so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub doc: Option<String>,
 }
 
 /// How a plan is answered.
@@ -59,6 +65,21 @@ pub enum How {
 /// A plan file of Claude Code's or Command Code's: what its `Write` and `Edit` calls make a plan of.
 pub fn is_plan_file(path: &str) -> bool {
     (path.contains("/.claude/plans/") || path.contains("/.commandcode/plans/")) && path.ends_with(".md")
+}
+
+/// The plan written in a Claude Doc (plan mode with the Claude Docs connector: the Doc beside the
+/// chat, `ExitPlanMode` then called without its plan): the creation call's Markdown.
+pub fn doc_plan<'a>(tool: &str, input: &'a serde_json::Value) -> Option<&'a str> {
+    let markdown = input.pointer("/container/create/doc/markdown")?.as_str()?;
+    (tool.ends_with("Claude_Docs__batch") && !markdown.trim().is_empty()).then_some(markdown)
+}
+
+/// The Doc's link in its creation's answer: the first claude.ai address.
+pub fn doc_link(answer: &str) -> Option<String> {
+    let at = answer.find("https://claude.ai/")?;
+    let link: String = answer[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || "/-_.~?=&%#:".contains(*c)).collect();
+    let link = link.trim_end_matches(['.', ':', '?', '#', '&']);
+    (link.len() > "https://claude.ai/".len() && link.len() <= 300).then(|| link.to_string())
 }
 
 /// Your words in a refused plan's result (`… the user said:\n<words>\n\nNote: …`).
@@ -205,5 +226,16 @@ mod tests {
         assert_eq!(feedback_of(r).as_deref(), Some("Step 2: put the test in tests/."));
         assert_eq!(feedback_of("The user doesn't want to proceed with this tool use."), None);
         assert!(is_plan_file("/Users/x/.claude/plans/plan-a-fix.md") && !is_plan_file("/Users/x/plans/a.md"));
+    }
+
+    #[test]
+    fn reads_a_plan_written_in_a_claude_doc() {
+        let input = serde_json::json!({ "batch": [], "container": { "kind": "project", "create": { "name": "Fix add", "doc": { "markdown": "# Fix add" } } } });
+        assert_eq!(doc_plan("mcp__claude_ai_Claude_Docs__batch", &input), Some("# Fix add"));
+        assert_eq!(doc_plan("mcp__other__batch", &input), None, "another server's");
+        assert_eq!(doc_plan("mcp__claude_ai_Claude_Docs__batch", &serde_json::json!({ "batch": [] })), None, "a Doc's edit");
+        assert_eq!(doc_link("Created: https://claude.ai/artifact/0a1b-2c3d.\nOpen it.").as_deref(), Some("https://claude.ai/artifact/0a1b-2c3d"));
+        assert_eq!(doc_link("{\"url\":\"https://claude.ai/artifact/9f\"}").as_deref(), Some("https://claude.ai/artifact/9f"));
+        assert_eq!(doc_link("https://evil.example/https:/claude.ai"), None);
     }
 }
