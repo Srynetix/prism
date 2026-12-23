@@ -391,4 +391,6 @@ export default {
   'Raise to {n} % and dictate': 'Remonter à {n}\xa0% et dicter',
   'Dictate anyway': 'Dicter quand même',
   'Dictated: read it over, then send': 'Dicté\xa0: relisez, puis envoyez',
+  '{n} more lines': '{n} lignes de plus',
+  'Copy its answer (Markdown)': 'Copier sa réponse (Markdown)',
 } satisfies Dictionary

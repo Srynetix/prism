@@ -33,6 +33,14 @@ describe('turns', () => {
     expect(matches(turn, '  ')).toBe(true)
   })
 
+  it('keeps an edit with its diff out of the folded steps', () => {
+    const edit = tool({ what: 'src/vat.ts', diff: ['- a', '+ b'], added: 1, removed: 1 })
+    const writing = tool({ what: 'src/vat.ts', diff: ['+ c'], added: 1, state: 'running' })
+    const read = tool({ tool: 'Read', kind: 'read', what: 'src/vat.ts' })
+    const segs = segments([read, read, edit, read, writing])
+    expect(segs.map((s) => (s.type === 'steps' ? `steps ${s.from}:${s.entries.length}` : `one ${s.at}`))).toEqual(['steps 0:2', 'one 2', 'steps 3:2'])
+  })
+
   it('folds the steps between its words, a question apart', () => {
     const ask = tool({ tool: 'AskUserQuestion', kind: 'other', ask: { questions: [] } as never })
     const think = { type: 'thinking' as const, text: '', ms: null }
