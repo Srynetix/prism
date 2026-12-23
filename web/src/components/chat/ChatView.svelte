@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  export type ChatViewMode = 'summary' | 'normal' | 'verbose'
+  /** The view each Chat switched to (its rail), over `[agents] chat_view`, while Prism runs. */
+  const chosenViews = $state<Record<string, ChatViewMode>>({})
+</script>
+
 <script lang="ts">
   import { holdEscape } from '../../layers.svelte'
   import { mrScopeOf } from '../../linkify'
@@ -280,8 +286,33 @@
 
   /** A phone: the terminal's lines, unfolded under what it does. */
   let peek = $state(false)
-  /** Its steps folded (`[agents] fold_steps`), the turn under way showing its last ones. */
-  const fold = $derived(agentsSettings().fold_steps ?? true)
+  /**
+   * Its view, as Claude Desktop's (`[agents] chat_view`, or the one this Chat switched to): `summary`,
+   * its words and your prompts, a line per turn for what it did; `normal`, its steps folded, the turn
+   * under way showing its last ones; `verbose`, a line per call. `normal` with `fold_steps` off
+   * (before `chat_view`) reads as `verbose`.
+   */
+  const configuredView = $derived.by((): ChatViewMode => {
+    const v = agentsSettings().chat_view ?? 'normal'
+    return v === 'normal' && agentsSettings().fold_steps === false ? 'verbose' : v
+  })
+  const view = $derived(chosenViews[id] ?? configuredView)
+  const fold = $derived(view !== 'verbose')
+  const VIEWS: [ChatViewMode, string, string][] = [
+    ['summary', tr('Summary'), tr('Its words and your prompts; a line per turn for what it did')],
+    ['normal', tr('Normal'), tr('Its steps folded between its words, its edits shown')],
+    ['verbose', tr('Verbose'), tr('Each of its calls on a line')],
+  ]
+  /** A turn's line in the summary view: the files it edited, its commands. */
+  function didLine(turn: ConversationTurn): { text: string; added: number; removed: number; failed: number } | null {
+    const s = summarize(turn)
+    if (!s.files.length && !s.commands) return null
+    const parts = [
+      ...(s.files.length ? [s.files.length === 1 ? tr('Edited {file}', { file: base(s.files[0].path) }) : tr('Edited {n} files', { n: s.files.length })] : []),
+      ...(s.commands ? [tn(s.commands, '{n} command', '{n} commands')] : []),
+    ]
+    return { text: parts.join(' · '), added: s.files.reduce((a, f) => a + f.added, 0), removed: s.files.reduce((a, f) => a + f.removed, 0), failed: s.failed }
+  }
   /**
    * What Claude Code sent it besides your words (`[agents] chat_reminders`): its reminders, a
    * hook's context. `marker`, out of the conversation, a ⓘ at the end of the turn; `hidden`,
@@ -595,7 +626,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions : the links' clicks (Enter on a link clicks it too) -->
 <div class="chat" class:wide onclick={onlink}>
-  {#if planShown || (background.length && bgShown) || chain || (convo && convo.total > 1)}
+  {#if planShown || (background.length && bgShown) || chain || (convo && convo.turns.length > 0)}
     <div class="rail" role="toolbar" aria-label={tr('Its plan, background tasks, chain and turns')}>
       {#if planShown}
         <button class="rc" class:open={drop === 'plan'} onclick={() => show('plan')} aria-expanded={drop === 'plan'} title="{tr('Its plan')}{planNow ? `: ${planNow.text}` : ''}">
@@ -614,6 +645,13 @@
         </button>
       {/if}
       <span class="grow"></span>
+      {#if convo?.turns.length}
+        <span class="views" role="radiogroup" aria-label={tr('Its view')}>
+          {#each VIEWS as [v, label, hint] (v)}
+            <button role="radio" aria-checked={view === v} class:on={view === v} onclick={() => (chosenViews[id] = v)} title={hint}>{label}</button>
+          {/each}
+        </span>
+      {/if}
       {#if convo && convo.total > 1}
         <button class="rc" class:open={drop === 'turns'} onclick={() => show('turns')} aria-expanded={drop === 'turns'} title={tr('Its turns, searched')}><Icon name="search" /><b>{convo.total}</b> {tr('turns')}</button>
       {/if}
@@ -693,7 +731,20 @@
         {#if !(unsaid(turn) && !under)}
         <div class="turnh" id="turn-{turn.n}"><b>#{turn.n}</b> {time(turn.at)}{#if prism}<span class="from">{tr('from Prism')}</span>{/if}<span class="ln"></span>{#if under}<span>{tr('under way')}</span>{:else if took(turn)}<span>{took(turn)}</span>{/if}</div>
         {#if turn.prompt}{@render prompt('me', turn.prompt, turn.pasted)}{/if}
-        {#if !fold}
+        {#if view === 'summary'}
+          <!-- Its words and cards, not its steps nor its edits: what it did, one line (a click: the normal view). -->
+          {#each segments(told(turn.entries)) as seg (seg.type === 'steps' ? `s${seg.from}` : `o${seg.at}`)}
+            {#if seg.type === 'one' && !shownEdit(seg.entry)}{@render entryRow({ type: 'entry', entry: seg.entry, key: `${turn.n}:${seg.at}` })}{/if}
+          {/each}
+          {@const did = under ? null : didLine(turn)}
+          {#if did}
+            <button class="did" onclick={() => (chosenViews[id] = 'normal')} title={tr('Show its steps (the normal view)')}>
+              <Icon name="edit" size={11} /><span>{did.text}</span>
+              {#if did.added || did.removed}<i class="add">+{did.added}</i> <i class="del">−{did.removed}</i>{/if}
+              {#if did.failed}<i class="ko">{did.failed} <Icon name="fail" size={10} /></i>{/if}
+            </button>
+          {/if}
+        {:else if !fold}
           {#each rows(turn.n, told(turn.entries)) as row (row.key)}{@render entryRow(row)}{/each}
         {:else}
           {@const segs = segments(told(turn.entries))}
@@ -864,6 +915,14 @@
   .rail::-webkit-scrollbar { display: none; }
   .rc { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 280px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r12); background: var(--chat-card); color: var(--text-muted); font: inherit; font-size: var(--fs-meta); white-space: nowrap; cursor: pointer; }
   .rc b { color: var(--text); font-weight: 600; }
+  .views { flex: none; display: inline-flex; height: 24px; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: var(--r12); background: var(--chat-card); }
+  .views button { padding: 0 8px; border: 0; border-radius: var(--r10); background: none; color: var(--text-muted); font: inherit; font-size: var(--fs-tag); cursor: pointer; }
+  .views button:hover { color: var(--text); }
+  .views button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); font-weight: 600; }
+  .did { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 8px; border: 1px dashed var(--border); border-radius: var(--r10); background: none; color: var(--text-muted); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+  .did span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .did:hover { border-color: var(--accent); color: var(--text); }
+  .did i { font-style: normal; } .did .add { color: var(--ok); } .did .del { color: var(--ko); } .did .ko { color: var(--ko); }
   .rc .c { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .rc.open { border-color: var(--accent); color: var(--text); }
   .rc.held { border-color: var(--warn); color: var(--warn); }
