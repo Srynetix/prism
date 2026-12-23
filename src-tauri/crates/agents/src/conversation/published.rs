@@ -1,5 +1,5 @@
 //! What an agent published to claude.ai from its session — an artifact (`claude-artifacts`:
-//! `publish_files`, `publish_version`, `edit_version`) or a Claude Doc (`batch` creating one,
+//! `create_from_type`, `publish_files`, `publish_version`, `edit_version`) or a Claude Doc (`batch` creating one,
 //! `update`) — as Claude Desktop shows them beside the chat. Prism cannot frame claude.ai: it keeps
 //! where each was published from (the files on disk, or the Doc's Markdown as created) and its
 //! link, so the Chat shows a card and the Web view the page as published from its files.
@@ -81,9 +81,11 @@ pub fn call(name: &str, input: &Value) -> Option<Call> {
                 let path = |f: &Value| s(f, "/path");
                 let entry = files.iter().find(|f| s(f, "/as").as_deref() == Some("index.html")).or(if files.len() == 1 { files.first() } else { None });
                 let file = entry.and_then(path).filter(|p| p.starts_with('/'));
-                // A republish that names no entry changes another of its files: as an edit.
-                Some(Call { kind: "page", edits: file.is_none() && key.is_some(), key, title, file, markdown: None })
+                // Without an entry (an artifact made from a type: its `project/` files), no page of its own.
+                Some(Call { kind: "page", edits: false, key, title, file, markdown: None })
             }
+            // Made from a type (a design, a design system, a deck): its link and title come with the answer.
+            "create_from_type" => Some(Call { kind: "page", key: None, title, file: None, markdown: None, edits: false }),
             "publish_version" => Some(Call { kind: "page", key, title, file: None, markdown: None, edits: true }),
             "edit_version" => Some(Call { kind: "page", key, title, file: None, markdown: None, edits: true }),
             _ => None,
@@ -238,6 +240,20 @@ mod tests {
         apply(&mut list, "d1", None, call("mcp__claude_ai_Claude_Docs__batch", &create).unwrap());
         apply(&mut list, "d2", None, call("mcp__claude_ai_Claude_Docs__update", &json!({ "container": { "kind": "project", "id": "p-2" } })).unwrap());
         assert_eq!((list.len(), list[0].key.as_deref(), list[0].changes), (1, Some("p-2"), 1));
+    }
+
+    #[test]
+    fn follows_an_artifact_made_from_a_type() {
+        let mut list = Vec::new();
+        apply(&mut list, "t1", None, call("mcp__claude-artifacts__create_from_type", &json!({ "slug": "type-uuid", "title": "Minimal" })).unwrap());
+        answered(&mut list, "t1", "{\"slug\":\"art-1\",\"title\":\"Minimal\",\"url\":\"https://claude.ai/artifact/Ty1\",\"version\":\"v1\"} Fill it.");
+        // Its files go up under `project/`: no entry, no page, not a change made on claude.ai.
+        let files = json!({ "slug": "art-1", "title": "Quiet", "files": [{ "as": "project/tokens.json", "path": "/x/tokens.json" }, { "as": "project/README.md", "path": "/x/README.md" }] });
+        apply(&mut list, "t2", None, call("mcp__claude-artifacts__publish_files", &files).unwrap());
+        answered(&mut list, "t2", "{\"slug\":\"art-1\",\"title\":\"Quiet\",\"url\":\"https://claude.ai/artifact/Ty1\",\"version\":\"v2\"}");
+        assert_eq!(list.len(), 1);
+        let p = &list[0];
+        assert_eq!((p.title.as_deref(), p.url.as_deref(), p.file.as_deref(), p.changes, p.calls.len()), (Some("Quiet"), Some("https://claude.ai/artifact/Ty1"), None, 0, 2));
     }
 
     #[test]
