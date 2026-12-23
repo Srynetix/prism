@@ -20,7 +20,7 @@
   import type { IconName } from '../../icons'
   import { span } from '../../time'
   import type { Agent } from '../../types'
-  import { base, fromPrism, matches, promptImages, proposalCard, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
+  import { base, fromPrism, lastPlanCall, matches, promptImages, proposalCard, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
   import { copy } from '../../toast.svelte'
   import QuestionCard from './QuestionCard.svelte'
   import ProposalCard from './ProposalCard.svelte'
@@ -38,7 +38,8 @@
   import { commentable } from '../../comments'
   import { isDesktop } from '../../bridge'
   import { openInPrism } from '../../ref-links'
-  import { pendingAfter, setPendingAfter } from '../../chat-drafts.svelte'
+  import { draftOf, pendingAfter, setDraft, setPendingAfter } from '../../chat-drafts.svelte'
+  import { toastInfo } from '../../toast.svelte'
   import { forgetAgentFiles, noteAgentFiles } from '../../dictation.svelte'
   import { t as tr, tc, tn } from '../../i18n.svelte'
 
@@ -244,6 +245,8 @@
 
   /** Its plan, while a step is left. */
   const plan = $derived(convo?.plan ?? [])
+  /** Each turn's last plan call: its checklist, in the conversation (`lastPlanCall`). */
+  const shownPlans = $derived(new Set<ConversationEntry>((convo?.turns ?? []).flatMap((t) => lastPlanCall(t.entries) ?? [])))
   const planDone = $derived(plan.filter((p) => p.status === 'completed').length)
   const planNow = $derived(plan.find((p) => p.status === 'in_progress') ?? plan.find((p) => p.status !== 'completed'))
   const planShown = $derived(plan.length > 0 && planDone < plan.length)
@@ -442,6 +445,12 @@
   /** A call's detail is open: as you left it, else an edit's diff (as Claude Desktop shows it). */
   const isOpen = (key: string, t: ConversationTool) => open[key] ?? shownEdit({ type: 'tool', ...t })
   const toggleCall = (key: string, t: ConversationTool) => (open[key] = !isOpen(key, t))
+  /** A prompt of yours back in its box (what was typed there goes after it), to change and send. */
+  function again(text: string) {
+    const typed = draftOf(id).trim()
+    setDraft(id, typed && typed !== text ? `${text}\n\n${typed}` : text)
+    toastInfo(tr('In the box: change it, then send'))
+  }
   /** A diff longer than this shows its first lines, the rest on a click. */
   const DIFF_SHOWN = 14
   const detailed = (t: ConversationTool) => !!t.output || t.diff.length > 0 || !!t.sub || (remindersMode === 'shown' && !!t.reminders?.length)
@@ -493,7 +502,18 @@
 <!-- Your prompt as a bubble, the images it attaches shown in it. -->
 {#snippet prompt(cls: string, text: string, pasted?: PastedImages)}
   {@const p = bubble(text, pasted)}
-  <div class={cls}>{#if p.images.length}<PromptImages images={p.images} />{/if}{p.text}</div>
+  {#if cls === 'me' && p.text.trim()}
+    <!-- Your prompt, its actions on hover as in Claude Desktop: copy it, or put it back in the box to change and send again. -->
+    <div class="mine">
+      <div class={cls}>{#if p.images.length}<PromptImages images={p.images} />{/if}{p.text}</div>
+      <div class="acts">
+        <button onclick={() => copy(p.text, tr('Copied'))} title={tr('Copy your prompt')} aria-label={tr('Copy your prompt')}><Icon name="copy" size={12} /></button>
+        {#if wide && typing}<button onclick={() => again(p.text)} title={tr('Put it back in the box, to change and send again')} aria-label={tr('Put it back in the box, to change and send again')}><Icon name="edit" size={12} /></button>{/if}
+      </div>
+    </div>
+  {:else}
+    <div class={cls}>{#if p.images.length}<PromptImages images={p.images} />{/if}{p.text}</div>
+  {/if}
 {/snippet}
 
 <!-- A reminder: what sent it, then its text, folded past a few lines. -->
@@ -560,6 +580,16 @@
     {:else if line && isSuggest(call)}<AsideCard a={line} chat />
     {:else if line}<AsideCard a={line} chat withdrawn />
     {:else}<div class="note"><Icon name="aside" /> {isSuggest(call) ? tr('In passing') : tr('Withdrawn')}: {call.what ?? ''}{call.state === 'failed' && call.output ? ` — ${call.output}` : ''}</div>{/if}
+  {:else if row.entry.todos?.length && shownPlans.has(row.entry)}
+    <!-- Its plan where it changed, as Claude Desktop's checklist: a turn's last plan call. -->
+    {@const steps = row.entry.todos}
+    {@const done = steps.filter((p) => p.status === 'completed').length}
+    <div class="todo">
+      <div class="th"><Icon name="queue" size={12} /><b>{tr('Its tasks')}</b><span>{tr('{done} of {total} done', { done, total: steps.length })}</span></div>
+      <ul class="steps">
+        {#each steps as p, i (i)}<li class={p.status}><span class="ck"><Icon name={p.status === 'completed' ? 'check' : p.status === 'in_progress' ? 'running' : 'pending'} size={11} /></span>{p.text}</li>{/each}
+      </ul>
+    </div>
   {:else if row.entry.kind === 'agent'}
     {@const t = row.entry}
     {@const b = busy(t)}
@@ -834,6 +864,13 @@
   .muted, .pane > .err { margin: 12px 4px; font-size: var(--fs-title); color: var(--text-muted); }
   .pane > .err { color: var(--ko); }
   .earlier { align-self: center; margin: 0; font-size: var(--fs-body); }
+  .mine { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: 85%; gap: 2px; }
+  .mine .me { max-width: 100%; }
+  .mine .acts { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s; }
+  .mine:hover .acts, .mine .acts:focus-within { opacity: 1; }
+  .mine .acts button { display: inline-flex; padding: 2px 4px; border: 0; border-radius: var(--r4); background: none; color: var(--text-muted); cursor: pointer; }
+  .mine .acts button:hover { color: var(--accent); background: var(--chat-card); }
+  :global(html.remote) .mine .acts { opacity: 1; }
   .me { align-self: flex-end; max-width: 85%; background: var(--accent); color: var(--on-accent); padding: 7px 12px; border-radius: var(--r14) var(--r14) var(--r4) var(--r14); font-size: var(--fs-head); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
   .me.pending { opacity: 0.6; }
   .ai { font-size: var(--fs-head); line-height: 1.5; overflow-wrap: anywhere; }
@@ -941,6 +978,10 @@
   .dh { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
   .dh span { color: var(--text-muted); font-size: var(--fs-meta); }
   .drop ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+  .todo { align-self: stretch; padding: 7px 11px; border: 1px solid var(--border); border-radius: var(--r10); background: var(--chat-card); }
+  .todo .th { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: var(--text-muted); font-size: var(--fs-meta); }
+  .todo .th b { color: var(--text); font-weight: 600; }
+  .todo .steps { margin: 0; padding: 0; list-style: none; font-size: var(--fs-title); }
   .steps li { display: flex; gap: 7px; padding: 2px 0; color: var(--text-muted); }
   .steps li.completed { text-decoration: line-through; opacity: 0.7; }
   .steps li.in_progress { color: var(--text); font-weight: 600; }

@@ -336,6 +336,11 @@ pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sub: Option<Sub>,
+    /// A call that writes its plan (`TodoWrite`, `TaskCreate`/`TaskUpdate`, Codex's `update_plan`):
+    /// the plan as it stood after it, shown in the conversation where it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub todos: Option<Vec<PlanStep>>,
     /// A subagent's type (`subagent_type`: `Explore`, `Plan`…), none for the general one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

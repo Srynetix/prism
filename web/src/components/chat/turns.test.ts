@@ -41,6 +41,15 @@ describe('turns', () => {
     expect(segs.map((s) => (s.type === 'steps' ? `steps ${s.from}:${s.entries.length}` : `one ${s.at}`))).toEqual(['steps 0:2', 'one 2', 'steps 3:2'])
   })
 
+  it("shows a turn's last plan as its own, the earlier ones folded", () => {
+    const todo = (status: 'pending' | 'completed') => tool({ tool: 'TodoWrite', kind: 'other', todos: [{ text: 'Fix', status }] })
+    const first = todo('pending')
+    const last = todo('completed')
+    const read = tool({ tool: 'Read', kind: 'read', what: 'src/vat.ts' })
+    const segs = segments([first, read, last, read])
+    expect(segs.map((s) => (s.type === 'steps' ? `steps ${s.from}:${s.entries.length}` : `one ${s.at}`))).toEqual(['steps 0:2', 'one 2', 'steps 3:1'])
+  })
+
   it('folds the steps between its words, a question apart', () => {
     const ask = tool({ tool: 'AskUserQuestion', kind: 'other', ask: { questions: [] } as never })
     const think = { type: 'thinking' as const, text: '', ms: null }

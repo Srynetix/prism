@@ -404,4 +404,8 @@ export default {
   'Edited {n} files': 'A modifié {n} fichiers',
   'Show its steps (the normal view)': 'Montrer ses étapes (la vue normale)',
   'Its view': 'Sa vue',
+  'Its tasks': 'Ses tâches',
+  'Copy your prompt': 'Copier votre prompt',
+  'Put it back in the box, to change and send again': 'Le remettre dans la zone, pour le modifier et le renvoyer',
+  'In the box: change it, then send': 'Dans la zone : modifiez-le, puis envoyez',
 } satisfies Dictionary

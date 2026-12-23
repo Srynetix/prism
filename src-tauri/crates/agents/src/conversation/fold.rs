@@ -365,6 +365,15 @@ impl Fold {
         }
     }
 
+    /// Its plan, from the call that writes it; the plan after it, on that call (`Tool.todos`).
+    pub(super) fn planned_by(&mut self, tool: &mut super::Tool, input: &Value) {
+        let name = tool.tool.clone();
+        self.planned(&name, input);
+        if matches!(name.as_str(), "TodoWrite" | "TaskCreate" | "TaskUpdate" | "update_plan") {
+            tool.todos = Some(self.plan.clone());
+        }
+    }
+
     /// Its plan, from the call that writes it.
     pub(super) fn planned(&mut self, name: &str, input: &Value) {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
