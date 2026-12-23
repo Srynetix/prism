@@ -102,6 +102,12 @@ pub struct AgentsConfig {
     /// (its counts: files edited, commands, failures), unfolded on a click; the turn under way
     /// shows its last ones. Off: one line per call.
     pub fold_steps: bool,
+    /// How an agent's Chat opens, as Claude Desktop's views: `summary`, its words and your prompts
+    /// with one line per turn for what it did; `normal`, its steps folded (`fold_steps`); `verbose`,
+    /// one line per call. Each Chat can switch for itself. Any other value reads as `normal`.
+    #[cfg_attr(feature = "ts", ts(type = "'summary' | 'normal' | 'verbose'"))]
+    #[serde(deserialize_with = "chat_view")]
+    pub chat_view: String,
     /// In an agent's Chat (Claude Code), what Claude Code sent it besides your words — its
     /// reminders (`<system-reminder>`), a hook's context, a file changed under it: `marker`, out of
     /// the conversation, a ⓘ at the end of the turn (or on the call) showing them on a click;
@@ -737,6 +743,7 @@ impl Default for AgentsConfig {
             terminal_keys: vec!["Cmd+K".into()],
             view: "chat".into(),
             fold_steps: true,
+            chat_view: "normal".into(),
             chat_reminders: "marker".into(),
             header_meta: "read".into(),
             comment_answers: true,
@@ -749,6 +756,17 @@ impl Default for AgentsConfig {
             prism_mcp: false,
         }
     }
+}
+
+/// `[agents] chat_view`: summary, normal or verbose, else `normal`.
+fn chat_view<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let view = String::deserialize(d)?;
+    Ok(if matches!(view.as_str(), "summary" | "normal" | "verbose") {
+        view
+    } else {
+        tracing::warn!("[agents] chat_view {view:?}: neither summary, normal nor verbose, normal instead");
+        "normal".into()
+    })
 }
 
 /// `[agents] chat_reminders`: marker, hidden or shown, else `marker`.
@@ -792,6 +810,13 @@ fn quick_action_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_chat_view_reads_as_normal() {
+        let read = |v: &str| toml::from_str::<AgentsConfig>(&format!("chat_view = \"{v}\"")).unwrap().chat_view;
+        assert_eq!((read("summary"), read("verbose"), read("Summary")), ("summary".into(), "verbose".into(), "normal".into()));
+        assert_eq!(toml::from_str::<AgentsConfig>("").unwrap().chat_view, "normal");
+    }
 
     #[test]
     fn an_unknown_chat_reminders_reads_as_marker() {

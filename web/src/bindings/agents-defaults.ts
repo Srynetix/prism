@@ -39,6 +39,7 @@ export const AGENTS_DEFAULTS: AgentsConfig = {
   "branch_prefix": "agent/",
   "chat_font_size": 13.5,
   "chat_reminders": "marker",
+  "chat_view": "normal",
   "claude": {
     "args": [],
     "bin": null,

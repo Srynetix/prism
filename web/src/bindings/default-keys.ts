@@ -27,6 +27,7 @@ export const DEFAULT_KEYS: string[] = [
   "agents.branch_prefix",
   "agents.chat_font_size",
   "agents.chat_reminders",
+  "agents.chat_view",
   "agents.claude.args",
   "agents.claude.bin",
   "agents.claude.cost_alert",

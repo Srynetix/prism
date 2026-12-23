@@ -12,6 +12,7 @@
   import RemoteImage from './RemoteImage.svelte'
   import Icon from './Icon.svelte'
   import { t, tn } from '../i18n.svelte'
+  import { copy } from '../toast.svelte'
 
   /**
    * ClickUp Markdown rendered as Svelte elements (see markdown.ts): no HTML from the
@@ -27,7 +28,7 @@
    * images of in-app Help; without it, or for a path it lacks, such an image stays its alt text.
    * With `onimage`, a click on such an image calls it with its URL.
    * `mrs`: an agent's words — the MRs they name (`!1957`) open their panel, as in its Terminal;
-   * their images are links, never fetched. `scope`: the repositories that agent works in
+   * their images are links, never fetched, their code blocks copied with a button. `scope`: the repositories that agent works in
    * (`mrScopeOf`), whose MRs its `!1957` are.
    * `mention`: a comment's mentions drawn as chips, mine lit (see `MentionMarks`).
    */
@@ -143,7 +144,7 @@
     {:else if b.kind === 'callout'}
       <div class="callout {b.tone}" {...at(top, i)}><b>{CALLOUT[b.tone]}</b><span class:blocks={b.blocks}>{#if b.blocks}{@render render(b.blocks, false)}{:else}{@render spans(b.spans)}{/if}</span></div>
     {:else if b.kind === 'code'}
-      <pre {...at(top, i)}>{b.text}</pre>
+      <pre class:copyable={mrs} {...at(top, i)}>{b.text}{#if mrs}<button class="ccp" onclick={(e) => { e.stopPropagation(); void copy(b.text, t('Copied')) }} title={t('Copy this code')} aria-label={t('Copy this code')}><Icon name="copy" size={12} /></button>{/if}</pre>
     {:else if b.kind === 'rule'}
       <hr {...at(top, i)} />
     {:else if b.kind === 'list'}
@@ -185,6 +186,11 @@
   code { padding: 1px 5px; border-radius: var(--r4); background: var(--surface-muted); }
   a:not(.action) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2px; }
   pre { margin: 4px 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r8); background: var(--surface-muted); font: var(--fs-mono)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.copyable { position: relative; padding-right: 34px; }
+  .ccp { position: absolute; top: 6px; right: 6px; display: inline-flex; padding: 3px; border: 1px solid var(--border); border-radius: var(--r4); background: var(--surface); color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.12s; user-select: none; }
+  pre:hover > .ccp, .ccp:focus-visible { opacity: 1; }
+  .ccp:hover { color: var(--accent); border-color: var(--accent); }
+  :global(html.remote) .ccp { opacity: 1; }
   blockquote { margin: 4px 0 14px; padding: 6px 12px; border-left: 3px solid color-mix(in srgb, var(--accent) 50%, var(--border)); border-radius: 0 var(--r6) var(--r6) 0; background: color-mix(in srgb, var(--surface-muted) 60%, transparent); color: var(--text-muted); white-space: pre-wrap; }
   hr { border: none; border-top: 1px solid var(--border); margin: 22px 0; }
   ul { list-style: none; margin: 0 0 12px; padding: 0; }
