@@ -22,7 +22,7 @@
   import type { Agent } from '../../types'
   import { base, fromPrism, lastPlanCall, matches, promptImages, proposalCard, publishedCards, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
   import { copy } from '../../toast.svelte'
-  import { openLink } from '../../links'
+  import { linkOnly, openLink } from '../../links'
   import type { Published } from '../../bindings/Published'
   import QuestionCard from './QuestionCard.svelte'
   import ProposalCard from './ProposalCard.svelte'
@@ -599,7 +599,12 @@
       <div class="ph">
         <Icon name={doc ? 'logs' : 'web'} />
         <span class="pk">{doc ? tr('Claude Doc') : tr('Artifact')}</span>
-        <b title={p.title ?? ''}>{p.title ?? (doc ? tr('Untitled Doc') : tr('Untitled artifact'))}</b>
+        {#if p.url && !isDesktop()}
+          <!-- On the phone, the whole card opens it on claude.ai (the browser, or the Claude app). -->
+          <a class="pt" href={p.url} target="_blank" rel="noopener" onclick={linkOnly}>{p.title ?? (doc ? tr('Untitled Doc') : tr('Untitled artifact'))}</a>
+        {:else}
+          <b title={p.title ?? ''}>{p.title ?? (doc ? tr('Untitled Doc') : tr('Untitled artifact'))}</b>
+        {/if}
         {#if row.entry.state === 'running'}<span class="dot warn pulse"></span>{:else if row.entry.state === 'failed'}<span class="st ko"><Icon name="fail" /></span>{/if}
         <span class="grow"></span>
         {#if !doc && p.page && onweb}<button class="btn sm" onclick={() => onweb(p.page!)} title={tr('Its page in the Web tab, from the files it was published from')}>{tr('Show')}</button>{/if}
@@ -1017,6 +1022,10 @@
   .pub .ph { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--fs-title); }
   .pub .ph :global(svg) { flex: none; color: var(--accent); }
   .pub .pk { flex: none; color: var(--text-muted); font-size: var(--fs-meta); }
+  .pub { position: relative; }
+  .pub .pt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: inherit; text-decoration: none; }
+  .pub .pt::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+  .pub .ph .btn, .pub .pmd { position: relative; z-index: 1; }
   .pub .ph b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .pub .grow { flex: 1; }
   .pub .ph .btn { flex: none; }
