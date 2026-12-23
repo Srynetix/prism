@@ -69,6 +69,11 @@ sub?: SubagentRun,
  */
 todos?: Array<PlanStep>, 
 /**
+ * A call that publishes or changes an artifact or a Claude Doc: its id, which names it in the
+ * conversation's `published`.
+ */
+published?: string, 
+/**
  * A subagent's type (`subagent_type`: `Explore`, `Plan`…), none for the general one.
  */
 agent?: string, };

@@ -75,6 +75,8 @@ pub(super) struct Fold {
     /// its link once answered.
     pub(super) plan_doc: Option<(String, String, Option<String>)>,
     pub(super) proposals: u32,
+    /// What it published to claude.ai (`published.rs`).
+    pub(super) published: Vec<super::published::Published>,
     /// Where the line being folded starts in the transcript.
     pub(super) line: u64,
     /// Reminders read before any turn: the first one's.
@@ -85,7 +87,7 @@ pub(super) struct Fold {
 
 impl Fold {
     pub(super) fn new(names: Names) -> Self {
-        Self { names, turns: Turns::default(), calls: HashMap::new(), replies: HashSet::new(), plan: Vec::new(), launching: HashMap::new(), background: Vec::new(), notifications: HashSet::new(), model: None, codex_total: 0, plan_files: HashMap::new(), plan_file: None, plan_doc: None, proposals: 0, line: 0, early: Vec::new(), agy_calls: Default::default() }
+        Self { names, turns: Turns::default(), calls: HashMap::new(), replies: HashSet::new(), plan: Vec::new(), launching: HashMap::new(), background: Vec::new(), notifications: HashSet::new(), model: None, codex_total: 0, plan_files: HashMap::new(), plan_file: None, plan_doc: None, proposals: 0, published: Vec::new(), line: 0, early: Vec::new(), agy_calls: Default::default() }
     }
 
     /// The turn under way; one without a prompt when the transcript starts with the agent's words.
@@ -362,6 +364,23 @@ impl Fold {
         }
         if !model.is_empty() {
             t.model = Some(model.to_string());
+        }
+    }
+
+    /// A call publishing to claude.ai (an artifact, a Claude Doc): listed, and named on its card.
+    pub(super) fn publishing(&mut self, tool: &mut super::Tool, id: Option<&str>, at: Option<&str>, input: &Value) {
+        let (Some(id), Some(call)) = (id, super::published::call(&tool.tool, input)) else { return };
+        tool.published = Some(id.to_string());
+        super::published::apply(&mut self.published, id, at, call);
+    }
+
+    /// Its answer: its link, title and version; failed, the call counts for nothing.
+    pub(super) fn published_answer(&mut self, id: Option<&str>, failed: bool, output: &str) {
+        let Some(id) = id else { return };
+        if failed {
+            super::published::failed(&mut self.published, id);
+        } else {
+            super::published::answered(&mut self.published, id, output);
         }
     }
 

@@ -40,11 +40,14 @@
     agent,
     onterminal,
     onplan,
+    onweb,
     onsend,
   }: {
     agent: Agent
     onterminal: () => void
     onplan?: () => void
+    /** Shows a page in its Web tab (an artifact it published). */
+    onweb?: (address: string) => void
     /**
      * Takes the words instead of the inbox (the assistant's main thread: a new session may take
      * them), even when the agent is not running; what to say once sent.
@@ -160,7 +163,7 @@
 </script>
 
 <div class="achat">
-  <ChatView id={agent.id} {agent} working={agent.status === 'running'} acts={running} typing={running} wide {pending} onlanded={() => setPending(agent.id, null)} {onterminal} {onplan} />
+  <ChatView id={agent.id} {agent} working={agent.status === 'running'} acts={running} typing={running} wide {pending} onlanded={() => setPending(agent.id, null)} {onterminal} {onplan} {onweb} />
   <div class="dock" class:under={agent.status === 'running'}>
     {#if agent.gate}
       <TrustCard {agent} {onterminal} />

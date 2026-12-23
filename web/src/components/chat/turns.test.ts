@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConversationTool, ConversationTurn } from '../../agents.svelte'
-import { fromPrism, matches, promptImages, proposalCard, segments, silentReply, summarize, sumSteps } from './turns'
+import { fromPrism, matches, promptImages, proposalCard, publishedCards, segments, silentReply, summarize, sumSteps } from './turns'
 
 const tool = (t: Partial<ConversationTool>) => ({ type: 'tool' as const, tool: 'Edit', kind: 'write' as const, what: null, state: 'ok' as const, output: null, diff: [], added: 0, removed: 0, at: null, ms: null, ...t })
 
@@ -48,6 +48,16 @@ describe('turns', () => {
     const read = tool({ tool: 'Read', kind: 'read', what: 'src/vat.ts' })
     const segs = segments([first, read, last, read])
     expect(segs.map((s) => (s.type === 'steps' ? `steps ${s.from}:${s.entries.length}` : `one ${s.at}`))).toEqual(['steps 0:2', 'one 2', 'steps 3:1'])
+  })
+
+  it('shows what it published as one card, at its last call of the turn', () => {
+    const pub = (id: string) => tool({ tool: 'mcp__claude-artifacts__edit_version', kind: 'other', published: id })
+    const [a, b, c] = [pub('c1'), pub('c2'), pub('c3')]
+    const published = [{ kind: 'page' as const, calls: ['c1', 'c2'], changes: 1 }, { kind: 'doc' as const, calls: ['c3'], changes: 0 }]
+    const cards = publishedCards([a, b, c], published)
+    expect([...cards.keys()]).toEqual([b, c])
+    const segs = segments([a, b, c], new Set(cards.keys()))
+    expect(segs.map((s) => (s.type === 'steps' ? `steps ${s.from}:${s.entries.length}` : `one ${s.at}`))).toEqual(['steps 0:1', 'one 1', 'one 2'])
   })
 
   it('folds the steps between its words, a question apart', () => {

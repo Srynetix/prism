@@ -29,6 +29,7 @@ use prism_core::agents::transcript::{ClaudeUsage, CodexInfo};
 
 mod fold;
 mod formats;
+pub mod published;
 mod subagents;
 #[cfg(test)]
 mod tests;
@@ -91,6 +92,10 @@ pub struct Conversation {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub model: Option<String>,
+    /// What it published to claude.ai (artifacts, Claude Docs), oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<published::Published>>", optional))]
+    pub published: Vec<published::Published>,
     /// The turns left out of `turns` because the reader holds them unchanged (it gave their
     /// `sig`), by number: with those sent, every turn read, in the order of their numbers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -341,6 +346,11 @@ pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub todos: Option<Vec<PlanStep>>,
+    /// A call that publishes or changes an artifact or a Claude Doc: its id, which names it in the
+    /// conversation's `published`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub published: Option<String>,
     /// A subagent's type (`subagent_type`: `Explore`, `Plan`…), none for the general one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -578,7 +588,7 @@ fn read_after(transcript: &Path, cwd: Option<&Path>, turns: usize, after: Option
         over -= 1;
         false
     });
-    let c = Conversation { turns: keep, total, partial: reading.start > 0, plan: fold.plan.clone(), background, live: None, model: fold.model.clone(), kept: Vec::new() };
+    let c = Conversation { turns: keep, total, partial: reading.start > 0, plan: fold.plan.clone(), background, live: None, model: fold.model.clone(), published: fold.published.clone(), kept: Vec::new() };
     if let Some(k) = READ.lock().unwrap().get_mut(transcript) {
         k.bytes = reading.end - reading.start;
     }

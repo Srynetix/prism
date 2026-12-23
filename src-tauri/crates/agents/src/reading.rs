@@ -172,6 +172,40 @@ impl Agents {
         if working {
             c.live = self.inner.tmux.screen(id).await.ok().and_then(|s| live::read(&s));
         }
+        // What it published, where its Web view shows it: in its scratchpad or its folder.
+        if !c.published.is_empty() {
+            let (pad, dir) = (self.scratchpad(id), self.dir(id).ok());
+            for p in &mut c.published {
+                p.page = p.file.as_deref().and_then(|f| page_of(std::path::Path::new(f), pad.as_deref(), dir.as_deref()));
+            }
+        }
         Ok(Some(c))
+    }
+}
+
+/// A published file's address in the Web view: `@scratchpad/<path>` in the scratchpad, `<path>` in
+/// the agent's folder; none elsewhere (only its link, then).
+fn page_of(file: &std::path::Path, scratchpad: Option<&std::path::Path>, dir: Option<&std::path::Path>) -> Option<String> {
+    let file = file.canonicalize().ok()?;
+    let under = |root: Option<&std::path::Path>| root.and_then(|r| r.canonicalize().ok()).and_then(|r| file.strip_prefix(r).ok().map(|p| p.to_string_lossy().replace('\\', "/")));
+    under(scratchpad).map(|rel| format!("{}/{rel}", crate::files::SCRATCHPAD)).or_else(|| under(dir))
+}
+
+#[cfg(test)]
+mod published_tests {
+    #[test]
+    fn a_published_file_shows_from_the_scratchpad_or_the_folder() {
+        let root = std::env::temp_dir().join(format!("prism-published-{}", std::process::id()));
+        let (pad, dir) = (root.join("pad"), root.join("repo"));
+        std::fs::create_dir_all(pad.join("r")).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(pad.join("r/index.html"), "x").unwrap();
+        std::fs::write(dir.join("page.html"), "x").unwrap();
+        std::fs::write(root.join("elsewhere.html"), "x").unwrap();
+        assert_eq!(super::page_of(&pad.join("r/index.html"), Some(&pad), Some(&dir)).as_deref(), Some("@scratchpad/r/index.html"));
+        assert_eq!(super::page_of(&dir.join("page.html"), Some(&pad), Some(&dir)).as_deref(), Some("page.html"));
+        assert_eq!(super::page_of(&root.join("elsewhere.html"), Some(&pad), Some(&dir)), None);
+        assert_eq!(super::page_of(&root.join("gone.html"), Some(&pad), Some(&dir)), None);
+        std::fs::remove_dir_all(root).ok();
     }
 }

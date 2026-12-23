@@ -70,6 +70,7 @@ impl Fold {
                                     }
                                     let id = b.get("tool_use_id").and_then(Value::as_str);
                                     self.plan_doc_answered(id, &output);
+                                    self.published_answer(id, failed, &output);
                                     if self.plan_answered(id, failed, &output, r.pointer("/toolUseResult/plan").and_then(Value::as_str)) && !failed {
                                         approved = id.and_then(|id| self.calls.get(id).copied());
                                     }
@@ -160,6 +161,7 @@ impl Fold {
                                 tool.agent = input.get("subagent_type").and_then(Value::as_str).filter(|t| !t.is_empty() && *t != "general-purpose").map(String::from);
                             }
                             self.planned_by(&mut tool, input);
+                            self.publishing(&mut tool, id, at, input);
                             self.background_call(name, id, at, input, tool.what.clone());
                             self.call(id, at, tool);
                         }

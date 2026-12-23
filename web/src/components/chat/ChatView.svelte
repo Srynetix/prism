@@ -20,8 +20,10 @@
   import type { IconName } from '../../icons'
   import { span } from '../../time'
   import type { Agent } from '../../types'
-  import { base, fromPrism, lastPlanCall, matches, promptImages, proposalCard, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
+  import { base, fromPrism, lastPlanCall, matches, promptImages, proposalCard, publishedCards, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
   import { copy } from '../../toast.svelte'
+  import { openLink } from '../../links'
+  import type { Published } from '../../bindings/Published'
   import QuestionCard from './QuestionCard.svelte'
   import ProposalCard from './ProposalCard.svelte'
   import { live as shared } from '../../live.svelte'
@@ -66,7 +68,7 @@
    * Its plans (plan mode) as cards, commented on passage by passage and answered here (PlanCard);
    * its long answers commented on too (`[agents] comment_answers`, CommentedAnswer).
    */
-  let { id, agent, working, acts, typing, passkey = false, tail = [], wide = false, pending = null, onlanded, onterminal, onplan }: {
+  let { id, agent, working, acts, typing, passkey = false, tail = [], wide = false, pending = null, onlanded, onterminal, onplan, onweb }: {
     id: string
     /** Its chain, as a chip of the rail. */
     agent?: Agent
@@ -87,6 +89,8 @@
     onterminal: () => void
     /** Opens its Plan tab. */
     onplan?: () => void
+    /** Shows a page of its folder or scratchpad in its Web tab (an artifact it published). */
+    onweb?: (address: string) => void
   } = $props()
   /** The repositories it works in, whose MRs its `!12` name. */
   const mrScope = $derived(mrScopeOf(id, shared.snapshot))
@@ -245,6 +249,12 @@
 
   /** Its plan, while a step is left. */
   const plan = $derived(convo?.plan ?? [])
+  /**
+   * What it published to claude.ai (artifacts, Claude Docs), as Claude Desktop shows them: a card
+   * at each one's last call of a turn (`publishedCards`), the other calls steps.
+   */
+  const pubCards = $derived(new Map<ConversationEntry, Published>((convo?.turns ?? []).flatMap((t) => [...publishedCards(t.entries, convo?.published ?? [])])))
+  const pubOwn = $derived(new Set(pubCards.keys()))
   /** Each turn's last plan call: its checklist, in the conversation (`lastPlanCall`). */
   const shownPlans = $derived(new Set<ConversationEntry>((convo?.turns ?? []).flatMap((t) => lastPlanCall(t.entries) ?? [])))
   const planDone = $derived(plan.filter((p) => p.status === 'completed').length)
@@ -580,6 +590,27 @@
     {:else if line && isSuggest(call)}<AsideCard a={line} chat />
     {:else if line}<AsideCard a={line} chat withdrawn />
     {:else}<div class="note"><Icon name="aside" /> {isSuggest(call) ? tr('In passing') : tr('Withdrawn')}: {call.what ?? ''}{call.state === 'failed' && call.output ? ` — ${call.output}` : ''}</div>{/if}
+  {:else if pubCards.has(row.entry)}
+    <!-- What it published to claude.ai: its card, as Claude Desktop's (claude.ai cannot be framed: Prism shows its page from its files, a Doc as created). -->
+    {@const p = pubCards.get(row.entry)!}
+    {@const pk = `pub:${row.key}`}
+    {@const doc = p.kind === 'doc'}
+    <div class="pub" class:failed={row.entry.state === 'failed'}>
+      <div class="ph">
+        <Icon name={doc ? 'logs' : 'web'} />
+        <span class="pk">{doc ? tr('Claude Doc') : tr('Artifact')}</span>
+        <b title={p.title ?? ''}>{p.title ?? (doc ? tr('Untitled Doc') : tr('Untitled artifact'))}</b>
+        {#if row.entry.state === 'running'}<span class="dot warn pulse"></span>{:else if row.entry.state === 'failed'}<span class="st ko"><Icon name="fail" /></span>{/if}
+        <span class="grow"></span>
+        {#if !doc && p.page && onweb}<button class="btn sm" onclick={() => onweb(p.page!)} title={tr('Its page in the Web tab, from the files it was published from')}>{tr('Show')}</button>{/if}
+        {#if doc && p.markdown}<button class="btn sm" onclick={() => toggle(pk)} aria-expanded={!!open[pk]}>{open[pk] ? tr('Hide') : tr('Show')}</button>{/if}
+        {#if p.url}<button class="btn sm ghost" onclick={() => openLink(p.url!)} title={p.url}>claude.ai <Icon name="external" size={11} /></button>{/if}
+      </div>
+      {#if p.changes}
+        <div class="pn">{doc && !p.markdown ? tn(p.changes, 'Changed once in this session (created in another).', 'Changed {n} times in this session (created in another).') : doc ? tn(p.changes, 'Changed once on claude.ai since it was created: shown here as created.', 'Changed {n} times on claude.ai since it was created: shown here as created.') : tn(p.changes, 'Changed once on claude.ai since it was published from its files: its page here is behind.', 'Changed {n} times on claude.ai since it was published from its files: its page here is behind.')}</div>
+      {/if}
+      {#if doc && p.markdown && open[pk]}<div class="pmd"><Markdown text={p.markdown} reading mrs scope={mrScope} /></div>{/if}
+    </div>
   {:else if row.entry.todos?.length && shownPlans.has(row.entry)}
     <!-- Its plan where it changed, as Claude Desktop's checklist: a turn's last plan call. -->
     {@const steps = row.entry.todos}
@@ -765,7 +796,7 @@
         {#if turn.prompt}{@render prompt('me', turn.prompt, turn.pasted)}{/if}
         {#if view === 'summary'}
           <!-- Its words and cards, not its steps nor its edits: what it did, one line (a click: the normal view). -->
-          {#each segments(told(turn.entries)) as seg (seg.type === 'steps' ? `s${seg.from}` : `o${seg.at}`)}
+          {#each segments(told(turn.entries), pubOwn) as seg (seg.type === 'steps' ? `s${seg.from}` : `o${seg.at}`)}
             {#if seg.type === 'one' && !shownEdit(seg.entry)}{@render entryRow({ type: 'entry', entry: seg.entry, key: `${turn.n}:${seg.at}` })}{/if}
           {/each}
           {@const did = under ? null : didLine(turn)}
@@ -779,7 +810,7 @@
         {:else if !fold}
           {#each rows(turn.n, told(turn.entries)) as row (row.key)}{@render entryRow(row)}{/each}
         {:else}
-          {@const segs = segments(told(turn.entries))}
+          {@const segs = segments(told(turn.entries), pubOwn)}
           {#each segs as seg, si (seg.type === 'steps' ? `s${seg.from}` : `o${seg.at}`)}
             {#if seg.type === 'one'}
               {@render entryRow({ type: 'entry', entry: seg.entry, key: `${turn.n}:${seg.at}` })}
@@ -981,6 +1012,16 @@
   .dh { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
   .dh span { color: var(--text-muted); font-size: var(--fs-meta); }
   .drop ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+  .pub { align-self: stretch; padding: 7px 11px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--r10); background: var(--chat-card); min-width: 0; }
+  .pub.failed { border-color: color-mix(in srgb, var(--ko) 45%, var(--border)); }
+  .pub .ph { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--fs-title); }
+  .pub .ph :global(svg) { flex: none; color: var(--accent); }
+  .pub .pk { flex: none; color: var(--text-muted); font-size: var(--fs-meta); }
+  .pub .ph b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .pub .grow { flex: 1; }
+  .pub .ph .btn { flex: none; }
+  .pub .pn { margin-top: 4px; color: var(--text-muted); font-size: var(--fs-meta); }
+  .pub .pmd { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: var(--fs-head); }
   .todo { align-self: stretch; padding: 7px 11px; border: 1px solid var(--border); border-radius: var(--r10); background: var(--chat-card); }
   .todo .th { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: var(--text-muted); font-size: var(--fs-meta); }
   .todo .th b { color: var(--text); font-weight: 600; }
