@@ -535,6 +535,8 @@ fn reads_thinking_times_usage_plan_and_a_subagent() {
     assert!(t.cost.is_some());
     assert_eq!((t.model.as_deref(), c.model.as_deref()), (Some("claude-opus-5-5"), Some("claude-opus-5-5")));
     assert_eq!(c.plan.iter().map(|p| (p.text.as_str(), p.status.as_str())).collect::<Vec<_>>(), vec![("Reproduce", "completed"), ("Fix", "in_progress")]);
+    let Entry::Tool(todo) = &t.entries[1] else { panic!() };
+    assert_eq!(todo.todos.as_ref(), Some(&c.plan), "the plan as that call left it, on the call");
     let Entry::Tool(agent) = &t.entries[2] else { panic!() };
     assert_eq!((agent.kind, agent.ms, agent.at.as_deref(), agent.agent.as_deref()), ("agent", Some(6500), Some("2026-10-17T10:00:08Z"), Some("Explore")));
     let sub = agent.sub.as_ref().unwrap();

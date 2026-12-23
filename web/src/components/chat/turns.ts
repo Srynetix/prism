@@ -93,6 +93,14 @@ export const proposalCard = (e: ConversationEntry) => e.type === 'tool' && !!e.p
  */
 export const shownEdit = (e: ConversationEntry) => e.type === 'tool' && e.kind === 'write' && e.diff.length > 0 && e.state !== 'running'
 
+/** A call that writes its plan, the plan as it left it (`todos`). */
+export const planCall = (e: ConversationEntry) => e.type === 'tool' && !!e.todos?.length
+/**
+ * A turn's last such call: shown as its checklist where it changed, as Claude Desktop does; the
+ * earlier ones of the turn stay steps.
+ */
+export const lastPlanCall = (entries: ConversationEntry[]) => entries.findLast(planCall)
+
 /** Prism's « in passing » tools (`aside`), its proposals and its assistant's actions (a card, a line told) have a place of their own: never folded; nor its edits. */
 const isStep = (e: ConversationEntry) => e.type === 'thinking' || (e.type === 'tool' && !e.ask && !e.proposal && !e.aside && !e.assistant && !proposalCard(e) && e.kind !== 'agent' && !shownEdit(e))
 
@@ -110,10 +118,11 @@ export const silentReply = (e: ConversationEntry) => e.type === 'text' && /^[—
  */
 export function segments(entries: ConversationEntry[]): Segment[] {
   const out: Segment[] = []
+  const plan = lastPlanCall(entries)
   entries.forEach((e, i) => {
     const last = out[out.length - 1]
     if (e.type === 'reminder' && last?.type === 'steps') last.entries.push(e)
-    else if (!isStep(e)) out.push({ type: 'one', at: i, entry: e })
+    else if (!isStep(e) || e === plan) out.push({ type: 'one', at: i, entry: e })
     else if (last?.type === 'steps') last.entries.push(e)
     else out.push({ type: 'steps', from: i, entries: [e] })
   })

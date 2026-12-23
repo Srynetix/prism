@@ -159,7 +159,7 @@ impl Fold {
                                 tool.prompt = input.get("prompt").and_then(Value::as_str).map(String::from);
                                 tool.agent = input.get("subagent_type").and_then(Value::as_str).filter(|t| !t.is_empty() && *t != "general-purpose").map(String::from);
                             }
-                            self.planned(name, input);
+                            self.planned_by(&mut tool, input);
                             self.background_call(name, id, at, input, tool.what.clone());
                             self.call(id, at, tool);
                         }
@@ -352,7 +352,7 @@ impl Fold {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or(if kind == "local_shell_call" { "local_shell" } else { "shell" });
                 let input = p.get("input").or(p.get("arguments")).or(p.get("action")).unwrap_or(&Value::Null);
                 let mut tool = Tool { tool: name.into(), kind: kind_of(name), state: "running", ..Tool::default() };
-                self.planned(name, input);
+                self.planned_by(&mut tool, input);
                 if name == "apply_patch" {
                     codex_patch(&mut tool, input.as_str().unwrap_or_default());
                 } else {
