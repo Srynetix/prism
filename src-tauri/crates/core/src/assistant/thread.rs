@@ -204,6 +204,7 @@ pub(crate) mod tests {
             own_folder: false,
             read: false,
             suggestion: None,
+            suggestions: Vec::new(),
             gate: None,
             last_activity: None,
             moved_at: None,

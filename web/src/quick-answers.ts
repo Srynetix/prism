@@ -79,5 +79,13 @@ export const sendFromPhone = (a: Agent, q: QuickAnswer & { sent: string }) => in
 /** The prompt the agent suggests at its prompt (Claude Code's dimmed text), when there is one. */
 export const suggestionOf = (a: Agent) => (atPrompt(a) ? (a.suggestion?.trim() || null) : null)
 
-/** Sends the agent its own suggestion: the computer reads its screen again and sends it only if it is still this text. */
+/** Its earlier suggestions at its prompt, newest first: kept by the computer while Prism runs. */
+export const earlierSuggestionsOf = (a: Agent) => (atPrompt(a) ? (a.suggestions ?? []).map((s) => s.trim()).filter(Boolean) : [])
+
+/**
+ * Sends the agent one of its own suggestions: the one on its screen (read again, sent only if it is
+ * still this text) or an earlier one the computer kept.
+ */
 export const sendSuggestion = (a: Agent, text: string) => invoke<void>('agent_send_suggestion', { id: a.id, text })
+/** An earlier suggestion no longer offered. */
+export const dismissSuggestion = (a: Agent, text: string) => invoke<void>('agent_dismiss_suggestion', { id: a.id, text })

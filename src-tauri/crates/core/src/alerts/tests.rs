@@ -91,6 +91,7 @@ fn agent(id: &str, f: impl FnOnce(&mut Agent)) -> Agent {
         own_folder: false,
         read: false,
         suggestion: None,
+        suggestions: Vec::new(),
         gate: None,
         last_activity: Some(ago(5)),
         moved_at: None,

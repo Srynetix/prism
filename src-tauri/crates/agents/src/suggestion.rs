@@ -81,6 +81,44 @@ pub(crate) fn visible(line: &str) -> String {
     out
 }
 
+/// How many suggestions an agent keeps, the one on its screen included.
+const KEPT: usize = 6;
+
+/// The suggestions each agent's screen showed, newest first, while Prism runs: an earlier one can
+/// still be sent (Claude Code shows one at a time, and drops it at the next turn).
+#[derive(Default)]
+pub(crate) struct History(std::collections::HashMap<String, Vec<String>>);
+
+impl History {
+    /// `text` seen on the agent's screen: first, once.
+    pub fn note(&mut self, id: &str, text: &str) {
+        let list = self.0.entry(id.to_string()).or_default();
+        if list.first().is_some_and(|t| t == text) {
+            return;
+        }
+        list.retain(|t| t != text);
+        list.insert(0, text.to_string());
+        list.truncate(KEPT);
+    }
+    /// The earlier ones, newest first: all but the one on its screen now.
+    pub fn earlier(&self, id: &str, now: Option<&str>) -> Vec<String> {
+        self.0.get(id).map(|l| l.iter().filter(|t| Some(t.as_str()) != now).cloned().collect()).unwrap_or_default()
+    }
+    pub fn has(&self, id: &str, text: &str) -> bool {
+        self.0.get(id).is_some_and(|l| l.iter().any(|t| t == text))
+    }
+    /// Sent or dismissed: no longer offered.
+    pub fn forget(&mut self, id: &str, text: &str) {
+        if let Some(l) = self.0.get_mut(id) {
+            l.retain(|t| t != text);
+        }
+    }
+    /// Only the agents still there.
+    pub fn keep(&mut self, ids: &std::collections::HashSet<&str>) {
+        self.0.retain(|id, _| ids.contains(id.as_str()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +147,27 @@ mod tests {
         // 38;2;2;2;2: a colour whose components are 2, not the dim attribute.
         assert_eq!(read("❯ \x1b[38;2;2;2;2mrun it\x1b[0m"), None);
         assert_eq!(read("❯ \x1b[2;38;5;244mrun it\x1b[22m "), Some("run it".into()));
+    }
+
+    #[test]
+    fn keeps_the_earlier_suggestions_newest_first() {
+        let mut h = History::default();
+        h.note("a", "run the tests");
+        h.note("a", "run the tests");
+        h.note("a", "commit it");
+        assert_eq!(h.earlier("a", Some("commit it")), ["run the tests"]);
+        // Seen again: first again, not twice.
+        h.note("a", "run the tests");
+        assert_eq!(h.earlier("a", None), ["run the tests", "commit it"]);
+        for i in 0..10 {
+            h.note("a", &format!("p{i}"));
+        }
+        assert_eq!(h.earlier("a", None).len(), KEPT);
+        assert!(!h.has("a", "commit it"));
+        h.forget("a", "p9");
+        assert_eq!(h.earlier("a", None)[0], "p8");
+        assert!(h.earlier("b", None).is_empty());
+        h.keep(&["b"].into_iter().collect());
+        assert!(!h.has("a", "p8"));
     }
 }

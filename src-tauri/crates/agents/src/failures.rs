@@ -243,6 +243,7 @@ mod tests {
             own_folder: false,
             read: false,
             suggestion: None,
+            suggestions: Vec::new(),
             gate: None,
             last_activity: Some(at),
             moved_at: None,

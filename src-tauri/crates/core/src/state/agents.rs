@@ -318,6 +318,10 @@ pub struct Agent {
     pub read: bool,
     /// At its prompt, the next prompt Claude Code suggests (dimmed in its input), read off its screen.
     pub suggestion: Option<String>,
+    /// Its earlier suggestions, newest first, while Prism runs: still offered, sent as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub suggestions: Vec<String>,
     /// What its CLI asks before it starts, read off its screen (it sends no hook until answered):
     /// to trust its folder, to approve Prism's hooks. Its status is then `WaitingTool`.
     pub gate: Option<AgentGate>,

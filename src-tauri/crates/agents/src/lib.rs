@@ -262,6 +262,8 @@ struct Inner {
     /// When each agent's CLI was last resumed or restarted: its screen read for a gate until a
     /// hook comes after (its saved status, Running or a permission, says nothing of it).
     relaunched: Mutex<HashMap<String, chrono::DateTime<Utc>>>,
+    /// The prompts Claude Code suggested to each agent, its earlier ones still offered.
+    suggested: Mutex<suggestion::History>,
     next_token: AtomicU64,
     /// What the assistant's keys are made from (`assistant_key`): kept in `work`, read by no one else.
     secret: Vec<u8>,
@@ -347,6 +349,7 @@ impl Agents {
                 trusting: Mutex::default(),
                 switching: tokio::sync::Mutex::default(),
                 relaunched: Mutex::default(),
+                suggested: Mutex::default(),
                 next_token: AtomicU64::new(1),
                 secret,
                 hub,
@@ -506,6 +509,16 @@ impl Agents {
         let screens = self.inner.tmux.screens(&ids).await;
         for a in list.iter_mut().filter(|a| ids.contains(&a.id)) {
             a.suggestion = screens.get(&a.id).and_then(|s| suggestion::read(s));
+        }
+        {
+            let mut suggested = self.inner.suggested.lock().unwrap();
+            suggested.keep(&list.iter().map(|a| a.id.as_str()).collect());
+            for a in &mut list {
+                if let Some(s) = &a.suggestion {
+                    suggested.note(&a.id, s);
+                }
+                a.suggestions = suggested.earlier(&a.id, a.suggestion.as_deref());
+            }
         }
         for w in self.inner.watchers.lock().unwrap().iter_mut() {
             w.apply(&self.inner.events, &mut list, &screens);
@@ -704,6 +717,7 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         model: usage.as_ref().and_then(|u| u.model.clone()).or_else(|| fold.model.clone()),
         usage,
         suggestion: None,
+        suggestions: Vec::new(),
         gate: None,
         planned: fold.planned,
         looping: fold.failing.clone().filter(|(_, n)| *n >= LOOPING && state == AgentState::Running).map(|(command, count)| crate::state::Looping { command, count }),
