@@ -14,7 +14,8 @@
   import type { IconName } from '../../icons'
   import { span } from '../../time'
   import type { Agent } from '../../types'
-  import { base, fromPrism, matches, promptImages, proposalCard, segments, silentReply, summarize, sumSteps } from './turns'
+  import { base, fromPrism, matches, promptImages, proposalCard, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
+  import { copy } from '../../toast.svelte'
   import QuestionCard from './QuestionCard.svelte'
   import ProposalCard from './ProposalCard.svelte'
   import { live as shared } from '../../live.svelte'
@@ -407,6 +408,11 @@
   const ICONS: Record<ConversationTool['kind'], IconName> = { read: 'files', write: 'edit', command: 'terminal', web: 'web', agent: 'group', other: 'code' }
   const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
   const toggle = (key: string) => (open[key] = !open[key])
+  /** A call's detail is open: as you left it, else an edit's diff (as Claude Desktop shows it). */
+  const isOpen = (key: string, t: ConversationTool) => open[key] ?? shownEdit({ type: 'tool', ...t })
+  const toggleCall = (key: string, t: ConversationTool) => (open[key] = !isOpen(key, t))
+  /** A diff longer than this shows its first lines, the rest on a click. */
+  const DIFF_SHOWN = 14
   const detailed = (t: ConversationTool) => !!t.output || t.diff.length > 0 || !!t.sub || (remindersMode === 'shown' && !!t.reminders?.length)
   /** A subagent still at work: its call under way, or its task in the background. */
   const busy = (t: ConversationTool) => t.state === 'running' || !!t.sub?.running
@@ -480,11 +486,16 @@
       {#if remindersMode === 'shown'}{#each remindersOf(row.tools.map((t) => ({ type: 'tool' as const, ...t }))) as r, i (i)}{@render reminder(r, `${row.key}:r${i}`)}{/each}{/if}
     {/if}
   {:else if row.entry.type === 'text'}
-    {#if commentAnswers && acts && commentable(row.entry.text)}
-      <div class="ai"><CommentedAnswer {id} text={row.entry.text} {acts} {typing} /></div>
-    {:else}
-      <div class="ai"><Markdown text={row.entry.text} reading mrs scope={mrScope} /></div>
-    {/if}
+    {@const said = row.entry.text}
+    <div class="said-box">
+      {#if commentAnswers && acts && commentable(said)}
+        <div class="ai"><CommentedAnswer {id} text={said} {acts} {typing} /></div>
+      {:else}
+        <div class="ai"><Markdown text={said} reading mrs scope={mrScope} /></div>
+      {/if}
+      <!-- Its words copied as written (Markdown), as Claude Desktop's copy under an answer. -->
+      <button class="cp" onclick={() => copy(said, tr('Copied'))} title={tr('Copy its answer (Markdown)')} aria-label={tr('Copy its answer (Markdown)')}><Icon name="copy" size={12} /></button>
+    </div>
   {:else if row.entry.type === 'note'}
     <div class="note">{row.entry.text}</div>
   {:else if row.entry.type === 'error'}
@@ -543,7 +554,7 @@
     </div>
   {:else}
     {@const t = row.entry}
-    <button class="tool" class:failed={t.state === 'failed'} onclick={() => detailed(t) && toggle(row.key)} aria-expanded={detailed(t) ? !!open[row.key] : undefined}>
+    <button class="tool" class:failed={t.state === 'failed'} class:edit={t.diff.length > 0} class:opened={detailed(t) && isOpen(row.key, t)} onclick={() => detailed(t) && toggleCall(row.key, t)} aria-expanded={detailed(t) ? isOpen(row.key, t) : undefined}>
       <Icon name={ICONS[t.kind]} /><b>{t.tool}</b><span class="what" class:path={t.kind === 'write' || t.kind === 'read'}><bdi>{t.what ?? ''}</bdi></span>
       {#if t.added || t.removed}<span class="n"><i class="add">+{t.added}</i> <i class="del">−{t.removed}</i></span>{/if}
       {#if t.sub}<span class="n">{tn(t.sub.count, '{n} call', '{n} calls')}</span>{/if}
@@ -562,9 +573,13 @@
         {#if t.sub.said}<div class="said">{t.sub.said}</div>{/if}
       </div>
     {/if}
-    {#if open[row.key]}
+    {#if isOpen(row.key, t)}
       {#if t.diff.length}
-        <div class="diff">{#each t.diff as l, i (i)}<div class:add={l[0] === '+'} class:del={l[0] === '-'}>{l}</div>{/each}</div>
+        {@const whole = !!open[`${row.key}:all`] || t.diff.length <= DIFF_SHOWN + 2}
+        <div class="diff">
+          {#each whole ? t.diff : t.diff.slice(0, DIFF_SHOWN) as l, i (i)}<div class:add={l[0] === '+'} class:del={l[0] === '-'}>{l}</div>{/each}
+          {#if !whole}<button class="all" onclick={() => (open[`${row.key}:all`] = true)}>{tr('{n} more lines', { n: t.diff.length - DIFF_SHOWN })}</button>{/if}
+        </div>
       {/if}
       {#if t.output}<pre class="out">{t.output}</pre>{/if}
       {#if remindersMode === 'shown' && t.reminders?.length}
@@ -799,6 +814,14 @@
   .tool.failed { border-color: color-mix(in srgb, var(--ko) 45%, var(--border)); }
   .reads { margin: -4px 0 0 30px; font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--text-muted); overflow-wrap: anywhere; }
   .reads b { color: var(--text); font-weight: 600; font-family: var(--sans); }
+  .tool.opened.edit { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  .tool.opened.edit + .diff { margin-top: -9px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+  .diff .all { display: block; width: 100%; padding: 3px 10px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
+  .diff .all:hover { color: var(--accent); }
+  .said-box { position: relative; }
+  .said-box .cp { position: absolute; right: -4px; bottom: -18px; display: inline-flex; align-items: center; padding: 2px 4px; border: 0; border-radius: var(--r4); background: none; color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+  .said-box:hover .cp, .said-box .cp:focus-visible { opacity: 1; }
+  .said-box .cp:hover { color: var(--accent); background: var(--chat-card); }
   .diff { margin-top: -4px; border: 1px solid var(--border); border-radius: var(--r10); overflow: hidden; background: var(--chat-card); font: 11.5px/1.45 ui-monospace, 'SF Mono', Menlo, monospace; }
   .diff div { padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
   .diff .add { background: var(--ok-bg); color: var(--ok); }
