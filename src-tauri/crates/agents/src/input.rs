@@ -59,15 +59,23 @@ impl Agents {
         self.paste(id, &sent, q.submit).await
     }
 
-    /// The prompt Claude Code suggests, sent (`agent_send_suggestion`): read again off its screen
-    /// and sent only when it is still `text` and the agent at its prompt. No passkey from a phone:
-    /// the text is the agent's own suggestion, not the phone's.
+    /// A prompt Claude Code suggested, sent (`agent_send_suggestion`): the one on its screen, read
+    /// again, or an earlier one Prism kept; only at its prompt. No passkey from a phone: the text
+    /// is the agent's own suggestion, not the phone's.
     pub async fn send_suggestion(&self, id: &str, text: &str) -> Result<()> {
         let agent = self.inner.hub.subscribe().borrow().agents.iter().find(|a| a.id == id).cloned().context(tr("unknown agent"))?;
         ensure!(quick::at_prompt(agent.state, agent.status), "{} is not at its prompt any more", agent.title);
-        let now = suggestion::read(&self.inner.tmux.screen(id).await?);
-        ensure!(now.as_deref() == Some(text), "its suggestion changed meanwhile");
+        if !self.inner.suggested.lock().unwrap().has(id, text) {
+            let now = suggestion::read(&self.inner.tmux.screen(id).await?);
+            ensure!(now.as_deref() == Some(text), "its suggestion changed meanwhile");
+        }
         self.paste(id, text, true).await
+    }
+
+    /// An earlier suggestion no longer offered (`agent_dismiss_suggestion`).
+    pub fn dismiss_suggestion(&self, id: &str, text: &str) {
+        self.inner.suggested.lock().unwrap().forget(id, text);
+        self.inner.changed.notify_one();
     }
 
     /// A text typed from a phone's answer box (`agent_type`, the passkey's): to an agent, or to
@@ -89,6 +97,8 @@ impl Agents {
         let text = if enter && text.contains('@') && !text.ends_with(char::is_whitespace) { &format!("{text} ") } else { text };
         tmux.paste(id, text).await?;
         if enter {
+            // Sent: a suggestion it was is no longer offered.
+            self.inner.suggested.lock().unwrap().forget(id, text.trim_end());
             // The CLI takes the pasted block in first, then the key that submits it: a long one
             // takes it longer.
             tokio::time::sleep(Duration::from_millis(250 + (text.len() as u64 / 200).min(1750))).await;

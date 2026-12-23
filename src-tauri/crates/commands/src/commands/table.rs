@@ -388,6 +388,7 @@ commands! {
     agents::agent_refuse_gate: Act [phone: state, id: String, kind: crate::state::GateKind],
     // The agent's own suggestion, checked on its screen (no free text).
     agents::agent_send_suggestion: Act [phone: state, id: String, text: String],
+    agents::agent_dismiss_suggestion: Act [phone: state, id: String, text: String],
     agents::agent_compact: Act [phone: state, id: String],
     // Its transcript stays: the conversation can be resumed.
     agents::agent_clear: Act [phone: state, id: String],

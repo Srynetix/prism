@@ -92,6 +92,10 @@ read?: boolean,
  */
 suggestion: string | null, 
 /**
+ * Its earlier suggestions, newest first, while Prism runs: still offered, sent as they are.
+ */
+suggestions?: Array<string>, 
+/**
  * What its CLI asks before it starts, read off its screen (it sends no hook until answered):
  * to trust its folder, to approve Prism's hooks. Its status is then `WaitingTool`.
  */

@@ -455,10 +455,18 @@ pub async fn agent_prompt(state: State<'_, AppState>, id: String, text: String, 
     state.agents.prompt(&id, &text, enter).await.map_err(Into::into)
 }
 
-/// The prompt Claude Code suggests, sent as it is (read again off its screen first).
+/// A prompt Claude Code suggested, sent as it is: the one on its screen (read again first) or
+/// an earlier one Prism kept.
 #[prism_macros::command]
 pub async fn agent_send_suggestion(state: State<'_, AppState>, id: String, text: String) -> Cmd {
     state.agents.send_suggestion(&id, &text).await.map_err(Into::into)
+}
+
+/// An earlier suggestion of an agent, no longer offered.
+#[prism_macros::command]
+pub async fn agent_dismiss_suggestion(state: State<'_, AppState>, id: String, text: String) -> Cmd {
+    state.agents.dismiss_suggestion(&id, &text);
+    Ok(())
 }
 
 /// A quick answer from a phone: the config's, filled on the computer and checked against what the

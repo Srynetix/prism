@@ -18,7 +18,7 @@
   import { hit } from '../shortcuts'
   import { assistantView, closeAssistant, isAssistant } from '../assistant.svelte'
   import { cliOf, nameOf } from '../agent-cli'
-  import { suggestionOf } from '../quick-answers'
+  import { earlierSuggestionsOf, suggestionOf } from '../quick-answers'
   import { draftOf, pendingOf, setDraft, setPending } from '../chat-drafts.svelte'
   import type { Agent } from '../types'
   import { t } from '../i18n.svelte'
@@ -28,7 +28,7 @@
    * conversation from its transcript, its questions answered as cards, and a box to write to it.
    * The text goes through the inbox, as a quick answer: at once, even while it works or once
    * interrupted (its CLI reads it when its turn is over); held only while a menu of its waits. Enter sends, ⇧Enter adds a line, `/` offers its CLI's commands, Tab takes the
-   * prompt it suggests (the box's ghost text); images attached (the button, or pasted) go with the
+   * prompt it suggests (the box's ghost text), Tab again its earlier suggestions; images attached (the button, or pasted) go with the
    * words as their `@path`, shown over the box. ⌥Enter (or the « In passing » button) notes the
    * text as a subject in passing instead: a line of its own in the list, sent to this session to be
    * done after the current turn, followed as the ones it flags. Its menus and its permissions' other choices stay
@@ -65,6 +65,8 @@
   /** The box takes words: the agent runs, or someone else takes them (`onsend`). */
   const writable = $derived(running || !!onsend)
   const suggested = $derived(suggestionOf(agent))
+  /** Tab's round: the suggestion on its screen, then its earlier ones. */
+  const suggestions = $derived([...new Set([...(suggested ? [suggested] : []), ...earlierSuggestionsOf(agent)])])
   let error = $state<string | null>(null)
   /** Words its dictation expects: its folder's, branch's, ticket's, and the files it read or wrote. */
   const hints = () => [baseName(agent.cwd), agent.branch ?? '', agent.ticket ?? '', ...filesOfAgent(agent.id)]
@@ -123,9 +125,10 @@
   }
   function onkeydown(e: KeyboardEvent) {
     if (slash?.keydown(e)) return
-    if (e.key === 'Tab' && !e.shiftKey && !text && suggested) {
+    if (e.key === 'Tab' && !e.shiftKey && suggestions.length && (!text || suggestions.includes(text))) {
+      // Empty, its suggestion; one of them untouched, the next (back to the first after the last).
       e.preventDefault()
-      write(suggested)
+      write(suggestions[(suggestions.indexOf(text) + 1) % suggestions.length])
     } else if (assistantView.open && isAssistant(agent) && hit('assistant', e)) {
       // The Assistant's conversation, in its panel: ⌥↵ closes the panel, as everywhere else (In passing: its button).
       e.preventDefault()
@@ -175,7 +178,7 @@
       <AttachStrip id={agent.id} {text} {write} />
       <div class="field">
         <SlashMenu bind:this={slash} id={agent.id} bind:text={() => text, write} {field} />
-        <textarea bind:this={field} bind:value={() => text, write} rows="2" {onkeydown} {onpaste} oninput={() => (note = null)} disabled={!writable} placeholder={!writable ? t('It is not running: Resume it first') : !running ? t('Write to {name}…', { name: agent.title }) : suggested ? `${suggested}   ⇥ Tab` : t('Write to {name}…', { name: agent.title })} spellcheck="true" writingsuggestions="false"></textarea>
+        <textarea bind:this={field} bind:value={() => text, write} rows="2" {onkeydown} {onpaste} oninput={() => (note = null)} disabled={!writable} placeholder={!writable ? t('It is not running: Resume it first') : !running ? t('Write to {name}…', { name: agent.title }) : suggestions.length ? `${suggestions[0]}   ⇥ Tab${suggestions.length > 1 ? ` (${t('{n} suggestions', { n: suggestions.length })})` : ''}` : t('Write to {name}…', { name: agent.title })} spellcheck="true" writingsuggestions="false"></textarea>
       </div>
       <DictationBar key="chat:{agent.id}" />
       <div class="foot">
