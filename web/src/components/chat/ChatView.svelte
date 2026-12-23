@@ -759,6 +759,8 @@
         {@const under = working && turn === convo.turns[convo.turns.length - 1]}
         {@const prism = assistantChat && fromPrism(turn)}
         {#if !(unsaid(turn) && !under)}
+        <!-- A turn, its header quiet as in Claude Desktop: shown on hover (always on a phone, and while it runs). -->
+        <div class="turn" class:under>
         <div class="turnh" id="turn-{turn.n}"><b>#{turn.n}</b> {time(turn.at)}{#if prism}<span class="from">{tr('from Prism')}</span>{/if}<span class="ln"></span>{#if under}<span>{tr('under way')}</span>{:else if took(turn)}<span>{took(turn)}</span>{/if}</div>
         {#if turn.prompt}{@render prompt('me', turn.prompt, turn.pasted)}{/if}
         {#if view === 'summary'}
@@ -816,6 +818,7 @@
             {#if open[rk]}<div class="rms">{#each rm as r, i (i)}{@render reminder(r, `${rk}:${i}`)}{/each}</div>{/if}
           {/if}
         {/if}
+        </div>
         {/if}
       {/each}
       {#if pending}{@render prompt('me pending', pending)}{/if}
@@ -992,6 +995,10 @@
   .list > :global(*) { flex-shrink: 0; }
   .drop :global(.chain) { padding: 0; }
   /* A turn's line: its number and time, what it took. */
+  .turn { display: flex; flex-direction: column; gap: 8px; }
+  .turn > :global(*) { flex-shrink: 0; }
+  .wide .turn:not(.under) > .turnh { opacity: 0; transition: opacity 0.15s; }
+  .wide .turn:not(.under):is(:hover, :focus-within) > .turnh, .wide .turn > .turnh:target { opacity: 1; }
   .turnh { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: var(--fs-meta); color: var(--text-muted); }
   .turnh b { color: var(--text); font-weight: 600; }
   .turnh .from { padding: 0 6px; border-radius: var(--r9); background: var(--surface-muted); font-size: var(--fs-tag); }
