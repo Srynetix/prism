@@ -23,6 +23,8 @@
   import { base, fromPrism, lastPlanCall, matches, promptImages, proposalCard, publishedCards, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
   import { copy } from '../../toast.svelte'
   import { linkOnly, openLink } from '../../links'
+  import { invoke } from '../../bridge'
+  import { toastError } from '../../toast.svelte'
   import type { Published } from '../../bindings/Published'
   import QuestionCard from './QuestionCard.svelte'
   import ProposalCard from './ProposalCard.svelte'
@@ -609,6 +611,7 @@
         <span class="grow"></span>
         {#if !doc && p.page && onweb}<button class="btn sm" onclick={() => onweb(p.page!)} title={tr('Its page in the Web tab, from the files it was published from')}>{tr('Show')}</button>{/if}
         {#if doc && p.markdown}<button class="btn sm" onclick={() => toggle(pk)} aria-expanded={!!open[pk]}>{open[pk] ? tr('Hide') : tr('Show')}</button>{/if}
+        {#if p.url && isDesktop()}<button class="btn sm" onclick={() => invoke('claude_open', { url: p.url }).catch((e) => toastError(String(e)))} title={tr('Live, in a claude.ai window of Prism (sign in once)')}>{tr('Live')}</button>{/if}
         {#if p.url}<button class="btn sm ghost" onclick={() => openLink(p.url!)} title={p.url}>claude.ai <Icon name="external" size={11} /></button>{/if}
       </div>
       {#if p.changes}
