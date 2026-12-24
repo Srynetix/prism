@@ -43,6 +43,8 @@ const LOCAL = new Set([
   'audio_sources', 'audio_feed', 'now_playing', 'now_playing_command', 'feedback_capture', 'reduce_transparency',
   // The window's zoom: its webview's, at the main window's.
   'ui_zoom', 'ui_zoom_main',
+  // A claude.ai page in this computer's window of claude.ai, its sign-in kept here.
+  'claude_open',
   // An element of a page commented on, captured from this window on this screen.
   'web_capture',
   // This computer's microphone, transcribed here into the page's prompt.

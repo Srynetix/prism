@@ -3,6 +3,7 @@
 
 mod app;
 mod ask;
+mod claude_window;
 mod commands;
 mod clipboard;
 mod audio;

@@ -419,4 +419,6 @@ export default {
   'Changed {n} times on claude.ai since it was published from its files: its page here is behind.': 'Modifié {n} fois sur claude.ai depuis sa publication depuis ses fichiers : sa page ici est en retard.',
   'Changed once in this session (created in another).': 'Modifié une fois dans cette session (créé dans une autre).',
   'Changed {n} times in this session (created in another).': 'Modifié {n} fois dans cette session (créé dans une autre).',
+  'Live, in a claude.ai window of Prism (sign in once)': 'En direct, dans une fenêtre claude.ai de Prism (connexion une fois)',
+  'Live': 'En direct',
 } satisfies Dictionary

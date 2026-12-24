@@ -68,6 +68,8 @@ commands! {
         dictation_download: Never,
         dictation_cancel_download: Never,
         dictation_remove: Never,
+        // A claude.ai page in the computer's own claude.ai window, its sign-in kept there.
+        claude_open: Never,
     }
     // Config, packs, tokens, updates: never from a phone.
     config::read_config: Never,

@@ -45,6 +45,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::zoom::ui_zoom,
         crate::zoom::ui_zoom_main,
         agent_attach,
+        crate::claude_window::claude_open,
         crate::machines::machine_list,
         crate::machines::machine_token,
         crate::machines::machine_pair,
