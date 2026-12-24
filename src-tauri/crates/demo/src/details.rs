@@ -2129,6 +2129,7 @@ pub fn conversation(id: &str) -> crate::agents::conversation::Conversation {
             output: vec!["PASS  src/invoices/vat.test.ts".into(), "RUNS  src/invoices/credit-note.test.ts".into()],
         }),
         model: Some("claude-opus-5-5".into()),
+        published: Vec::new(),
         kept: Vec::new(),
     }
 }

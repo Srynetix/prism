@@ -6,6 +6,7 @@
 
 import type { ConversationEntry, ConversationTurn } from '../../agents.svelte'
 import { baseName } from '../../platform'
+import type { Published } from '../../bindings/Published'
 
 export interface TurnSummary {
   files: { path: string; added: number; removed: number }[]
@@ -93,6 +94,19 @@ export const proposalCard = (e: ConversationEntry) => e.type === 'tool' && !!e.p
  */
 export const shownEdit = (e: ConversationEntry) => e.type === 'tool' && e.kind === 'write' && e.diff.length > 0 && e.state !== 'running'
 
+/**
+ * The calls shown as the card of what they published (an artifact, a Claude Doc): for each one, its
+ * last call of the turn; the earlier ones stay steps. `published`: the conversation's list.
+ */
+export function publishedCards(entries: ConversationEntry[], published: Published[]): Map<ConversationEntry, Published> {
+  const out = new Map<ConversationEntry, Published>()
+  for (const p of published) {
+    const last = entries.findLast((e) => e.type === 'tool' && !!e.published && p.calls.includes(e.published))
+    if (last) out.set(last, p)
+  }
+  return out
+}
+
 /** A call that writes its plan, the plan as it left it (`todos`). */
 export const planCall = (e: ConversationEntry) => e.type === 'tool' && !!e.todos?.length
 /**
@@ -116,13 +130,13 @@ export const silentReply = (e: ConversationEntry) => e.type === 'text' && /^[—
  * A turn's entries as runs of steps and entries of their own. A reminder shown where it came (a
  * hook's, a file changed) goes in the run under way, not counted, rather than cutting it in two.
  */
-export function segments(entries: ConversationEntry[]): Segment[] {
+export function segments(entries: ConversationEntry[], own?: Set<ConversationEntry>): Segment[] {
   const out: Segment[] = []
   const plan = lastPlanCall(entries)
   entries.forEach((e, i) => {
     const last = out[out.length - 1]
     if (e.type === 'reminder' && last?.type === 'steps') last.entries.push(e)
-    else if (!isStep(e) || e === plan) out.push({ type: 'one', at: i, entry: e })
+    else if (!isStep(e) || e === plan || own?.has(e)) out.push({ type: 'one', at: i, entry: e })
     else if (last?.type === 'steps') last.entries.push(e)
     else out.push({ type: 'steps', from: i, entries: [e] })
   })

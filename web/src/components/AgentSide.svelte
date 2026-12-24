@@ -1,6 +1,6 @@
 <script lang="ts">
   import { suggest } from '../suggest'
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import MrDiffView from './MrDiffView.svelte'
   import AgentWebPicker from './AgentWebPicker.svelte'
@@ -28,6 +28,7 @@
   import { invoke, isDesktop } from '../bridge'
   import { ago } from '../time'
   import { pref, setPref } from '../layout.svelte'
+  import { webAskedOf } from '../web-requests.svelte'
   import { holdEscape, layers } from '../layers.svelte'
   import type { MrDiff } from '../mr-review.svelte'
   import type { Agent } from '../types'
@@ -237,6 +238,17 @@
    * or ⤡ to come back. Only its frame changes place, so the page is not reloaded.
    */
   let overlay = $state(false)
+  // A page asked from its Chat (an artifact it published): the Web tab goes to it.
+  let askedN = 0
+  $effect(() => {
+    const r = webAskedOf(agent.id)
+    if (!r || r.n === askedN) return
+    askedN = r.n
+    untrack(() => {
+      tab = 'web'
+      go(r.address)
+    })
+  })
   $effect(() => {
     if (tab !== 'web') overlay = false
   })

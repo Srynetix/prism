@@ -7,6 +7,7 @@
   import Icon from './Icon.svelte'
   import Terminal from './Terminal.svelte'
   import QuickAnswers from './QuickAnswers.svelte'
+  import { askWeb } from '../web-requests.svelte'
   import ActionMenu from './ActionMenu.svelte'
   import AgentSide from './AgentSide.svelte'
   import AgentChat from './AgentChat.svelte'
@@ -956,7 +957,7 @@
             ondrop={(ev) => { const dragged = ev.dataTransfer?.getData(PANE_DRAG); if (split && dragged) { ev.preventDefault(); grid.placeInto(at, dragged) } }}>
             {#if split && a}{@render cellHead(a, at, tab)}{/if}
             <div class="tslot" class:off={!!tab} class:under={!tab && chat}><Terminal {id} active={id === shownAgent?.id && !chat} /></div>
-            {#if a && chat && (split ? at >= 0 : id === shownAgent?.id)}<div class="cchat"><AgentChat agent={a} onterminal={() => setChat(id, false)} onplan={() => (split ? setSideOf(id, 'plan') : setSide('plan'))} /></div>{/if}
+            {#if a && chat && (split ? at >= 0 : id === shownAgent?.id)}<div class="cchat"><AgentChat agent={a} onterminal={() => setChat(id, false)} onplan={() => (split ? setSideOf(id, 'plan') : setSide('plan'))} onweb={(address) => { askWeb(id, address); if (split) setSideOf(id, 'web'); else setSide('web') }} /></div>{/if}
             {#if split && a && tab}<div class="cside">{#key a.id}<AgentSide agent={a} bind:tab={() => tab, (tb) => setSideOf(a.id, tb)} />{/key}</div>{/if}
             {#if split && a && !chat && (a.context || a.usage)}<footer class="ctxbar"><ContextDetail agent={a} /><span class="ctxgrow"></span>{#if a.usage}<AgentUsageChip usage={a.usage} provider={a.provider} />{/if}</footer>{/if}
           </div>

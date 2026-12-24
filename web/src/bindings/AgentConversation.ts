@@ -3,6 +3,7 @@ import type { BackgroundTask } from "./BackgroundTask";
 import type { ConversationTurn } from "./ConversationTurn";
 import type { LiveStatus } from "./LiveStatus";
 import type { PlanStep } from "./PlanStep";
+import type { Published } from "./Published";
 
 export type AgentConversation = { 
 /**
@@ -34,6 +35,10 @@ live?: LiveStatus,
  * The model of its last reply (Claude Code) or turn (Codex's `turn_context`), as the CLI names it.
  */
 model?: string, 
+/**
+ * What it published to claude.ai (artifacts, Claude Docs), oldest first.
+ */
+published?: Array<Published>, 
 /**
  * The turns left out of `turns` because the reader holds them unchanged (it gave their
  * `sig`), by number: with those sent, every turn read, in the order of their numbers.
