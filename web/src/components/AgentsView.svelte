@@ -10,6 +10,7 @@
   import { askWeb } from '../web-requests.svelte'
   import ActionMenu from './ActionMenu.svelte'
   import AgentSide from './AgentSide.svelte'
+  import { elsewhere } from '../places'
   import AgentChat from './AgentChat.svelte'
   import AgentLabels from './AgentLabels.svelte'
   import KindBadge from './KindBadge.svelte'
@@ -52,7 +53,7 @@
   import { agentEntry, desktopEntry, FAVORITES, groupEntries, groupLabel, GROUP_BY, shortOf, SORTS, tagsOf, taskOf, TASK_ICON, where, type Entry, type Filter, type GroupBy, type SortBy } from '../agents-list'
   import { t, tn, tc } from '../i18n.svelte'
   import { projectsOf, type Project } from '../projects'
-  import { implement, newAgentIn, nextOf, reopenLeft } from '../project-actions'
+  import { implement, newAgentIn, nextOf, reopenLeft, takeDesktop } from '../project-actions'
   import { namedByQuickAction, quickActionsHere, runQuickAction } from '../quick-actions'
   import RoutineReview from './RoutineReview.svelte'
   import OverlapChip from './OverlapChip.svelte'
@@ -116,6 +117,8 @@
   let launcher: ReturnType<typeof AgentLauncher> | undefined = $state()
   /** An action on the shown agent failed. */
   let error = $state('')
+  /** A Desktop session being taken on. */
+  let taking = $state(false)
   /** The configured repositories, in their order: the groups by repository. */
   const repos = $derived((live.snapshot?.repositories ?? []).map((r) => r.name))
   /** An agent's overlaps with the other agents and worktrees: its chip. */
@@ -593,14 +596,21 @@
               {#if e.kind === 'agent' && e.a.worktree_gone}<span class="pill warn" title={t('Its worktree {path} was removed', { path: e.a.worktree_gone.path })}>{t('worktree removed')}</span>{/if}
               {#if e.kind === 'agent' && e.a.model}<span class="pill model" title={t('The model answering: {model}', { model: e.a.model })}>{modelName(e.a.model)}</span>{/if}
               <span class="br">{where(e)}</span>
+              {#if e.kind === 'agent'}{@render worksIn(e.a)}{/if}
               {#if e.kind === 'agent'}{#each agentPorts(e.a.id) as { port, server } (port)}<span class="pill port" title={t('Listens on :{port} · {server} · open it from its header', { port, server: serverTitle(server) })}>:{port}</span>{/each}{/if}
-              {#if e.kind === 'agent' && (e.a.context || e.a.usage)}<span class="use">{#if e.a.context}<ContextGauge context={e.a.context} compact />{/if}{#if e.a.usage}<AgentUsageChip usage={e.a.usage} provider={e.a.provider} compact />{/if}</span>{/if}
+              {#if e.kind === 'agent' && (e.a.context || e.a.usage)}<span class="use">{#if e.a.context}<ContextGauge context={e.a.context} agent={e.a} compact />{/if}{#if e.a.usage}<AgentUsageChip usage={e.a.usage} provider={e.a.provider} compact />{/if}</span>{/if}
             </span>
           </button>
         {/each}
         {#if finished && !fold && g.items.length > FINISHED_SHOWN}
           <button class="more" onclick={() => (allFinished = !allFinished)}>{allFinished ? t('Show less') : t('Show {n} more', { n: g.items.length - FINISHED_SHOWN })}</button>
         {/if}
+{/snippet}
+
+<!-- Where its tools work now, when out of its own folder (`places.ts`). -->
+{#snippet worksIn(a: Agent)}
+  {@const p = elsewhere(a)}
+  {#if p}<span class="pill wt" title={t('It works in {path} now{branch}: its Files and Diff can show it', { path: tildePath(p.path), branch: p.branch ? ` (${p.branch})` : '' })}>→ {p.repo}{p.branch ? ` · ${p.branch}` : ''}</span>{/if}
 {/snippet}
 
 {#snippet plus(repo: string)}
@@ -752,8 +762,14 @@
       </header>
       <div class="deskpane">
         <div class="deskcard">
-          <div class="hd"><span class="ic"><Icon name="external" /></span><div><b>{t('This session runs in Claude Desktop')}</b><p>{t('Prism reads its status from disk, never its conversation.')}</p></div></div>
+          <div class="hd"><span class="ic"><Icon name="external" /></span><div><b>{t('This session runs in Claude Desktop')}</b><p>{t('Prism reads its status from disk, and its conversation only to resume it here.')}</p></div></div>
           {#if c.needs_action}<div class="ask">? {c.needs_action}</div>{/if}
+          {#if error}<p class="err">{error}</p>{/if}
+          {#if agentsAvailable()}
+            {@const busy = c.status === 'running' || c.status === 'waiting_tool'}
+            <button class="btn primary take" onclick={() => { taking = true; void act(() => takeDesktop(c.id)).finally(() => (taking = false)) }} disabled={taking || busy} title={busy ? t('Its turn is not over: let Claude Desktop finish it, or stop it there first') : t('A Prism agent in the same folder, on a copy of its conversation')}><Icon name="claude" />{t('Resume in Prism')}</button>
+            <p>{busy ? t('Its turn is not over: let Claude Desktop finish it, or stop it there first') : t('In the same folder, on a copy of its conversation: the session stays as it is in Desktop, and the two go on apart.')}</p>
+          {/if}
           {#if desktopUrl(c.id)}<a class="open" href={desktopUrl(c.id)}>{t('Open in Claude Desktop')}</a>{/if}
           <p>{t('Its worktree belongs to Desktop: the Worktrees view removes it once the session is archived.')}</p>
         </div>
@@ -871,6 +887,7 @@
             <span class="path" title="{a.branch ? `${t('Branch {branch}', { branch: a.branch })} · ` : ''}{tildePath(a.worktree ?? a.cwd)}">{a.branch ?? tildePath(a.worktree ?? a.cwd)}</span>
             {#if a.worktree}<span class="pill wt" title={t('Worktree of this agent: {path}', { path: tildePath(a.worktree) })}>{t('worktree')}</span>{/if}
             {#if a.worktree_gone}<span class="pill warn" title={t('Its worktree {path} was removed', { path: tildePath(a.worktree_gone.path) })}>{t('worktree removed')}</span>{/if}
+            {@render worksIn(a)}
             {@render ports(a)}
             <span class="grow"></span>
             {#if a.category}<KindBadge name={a.category} />{/if}
@@ -896,6 +913,7 @@
           {#if a.worktree_gone}<span class="pill warn" title={t('Its worktree {path} was removed', { path: tildePath(a.worktree_gone.path) })}>{t('worktree removed')}</span>{/if}
           {#each a.adopted ?? [] as p (p)}<span class="pill wt" title={t('{path}: created by a command of this agent (a skill)', { path: tildePath(p) })}>+ {baseName(p)}</span>{/each}
           {#each a.also ?? [] as p (p)}<span class="pill wt also" title={t('{path}: its worktree in this repository too, same branch (--add-dir)', { path: tildePath(p) })}>+ {agentRepo({ cwd: p, worktree: p }, live.snapshot) ?? baseName(p)}</span>{/each}
+          {@render worksIn(a)}
           {@render ports(a)}
           <span class="grow"></span>
           <label class="chip" style:--k={a.category ? kindColor(a.category) : null} title={t('Kind: what it does (guessed from its command at launch)')}>
@@ -957,7 +975,7 @@
             ondrop={(ev) => { const dragged = ev.dataTransfer?.getData(PANE_DRAG); if (split && dragged) { ev.preventDefault(); grid.placeInto(at, dragged) } }}>
             {#if split && a}{@render cellHead(a, at, tab)}{/if}
             <div class="tslot" class:off={!!tab} class:under={!tab && chat}><Terminal {id} active={id === shownAgent?.id && !chat} /></div>
-            {#if a && chat && (split ? at >= 0 : id === shownAgent?.id)}<div class="cchat"><AgentChat agent={a} onterminal={() => setChat(id, false)} onplan={() => (split ? setSideOf(id, 'plan') : setSide('plan'))} onweb={(address) => { askWeb(id, address); if (split) setSideOf(id, 'web'); else setSide('web') }} /></div>{/if}
+            {#if a && chat && (split ? at >= 0 : id === shownAgent?.id)}<div class="cchat"><AgentChat agent={a} onterminal={() => setChat(id, false)} onplan={() => (split ? setSideOf(id, 'plan') : setSide('plan'))} onweb={(address) => { askWeb(id, address); if (split) setSideOf(id, 'web'); else setSide('web') }} onfiles={() => (split ? setSideOf(id, 'files') : setSide('files'))} /></div>{/if}
             {#if split && a && tab}<div class="cside">{#key a.id}<AgentSide agent={a} bind:tab={() => tab, (tb) => setSideOf(a.id, tb)} />{/key}</div>{/if}
             {#if split && a && !chat && (a.context || a.usage)}<footer class="ctxbar"><ContextDetail agent={a} /><span class="ctxgrow"></span>{#if a.usage}<AgentUsageChip usage={a.usage} provider={a.provider} />{/if}</footer>{/if}
           </div>
@@ -1136,6 +1154,7 @@
   .deskcard .ic { display: inline-flex; padding: 7px; border-radius: var(--r8); background: color-mix(in srgb, var(--src-claude) 18%, transparent); color: var(--src-claude); }
   .deskcard p { margin: 0; color: var(--text-muted); font-size: var(--fs-meta); }
   .deskcard .ask { padding: 8px 10px; border-radius: var(--r8); background: var(--warn-bg); color: var(--warn); }
+  .deskcard .take { align-self: flex-start; }
   .deskcard .open { align-self: flex-start; padding: 4px 12px; border-radius: var(--r6); background: var(--src-claude); color: #fff; text-decoration: none; font-weight: 500; }
 
   .row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }

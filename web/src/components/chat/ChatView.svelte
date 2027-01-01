@@ -7,7 +7,10 @@
 <script lang="ts">
   import { holdEscape } from '../../layers.svelte'
   import { mrScopeOf } from '../../linkify'
-  import { untrack } from 'svelte'
+  import { fileMention, fileNamed, forgetFiles, openNamed, recheckFiles, setFilesHost } from '../../chat-files.svelte'
+  import FileName from './FileName.svelte'
+  import { lastRead, markOf, newFrom, noteRead, type ReadMark } from '../../chat-read'
+  import { tick, untrack } from 'svelte'
   import { pollsShown } from '../../polls.svelte'
   import { clock } from '../../clock.svelte'
   import Icon from '../Icon.svelte'
@@ -20,7 +23,7 @@
   import type { IconName } from '../../icons'
   import { span } from '../../time'
   import type { Agent } from '../../types'
-  import { base, fromPrism, lastPlanCall, matches, promptImages, proposalCard, publishedCards, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
+  import { base, fromPrism, lastPlanCall, matches, promptImages, pushedOut, proposalCard, publishedCards, segments, shownEdit, silentReply, summarize, sumSteps } from './turns'
   import { copy } from '../../toast.svelte'
   import { linkOnly, openLink } from '../../links'
   import { invoke } from '../../bridge'
@@ -70,7 +73,7 @@
    * Its plans (plan mode) as cards, commented on passage by passage and answered here (PlanCard);
    * its long answers commented on too (`[agents] comment_answers`, CommentedAnswer).
    */
-  let { id, agent, working, acts, typing, passkey = false, tail = [], wide = false, pending = null, onlanded, onterminal, onplan, onweb }: {
+  let { id, agent, working, acts, typing, passkey = false, tail = [], wide = false, away = false, pending = null, onlanded, onterminal, onplan, onweb, onfiles }: {
     id: string
     /** Its chain, as a chip of the rail. */
     agent?: Agent
@@ -85,6 +88,8 @@
     tail?: string[]
     /** On the computer: a reading width, in a wide pane. */
     wide?: boolean
+    /** On a phone: another of its tabs shows, this one kept under it (hidden), read where you left it once back. */
+    away?: boolean
     /** Words just sent, shown at once until its transcript has them (`onlanded`). */
     pending?: string | null
     onlanded?: () => void
@@ -93,9 +98,35 @@
     onplan?: () => void
     /** Shows a page of its folder or scratchpad in its Web tab (an artifact it published). */
     onweb?: (address: string) => void
+    /** Shows its Files tab: the files it names are links that open there. */
+    onfiles?: () => void
   } = $props()
   /** The repositories it works in, whose MRs its `!12` name. */
   const mrScope = $derived(mrScopeOf(id, shared.snapshot))
+
+  /** The files it names are links; looked for again after each turn, and where it goes to work. */
+  const openFiles = () => {
+    leave()
+    onfiles?.()
+  }
+  setFilesHost(() => (onfiles ? { id, open: openFiles } : null))
+  const here = $derived((agent?.places ?? []).filter((p) => p.active || p.known).map((p) => `${p.path}${p.active ? '*' : ''}`).join('\n'))
+  $effect(() => {
+    const agentId = id
+    return () => void forgetFiles(agentId)
+  })
+  $effect(() => {
+    void here
+    untrack(() => recheckFiles(id, true))
+  })
+  $effect(() => {
+    if (!working) untrack(() => recheckFiles(id))
+  })
+  /** The file a read or an edit names, once found. */
+  const fileOf = (t: ConversationTool) => {
+    const m = onfiles && (t.kind === 'read' || t.kind === 'write') && t.what ? fileMention(t.what) : null
+    return m && fileNamed(id, m.name)
+  }
 
   const PAGE = 30
   /** All its turns (the backend's limit too): Prism reads its transcript further back for them. */
@@ -130,6 +161,11 @@
     const asked = turns
     const whole = resync
     resync = false
+    /** The first read since you are back: new turns wait under where you were. */
+    const back = staying && !away
+    const first = opening
+    const clean = !newAt
+    const lastWas = convo?.turns.at(-1)?.at
     try {
       const held = whole ? [] : (convo?.turns ?? [])
       const next = await agentConversation(id, asked, held.flatMap((t) => (t.sig ? [t.sig] : [])))
@@ -145,11 +181,22 @@
           resync = true
           return
         }
-        convo = next ? { ...next, turns: [...next.turns, ...(kept as typeof held)].sort((a, b) => a.n - b.n), kept: undefined } : next
+        const read = [...(next?.turns ?? []), ...(kept as typeof held)].sort((a, b) => a.n - b.n)
+        // Scrolled up, the turns new ones push out of the page read stay: what you read would move.
+        const pushed = atBottom ? [] : pushedOut(held, read)
+        if (pushed.length) turns = Math.min(ALL, turns + read[0].n - pushed[0].n)
+        convo = next ? { ...next, turns: [...pushed, ...read], kept: undefined } : next
         // At the bottom, it stays there; the top still in sight (a short conversation), earlier turns follow.
         if (atBottom && anchor === null) requestAnimationFrame(() => (toBottom(), pane && pane.scrollTop < NEAR_TOP && earlier()))
       }
       if (anchor !== null && asked === turns) requestAnimationFrame(landed)
+      if (back) requestAnimationFrame(settle)
+      if (shown() && convo) {
+        opening = false
+        // Watched as it comes, nothing is new; nor once a turn starts under your eyes.
+        if (noted() && !first && (clean || convo.turns.at(-1)?.at !== lastWas)) readTo = lastRead(id)
+        requestAnimationFrame(lineSeen)
+      }
     } catch (e) {
       error = String(e)
       older = false
@@ -163,7 +210,71 @@
   // Read again every second while it works or words wait to show, every 3 s otherwise; at once
   // when either changes.
   const fast = $derived(working || !!pending)
-  const shown = pollsShown()
+  const polls = pollsShown()
+  /** It has a place on screen: none under a panel over it (a narrow window), another tab. */
+  let laid = $state(true)
+  const shown = () => !away && laid && polls()
+  /**
+   * What came since you last read it (chat-read.ts): under a « New » line, from where its end was
+   * last in sight. It stays as you read, until you come back once at the end or a turn starts as
+   * you watch.
+   */
+  let readTo = $state.raw<ReadMark | null>(null)
+  /** No read yet since it shows. */
+  let opening = true
+  /** When it was last hidden: for an instant (drawn again, a pane resized), it was not left. */
+  let hiddenAt = 0
+  const AWAY_MS = 1000
+  const newAt = $derived(convo ? newFrom(convo.turns, readTo, (turn, entries) => !unsaid(turn) && told(entries).some((e) => e.type !== 'reminder')) : null)
+  $effect(() => {
+    void id
+    if (!shown()) return
+    untrack(() => {
+      restore()
+      if (Date.now() - hiddenAt < AWAY_MS) return
+      opening = true
+      // Left while still reading what is new (a file it names, opened): the line stays.
+      if (atBottom || leftAtEnd || !newAt) void moveLine(lastRead(id))
+    })
+    return () => (hiddenAt = Date.now())
+  })
+  /** Its end in sight: read until there. */
+  function noted(): boolean {
+    const mark = atBottom && shown() && convo ? markOf(convo.turns) : null
+    if (mark) noteRead(id, mark)
+    return !!mark
+  }
+  const newLineEl = () => pane?.querySelector<HTMLElement>('.newline') ?? null
+  /** The line elsewhere, or gone: above what you read, that does not move. */
+  async function moveLine(to: ReadMark | null) {
+    const line = newLineEl()
+    const after = line && pane && line.getBoundingClientRect().bottom <= pane.getBoundingClientRect().top ? line.nextElementSibling : null
+    const was = after?.getBoundingClientRect().top ?? 0
+    readTo = to
+    lineMet = false
+    await tick()
+    if (after?.isConnected && pane && laidOut()) {
+      pane.scrollTop += after.getBoundingClientRect().top - was
+      top = pane.scrollTop
+    }
+  }
+  /** The line is above what shows, not met yet: a button goes there. */
+  let lineAbove = $state(false)
+  let lineMet = false
+  let meeting: ReturnType<typeof setTimeout> | undefined
+  function lineIs(): 'above' | 'shown' | 'below' | null {
+    const line = newLineEl()?.getBoundingClientRect()
+    if (!line || !pane || !laidOut()) return null
+    const view = pane.getBoundingClientRect()
+    return line.bottom <= view.top ? 'above' : line.top < view.bottom ? 'shown' : 'below'
+  }
+  function lineSeen() {
+    const where = lineIs()
+    lineAbove = where === 'above' && !lineMet
+    clearTimeout(meeting)
+    // Met once it stays in sight, not as the scroll goes by.
+    if (where === 'shown') meeting = setTimeout(() => lineIs() === 'shown' && (lineMet = true), 400)
+  }
   $effect(() => {
     void id
     void turns
@@ -395,17 +506,61 @@
   const REMINDER_LINES = 6
   const LIVE_SHOWN = 3
 
-  const toBottom = () => pane && (pane.scrollTop = pane.scrollHeight)
+  function toBottom() {
+    if (!pane || !laidOut()) return
+    pane.scrollTop = pane.scrollHeight
+    // Said at once: content drawn meanwhile may have scrolled it, its event read as yours.
+    staying = leftAtEnd = false
+    atBottom = true
+  }
   // The terminal's lines under it come and go: at the bottom, it stays there.
   $effect(() => {
     if (!pane) return
-    const seen = new ResizeObserver(() => atBottom && toBottom())
+    const seen = new ResizeObserver(() => {
+      if (!laidOut()) hidden = true
+      // Shown again: before it is painted.
+      else if (atBottom || hidden) restore()
+      laid = laidOut()
+    })
     seen.observe(pane)
     return () => seen.disconnect()
   })
+  /** Where it was scrolled to, last seen. */
+  let top = 0
+  /** Hidden since, its scroll lost: put back once. */
+  let hidden = false
+  function restore() {
+    if (!pane || !laidOut()) return
+    hidden = false
+    if (atBottom) toBottom()
+    else pane.scrollTop = anchor !== null ? pane.scrollHeight - anchor : top
+  }
+  /**
+   * Left by a file it names, on a phone: back where you were, even from the bottom, what it said
+   * meanwhile under it. Until the first read once back.
+   */
+  let staying = false
+  /** Left so from its end. */
+  let leftAtEnd = false
+  const laidOut = () => !!pane && pane.clientHeight > 0
+  function leave() {
+    if (wide || !pane || !laidOut()) return
+    top = pane.scrollTop
+    staying = true
+    leftAtEnd = atBottom
+    atBottom = false
+  }
+  function settle() {
+    if (!laidOut()) return
+    staying = leftAtEnd = false
+    onscroll()
+  }
   function onscroll() {
-    if (!pane) return
-    atBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40
+    if (!pane || !laidOut()) return
+    top = pane.scrollTop
+    atBottom = !staying && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40
+    noted()
+    lineSeen()
     if (pane.scrollTop < NEAR_TOP) earlier()
   }
   /**
@@ -418,12 +573,14 @@
   let anchor: number | null = null
   const more = $derived(!!convo && (convo.total > convo.turns.length || convo.partial) && turns < ALL)
   function earlier() {
-    if (older || !more || !pane) return
+    if (older || !more || !pane || !laidOut()) return
     older = true
     anchor = pane.scrollHeight - pane.scrollTop
     turns = Math.min(ALL, turns + PAGE)
   }
   function landed() {
+    // Hidden meanwhile: once back.
+    if (!laidOut()) return
     if (pane && anchor !== null) pane.scrollTop = pane.scrollHeight - anchor
     anchor = null
     older = false
@@ -454,6 +611,8 @@
   const ICONS: Record<ConversationTool['kind'], IconName> = { read: 'files', write: 'edit', command: 'terminal', web: 'web', agent: 'group', other: 'code' }
   const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
   const toggle = (key: string) => (open[key] = !open[key])
+  /** Which of the runs starting at `starts` holds the `at`th entry (-1: none). */
+  const holding = (starts: number[], at: number | null) => (at === null ? -1 : starts.findLastIndex((s) => s <= at))
   /** A call's detail is open: as you left it, else an edit's diff (as Claude Desktop shows it). */
   const isOpen = (key: string, t: ConversationTool) => open[key] ?? shownEdit({ type: 'tool', ...t })
   const toggleCall = (key: string, t: ConversationTool) => (open[key] = !isOpen(key, t))
@@ -512,6 +671,7 @@
 
 
 <!-- Your prompt as a bubble, the images it attaches shown in it. -->
+{#snippet newLine()}<div class="newline" role="separator" aria-label={tr('New since you last read it')}>{tr('New')}</div>{/snippet}
 {#snippet prompt(cls: string, text: string, pasted?: PastedImages)}
   {@const p = bubble(text, pasted)}
   {#if cls === 'me' && p.text.trim()}
@@ -545,7 +705,7 @@
       <span class="st ok"><Icon name="check" /></span>
     </button>
     {#if open[row.key]}
-      <div class="reads">{#each row.tools as t, i (i)}<div><b>{t.tool}</b> {t.what ?? ''}</div>{/each}</div>
+      <div class="reads">{#each row.tools as t, i (i)}{@const f = fileOf(t)}<div><b>{t.tool}</b> {#if f}<FileName host={{ id, open: openFiles }} file={f} text={t.what ?? ''} />{:else}{t.what ?? ''}{/if}</div>{/each}</div>
       {#if remindersMode === 'shown'}{#each remindersOf(row.tools.map((t) => ({ type: 'tool' as const, ...t }))) as r, i (i)}{@render reminder(r, `${row.key}:r${i}`)}{/each}{/if}
     {/if}
   {:else if row.entry.type === 'text'}
@@ -654,6 +814,8 @@
     </div>
   {:else}
     {@const t = row.entry}
+    {@const f = fileOf(t)}
+    <div class="tr" class:named={f} class:joined={t.diff.length > 0 && isOpen(row.key, t)}>
     <button class="tool" class:failed={t.state === 'failed'} class:edit={t.diff.length > 0} class:opened={detailed(t) && isOpen(row.key, t)} onclick={() => detailed(t) && toggleCall(row.key, t)} aria-expanded={detailed(t) ? isOpen(row.key, t) : undefined}>
       <Icon name={ICONS[t.kind]} /><b>{t.tool}</b><span class="what" class:path={t.kind === 'write' || t.kind === 'read'}><bdi>{t.what ?? ''}</bdi></span>
       {#if t.added || t.removed}<span class="n"><i class="add">+{t.added}</i> <i class="del">−{t.removed}</i></span>{/if}
@@ -661,6 +823,8 @@
       {#if t.state === 'running' && t.at}<span class="dur">{since(t.at)}</span>{:else if t.ms !== null && t.ms >= 1000}<span class="dur">{dur(t.ms)}</span>{/if}
       {#if t.state === 'running'}<span class="st run"><span class="dot warn pulse"></span></span>{:else if t.state === 'failed'}<span class="st ko"><Icon name="fail" /></span>{:else}<span class="st ok"><Icon name="check" /></span>{/if}
     </button>
+    {#if f}<button class="go" onclick={() => openNamed({ id, open: openFiles }, f)} title={tr('Open {file} in Files', { file: t.what ?? f.path })} aria-label={tr('Open {file} in Files', { file: t.what ?? f.path })}><Icon name="files" size={12} /></button>{/if}
+    </div>
     {#if t === running && live?.output.length}
       <pre class="out">{live.output.join('\n')}</pre>
     {/if}
@@ -781,6 +945,7 @@
   {/if}
   <!-- On the computer, its text size (`[agents] chat_font_size`, 13.5 the base): the conversation scaled. -->
   <div class="pane" bind:this={pane} {onscroll} style:zoom={wide && chatFontSize() !== 13.5 ? chatFontSize() / 13.5 : undefined}>
+    <div class="tonew">{#if lineAbove}<button onclick={() => newLineEl()?.scrollIntoView({ block: 'start' })} title={tr('To what came since you last read it')}><Icon name="up" size={11} /> {tr('New')}</button>{/if}</div>
     {#if convo === undefined && !error}
       <State kind="loading" lines={4} />
     {:else if convo === null}
@@ -798,15 +963,22 @@
         {@const under = working && turn === convo.turns[convo.turns.length - 1]}
         {@const prism = assistantChat && fromPrism(turn)}
         {#if !(unsaid(turn) && !under)}
+        {@const fresh = newAt?.n === turn.n ? newAt : null}
+        {@const freshAt = fresh && fresh.from !== null ? told(turn.entries.slice(0, fresh.from)).length : null}
+        {#if fresh && freshAt === null}{@render newLine()}{/if}
         <!-- A turn, its header quiet as in Claude Desktop: shown on hover (always on a phone, and while it runs). -->
         <div class="turn" class:under>
         <div class="turnh" id="turn-{turn.n}"><b>#{turn.n}</b> {time(turn.at)}{#if prism}<span class="from">{tr('from Prism')}</span>{/if}<span class="ln"></span>{#if under}<span>{tr('under way')}</span>{:else if took(turn)}<span>{took(turn)}</span>{/if}</div>
         {#if turn.prompt}{@render prompt('me', turn.prompt, turn.pasted)}{/if}
         {#if view === 'summary'}
           <!-- Its words and cards, not its steps nor its edits: what it did, one line (a click: the normal view). -->
-          {#each segments(told(turn.entries), pubOwn) as seg (seg.type === 'steps' ? `s${seg.from}` : `o${seg.at}`)}
-            {#if seg.type === 'one' && !shownEdit(seg.entry)}{@render entryRow({ type: 'entry', entry: seg.entry, key: `${turn.n}:${seg.at}` })}{/if}
+          {@const said = segments(told(turn.entries), pubOwn).filter((s) => s.type === 'one' && !shownEdit(s.entry))}
+          {@const newSaid = freshAt === null ? -1 : said.findIndex((s) => s.type === 'one' && s.at >= freshAt)}
+          {#each said as seg, i (seg.type === 'one' ? seg.at : -1)}
+            {#if i === newSaid}{@render newLine()}{/if}
+            {#if seg.type === 'one'}{@render entryRow({ type: 'entry', entry: seg.entry, key: `${turn.n}:${seg.at}` })}{/if}
           {/each}
+          {#if freshAt !== null && newSaid < 0}{@render newLine()}{/if}
           {@const did = under ? null : didLine(turn)}
           {#if did}
             <button class="did" onclick={() => (chosenViews[id] = 'normal')} title={tr('Show its steps (the normal view)')}>
@@ -816,10 +988,14 @@
             </button>
           {/if}
         {:else if !fold}
-          {#each rows(turn.n, told(turn.entries)) as row (row.key)}{@render entryRow(row)}{/each}
+          {@const all = rows(turn.n, told(turn.entries))}
+          {@const newRow = holding(all.map((r) => Number(r.key.split(':')[1])), freshAt)}
+          {#each all as row, i (row.key)}{#if i === newRow}{@render newLine()}{/if}{@render entryRow(row)}{/each}
         {:else}
           {@const segs = segments(told(turn.entries), pubOwn)}
+          {@const newSeg = holding(segs.map((s) => (s.type === 'steps' ? s.from : s.at)), freshAt)}
           {#each segs as seg, si (seg.type === 'steps' ? `s${seg.from}` : `o${seg.at}`)}
+            {#if si === newSeg}{@render newLine()}{/if}
             {#if seg.type === 'one'}
               {@render entryRow({ type: 'entry', entry: seg.entry, key: `${turn.n}:${seg.at}` })}
             {:else}
@@ -944,8 +1120,15 @@
   .tool.failed { border-color: color-mix(in srgb, var(--ko) 45%, var(--border)); }
   .reads { margin: -4px 0 0 30px; font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--text-muted); overflow-wrap: anywhere; }
   .reads b { color: var(--text); font-weight: 600; font-family: var(--sans); }
+  /* A call on a file: its row, and at its end the file in Files. */
+  .tr { position: relative; }
+  .tr.named .tool { padding-right: 34px; }
+  .go { position: absolute; top: 0; right: 4px; bottom: 0; display: inline-flex; align-items: center; margin: auto 0; height: 24px; padding: 0 6px; border: 0; border-radius: var(--r6); background: none; color: var(--text-muted); cursor: pointer; }
+  .go:hover { color: var(--accent); background: var(--surface-muted); }
+  :global(html.remote) .tr.named .tool { padding-right: 44px; }
+  :global(html.remote) .go { height: 32px; padding: 0 11px; }
   .tool.opened.edit { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-  .tool.opened.edit + .diff { margin-top: -9px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+  .tr.joined + .diff { margin-top: -9px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
   .diff .all { display: block; width: 100%; padding: 3px 10px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
   .diff .all:hover { color: var(--accent); }
   .said-box { position: relative; }
@@ -1052,6 +1235,11 @@
   .turn > :global(*) { flex-shrink: 0; }
   .wide .turn:not(.under) > .turnh { opacity: 0; transition: opacity 0.15s; }
   .wide .turn:not(.under):is(:hover, :focus-within) > .turnh, .wide .turn > .turnh:target { opacity: 1; }
+  .newline { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: var(--fs-meta); font-weight: 600; color: var(--accent); scroll-margin-top: 8px; }
+  .newline::before, .newline::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--accent) 55%, transparent); }
+  /* Over the conversation, taking no room of it (the pane's gap given back). */
+  .tonew { position: sticky; top: 0; z-index: 2; height: 0; margin-bottom: -8px; display: flex; justify-content: center; align-items: flex-start; }
+  .tonew button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px; border: 1px solid var(--accent); border-radius: var(--r14); background: var(--surface); color: var(--accent); font: 600 var(--fs-meta) var(--sans); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); cursor: pointer; }
   .turnh { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: var(--fs-meta); color: var(--text-muted); }
   .turnh b { color: var(--text); font-weight: 600; }
   .turnh .from { padding: 0 6px; border-radius: var(--r9); background: var(--surface-muted); font-size: var(--fs-tag); }

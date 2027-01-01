@@ -27,6 +27,8 @@ export interface EditorPrefs {
   wrap: boolean
   fontSize: number
   readOnly: boolean
+  /** Text to read, as on a page: no cursor, so a tap places none and brings no keyboard (a phone, until Edit). */
+  reading?: boolean
 }
 
 const tok = (name: string) => `var(--shiki-token-${name})`
@@ -137,16 +139,20 @@ export async function vimApi() {
   return (await import('@replit/codemirror-vim')).Vim
 }
 
+/** What may be done to its text. Read: the browser's own selection, and nothing that shows a cursor. */
+const access = (prefs: EditorPrefs): Extension => [
+  EditorState.readOnly.of(prefs.readOnly || !!prefs.reading),
+  prefs.reading ? EditorView.editable.of(false) : [drawSelection(), highlightActiveLine(), highlightActiveLineGutter()],
+]
+
 /** Everything but what a compartment carries; `extra`: the pane's own (gutter, keys, listeners). */
 export function baseExtensions(prefs: EditorPrefs, extra: Extension[]): Extension[] {
   return [
     compartments.vim.of(prefs.vim && vimExt ? vimExt : []),
     lineNumbers(),
-    highlightActiveLineGutter(),
     foldGutter({ openText: '▾', closedText: '▸' }),
     highlightSpecialChars(),
     history(),
-    drawSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),
@@ -156,7 +162,6 @@ export function baseExtensions(prefs: EditorPrefs, extra: Extension[]): Extensio
     autocompletion({ activateOnTyping: false }),
     rectangularSelection(),
     crosshairCursor(),
-    highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab]),
@@ -165,7 +170,7 @@ export function baseExtensions(prefs: EditorPrefs, extra: Extension[]): Extensio
     compartments.language.of([]),
     compartments.wrap.of(prefs.wrap ? EditorView.lineWrapping : []),
     compartments.size.of(sizeTheme(prefs.fontSize)),
-    compartments.readOnly.of(EditorState.readOnly.of(prefs.readOnly)),
+    compartments.readOnly.of(access(prefs)),
     compartments.merge.of([]),
     ...extra,
   ]
@@ -177,6 +182,6 @@ export function prefsEffects(prefs: EditorPrefs) {
     compartments.vim.reconfigure(prefs.vim && vimExt ? vimExt : []),
     compartments.wrap.reconfigure(prefs.wrap ? EditorView.lineWrapping : []),
     compartments.size.reconfigure(sizeTheme(prefs.fontSize)),
-    compartments.readOnly.reconfigure(EditorState.readOnly.of(prefs.readOnly)),
+    compartments.readOnly.reconfigure(access(prefs)),
   ]
 }

@@ -172,7 +172,7 @@ export function refOfUrl(url: string, s: Snapshot | null): Ref | null {
  */
 export function withMrs(list: Span[], scope?: MrPlace[] | null): Span[] {
   return list.flatMap((s) => {
-    if (s.code || s.href || s.ticket || s.action || s.image || s.mr !== undefined) return [s]
+    if (s.code || s.href || s.ticket || s.action || s.image || s.file || s.mr !== undefined) return [s]
     const out: Span[] = []
     let at = 0
     for (const r of refsIn(s.text, scope)) {

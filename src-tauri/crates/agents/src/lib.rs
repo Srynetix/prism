@@ -21,11 +21,13 @@ mod gate;
 mod guard;
 pub mod hook;
 mod input;
+mod desktop;
 mod left;
 mod lifecycle;
 pub mod live;
 mod meta;
 mod pty;
+mod places;
 pub mod plan;
 pub mod question;
 mod quick;
@@ -49,7 +51,7 @@ mod workspace;
 pub mod web_import;
 pub use prism_collectors::notion;
 /// The core's side of the agents: their providers, their context and plan use.
-pub use prism_core::agents::{context, provider, usage};
+pub use prism_core::agents::{compaction, context, provider, usage};
 pub mod tmux;
 /// Prefix of the agents' tmux sessions.
 pub use tmux::PREFIX as SESSION_PREFIX;
@@ -640,6 +642,8 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         let u = usages.entry(r.id.clone()).or_default();
         let session = fold.session.as_deref().unwrap_or(&r.id);
         let finds = !r.prepared && r.provider.finds_transcript();
+        // A copy of another session: what that one consumed is not the agent's.
+        u.since = r.forked.as_ref().map(|_| r.created_at);
         locate(fold.transcript.as_deref().map(Path::new), &mut u.located, &mut u.searched, finds, || usage::find_transcript(home, session));
         if let Some(path) = u.located.clone() {
             // Claude Code moved it from session to session (`continued`): every file, each reply
@@ -672,7 +676,7 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
     };
     let needs_action = (state == AgentState::Running).then(|| fold.needs_action.clone()).flatten();
     let worktree = effective_worktree(&r, fold);
-    let adopted = fold.adopted.iter().filter(|p| own_worktree(&r, Path::new(p))).cloned().collect();
+    let adopted: Vec<String> = fold.adopted.iter().filter(|p| own_worktree(&r, Path::new(p))).cloned().collect();
     let gone = worktree.is_none().then(|| lost_worktree(&r, fold)).flatten().map(|path| {
         // The branch it was on: as last seen in it, asked at launch, or as git still says it (its
         // folder deleted, not its worktree).
@@ -685,6 +689,8 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         Some(g) => g.branch.clone(),
         None => git_branch(worktree.as_deref().unwrap_or(&r.cwd)),
     };
+    let also: Vec<String> = r.extra.iter().filter(|p| p.is_dir()).map(|p| p.display().to_string()).collect();
+    let places = places_of(worktree.as_deref().unwrap_or(&r.cwd), branch.as_deref(), adopted.iter().chain(&also), &fold.places);
     let agent = Agent {
         ticket: r.ticket.clone().or_else(|| ticket::find_in_session(&r.title, branch.as_deref())),
         ticket_linked: r.ticket.is_some(),
@@ -693,7 +699,8 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         worktree_note: fold.worktree_note.clone(),
         worktree_gone: gone,
         adopted,
-        also: r.extra.iter().filter(|p| p.is_dir()).map(|p| p.display().to_string()).collect(),
+        also,
+        places,
         id: r.id,
         provider: r.provider,
         account: r.launch.as_ref().and_then(|l| l.account.clone()),
@@ -852,6 +859,33 @@ pub(crate) fn stable_exe(work: &Path, exe: &Path) -> Result<PathBuf> {
     Ok(script)
 }
 
+/// The folders an agent works in (`Agent::places`): `own` first, those linked to it, then those its
+/// tools touch, while they exist. Empty when its own is the only one.
+fn places_of<'a>(own: &Path, branch: Option<&str>, linked: impl Iterator<Item = &'a String>, seen: &'a places::Places) -> Vec<crate::state::AgentPlace> {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    // Its folder may be inside its repository: the repository touched is its own folder still.
+    let top = real(own);
+    let top = places::root(&top).unwrap_or(top);
+    let mut roots = vec![top];
+    let mut others: Vec<PathBuf> = Vec::new();
+    for p in linked.map(String::as_str).chain(seen.listed()).map(Path::new) {
+        let root = real(p);
+        if p.join(".git").exists() && !roots.contains(&root) {
+            roots.push(root);
+            others.push(p.to_path_buf());
+        }
+    }
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let active = seen.active().map(|a| real(Path::new(a))).and_then(|a| roots.iter().position(|r| *r == a)).unwrap_or(0);
+    let name = |p: &Path| vcs::repo_root(p).as_deref().unwrap_or(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let place = |i: usize, p: &Path, branch: Option<String>, known: bool| crate::state::AgentPlace { path: p.display().to_string(), repo: name(p), branch, active: i == active, known, root: (!known).then(|| vcs::repo_root(p).unwrap_or_else(|| p.to_path_buf()).display().to_string()) };
+    std::iter::once(place(0, own, branch.map(String::from), true))
+        .chain(others.iter().enumerate().map(|(i, p)| place(i + 1, p, git_branch(p), prism_base::git::known(p))))
+        .collect()
+}
+
 fn effective_worktree(r: &Record, fold: &Fold) -> Option<PathBuf> {
     fold.worktree.as_ref().map(PathBuf::from).filter(|p| own_worktree(r, p)).or_else(|| r.worktree.clone()).filter(|p| p.is_dir())
 }
@@ -917,6 +951,7 @@ fn as_session(a: &Agent) -> ClaudeSession {
         repo: None,
         transcript: None,
         path: None,
+        cwd: None,
     }
 }
 
@@ -1076,6 +1111,31 @@ mod tests {
 
     use super::*;
 
+    /// Its own folder first, then those its tools touch: none when it stayed home.
+    #[test]
+    fn lists_the_folders_an_agent_works_in() {
+        let base = std::env::temp_dir().join(format!("prism-placed-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        for d in ["own/.git", "own/web", "next/.git", "left/.git"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let base = base.canonicalize().unwrap();
+        std::fs::write(base.join("next/.git/HEAD"), "ref: refs/heads/feat/x\n").unwrap();
+        let path = |d: &str| base.join(d).display().to_string();
+        let mut seen = places::Places::default();
+        let mut call = |d: &str| (0..8).for_each(|t| seen.note(&hook::Line { t, event: "PostToolUse".into(), tool: Some("Bash".into()), at: vec![path(d)], ..Default::default() }));
+        call("own");
+        call("left");
+        call("next");
+        std::fs::remove_dir_all(base.join("left")).unwrap();
+        let none: [String; 0] = [];
+        let got = places_of(&base.join("own/web"), Some("main"), none.iter(), &seen);
+        let brief: Vec<_> = got.iter().map(|p| (p.path.clone(), p.repo.as_str(), p.branch.as_deref(), p.active)).collect();
+        assert_eq!(brief, [(path("own/web"), "web", Some("main"), false), (path("next"), "next", Some("feat/x"), true)]);
+        assert!(got[0].known && !got[1].known, "its own is read; one it went to, once configured");
+        assert!(places_of(&base.join("own"), None, none.iter(), &places::Places::default()).is_empty());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     /// A process started by another descends from it; the other way round, or a stranger, does not.
     #[test]
     fn a_process_descends_from_what_started_it() {
@@ -1157,7 +1217,7 @@ mod tests {
         for d in [repo.join(".claude/worktrees/entered"), planned.clone(), other.clone()] {
             std::fs::create_dir_all(d).unwrap();
         }
-        let r = Record { id: "a".into(), provider: Default::default(), title: "T".into(), cwd: repo.clone(), prompt: None, worktree: Some(planned.clone()), category: None, tags: Vec::new(), ticket: None, mr: None, launch: None, prepared: false, extra: Vec::new(), legs: Vec::new(), resumed: None, branch: None, repo: None, created_at: Utc::now() };
+        let r = Record { id: "a".into(), provider: Default::default(), title: "T".into(), cwd: repo.clone(), prompt: None, worktree: Some(planned.clone()), category: None, tags: Vec::new(), ticket: None, mr: None, launch: None, prepared: false, extra: Vec::new(), legs: Vec::new(), resumed: None, forked: None, branch: None, repo: None, created_at: Utc::now() };
         assert!(own_worktree(&r, &planned));
         assert!(own_worktree(&r, &repo.join(".claude/worktrees/entered")), "one Claude Code made in its folder");
         assert!(!own_worktree(&r, &other), "another agent's");
@@ -1187,6 +1247,7 @@ mod tests {
             extra: Vec::new(),
             legs: Vec::new(),
             resumed: None,
+            forked: None,
             branch: None,
             repo: None,
             created_at: Utc::now(),

@@ -449,7 +449,7 @@ fn context_of(v: &Value) -> Option<crate::context::ContextUse> {
     let size = w.get("context_window_size").and_then(Value::as_u64).filter(|s| *s > 0)?;
     let pct = w.get("used_percentage").and_then(Value::as_f64)?;
     let used = (pct / 100.0 * size as f64).round() as u64;
-    (used > 0).then_some(crate::context::ContextUse { used, size: Some(size) })
+    (used > 0).then_some(crate::context::ContextUse { used, size: Some(size), compaction: None })
 }
 
 /// The text its status line shows: its model, how full its context is, what is used of its 5 h.
@@ -939,7 +939,7 @@ mod tests {
         read_status(&events, agent, &mut StatusSeen::default());
         assert_eq!(std::fs::read_to_string(events.join(format!("{agent}.jsonl"))).unwrap(), log, "not again after a restart");
         assert_eq!(lines[0].event, "Context");
-        assert_eq!(lines[0].context, Some(crate::context::ContextUse { used: 13788, size: Some(1_048_576) }));
+        assert_eq!(lines[0].context, Some(crate::context::ContextUse { used: 13788, size: Some(1_048_576), compaction: None }));
         assert_eq!(lines[0].model.as_deref(), Some("Gemini 4 Neon (High)"));
         assert!(!log.contains("secret"));
         // Not one of Prism's Antigravity CLI agents, or an id that is no id: nothing left.

@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// `place` to read, `listed` among the agent's folders and `known` to Prism.
+fn readable_place(place: &str, listed: bool, known: impl Fn(&std::path::Path) -> bool) -> Result<PathBuf> {
+    ensure!(listed, tr!("{path} is not one of this agent's folders any more", path = place));
+    let dir = PathBuf::from(place);
+    ensure!(known(&dir), tr!("{path} is not a repository Prism knows: add it to read it here", path = place));
+    Ok(dir)
+}
+
 impl Agents {
     /// The folder the agent works in: its worktree, otherwise its launch folder. Its worktree
     /// removed under it, an error saying so: its files, shells and diff are not the repository's.
@@ -11,6 +19,19 @@ impl Agents {
             bail!(tr!("its worktree {path} was removed", path = lost.display()));
         }
         Ok(worktree.unwrap_or(record.cwd))
+    }
+
+    /// The folder its side panel reads: `place`, one of the agent's (`Agent::places`) or a clone or
+    /// worktree Prism follows, or its own. Any other folder is refused, and one Prism does not know
+    /// (`git::known`): the agent chose it.
+    pub fn dir_at(&self, id: &str, place: Option<&str>) -> Result<PathBuf> {
+        let Some(place) = place else { return self.dir(id) };
+        let snap = self.inner.hub.subscribe();
+        let listed = {
+            let s = snap.borrow();
+            s.agents.iter().find(|a| a.id == id).is_some_and(|a| a.places.iter().any(|p| p.path == place) || s.repos.iter().any(|r| r.path == place) || s.worktrees.iter().any(|w| !w.prunable && w.path == place))
+        };
+        readable_place(place, listed, prism_base::git::known)
     }
 
     /// Where a process of the agent can run: `dir`, else its launch folder (its worktree removed).
@@ -83,22 +104,22 @@ impl Agents {
     }
 
     /// The files of the agent's folder, with their git state (`ignored`: those `.gitignore` leaves out too).
-    pub async fn files(&self, id: &str, ignored: bool) -> Result<files::Listing> {
-        files::list(&self.dir(id)?, ignored).await
+    pub async fn files(&self, id: &str, place: Option<&str>, ignored: bool) -> Result<files::Listing> {
+        files::list(&self.dir_at(id, place)?, ignored).await
     }
 
     /// Files of the agent's folder written to `dest` (the computer's save dialog): one as it is,
     /// several or a folder as a zip, as it goes. The name to save it under.
-    pub async fn export(&self, id: &str, paths: Vec<String>, name: String, max: u64, dest: PathBuf) -> Result<String> {
-        let dir = self.dir(id)?;
+    pub async fn export(&self, id: &str, place: Option<&str>, paths: Vec<String>, name: String, max: u64, dest: PathBuf) -> Result<String> {
+        let dir = self.dir_at(id, place)?;
         tokio::task::spawn_blocking(move || files::export(&dir, &paths, &name, max, true, &dest, |p| std::fs::File::create(p))).await?
     }
 
     /// The same made ready for a phone: written to a file of Prism's own, which the remote serves
     /// once, then removes; in its data folder (the owner's only, not a shared /tmp), a new file
     /// never one there already (a link). A folder brings no hidden file (`.env`…) unless named.
-    pub async fn prepare_download(&self, id: &str, paths: Vec<String>, name: String) -> Result<files::Prepared> {
-        let folder = self.dir(id)?;
+    pub async fn prepare_download(&self, id: &str, place: Option<&str>, paths: Vec<String>, name: String) -> Result<files::Prepared> {
+        let folder = self.dir_at(id, place)?;
         let dest = self.download_slot()?;
         let to = dest.clone();
         let name = tokio::task::spawn_blocking(move || files::export(&folder, &paths, &name, files::MAX_DOWNLOAD, false, &to, prism_base::files::create_private)).await??;
@@ -138,8 +159,8 @@ impl Agents {
     }
 
     /// The diff of the agent's folder: against `HEAD`, or (`branch`) against its worktree's base.
-    pub async fn diff(&self, id: &str, branch: bool) -> Result<files::Diff> {
-        let dir = self.dir(id)?;
+    pub async fn diff(&self, id: &str, place: Option<&str>, branch: bool) -> Result<files::Diff> {
+        let dir = self.dir_at(id, place)?;
         let base = if branch { Some(self.base(&dir)?) } else { None };
         files::diff(&dir, base.as_deref()).await
     }
@@ -157,8 +178,8 @@ impl Agents {
     }
 
     /// An image of that diff, as a `data:` URL: its new version, or (`old`) the one it is compared to.
-    pub async fn diff_image(&self, id: &str, path: &str, branch: bool, old: bool) -> Result<String> {
-        let dir = self.dir(id)?;
+    pub async fn diff_image(&self, id: &str, place: Option<&str>, path: &str, branch: bool, old: bool) -> Result<String> {
+        let dir = self.dir_at(id, place)?;
         let base = if branch { Some(self.base(&dir)?) } else { None };
         files::diff_image(&dir, path, base.as_deref(), old).await
     }
@@ -167,34 +188,77 @@ impl Agents {
     fn base(&self, dir: &std::path::Path) -> Result<String> {
         let snap = self.inner.hub.subscribe();
         let path = dir.display().to_string();
-        let wts = &snap.borrow().worktrees;
+        let snap = snap.borrow();
+        let wts = &snap.worktrees;
         let base = wts.iter().find(|w| w.path == path).or_else(|| wts.iter().filter(|w| w.is_main && dir.starts_with(&w.path)).max_by_key(|w| w.path.len()));
-        base.map(|w| w.base.clone()).context(tr("no base branch known for this folder"))
+        // A repository without worktrees of its own here (`[[repos]]` only): its remote's default branch.
+        let repo = || snap.repos.iter().find(|r| vcs::repo_root(dir).as_deref() == std::path::Path::new(&r.path).canonicalize().ok().as_deref()).map(|r| format!("origin/{}", r.base));
+        base.map(|w| w.base.clone()).or_else(repo).context(tr("no base branch known for this folder"))
     }
 
     /// A file of the agent's diff, whole, as it is in its working tree.
-    pub async fn text(&self, id: &str, path: &str) -> Result<String> {
-        files::text(&self.dir(id)?, path).await
+    pub async fn text(&self, id: &str, place: Option<&str>, path: &str) -> Result<String> {
+        files::text(&self.dir_at(id, place)?, path).await
     }
 
     /// A file of the agent's folder, checked to be inside it: to open it in the editor.
-    pub fn file_path(&self, id: &str, path: &str) -> Result<PathBuf> {
-        files::resolve(&self.dir(id)?, path)
+    pub fn file_path(&self, id: &str, place: Option<&str>, path: &str) -> Result<PathBuf> {
+        files::resolve(&self.dir_at(id, place)?, path)
     }
 
     /// A file of the agent's folder for the Files preview.
-    pub async fn preview(&self, id: &str, path: &str) -> Result<files::Preview> {
-        files::preview(&self.dir(id)?, path).await
+    pub async fn preview(&self, id: &str, place: Option<&str>, path: &str) -> Result<files::Preview> {
+        files::preview(&self.dir_at(id, place)?, path).await
+    }
+
+    /// The files its Chat names (`files::named`): where it works now first, then its own folder, the
+    /// others it works in; one named whole, in any clone or worktree Prism follows too. Each folder
+    /// is one its side panel reads (`dir_at`).
+    pub async fn named(&self, id: &str, names: Vec<String>, seen: &[String]) -> Result<Vec<Option<files::Named>>> {
+        let home = dirs::home_dir();
+        let names: Vec<String> = names.into_iter().map(|n| match (n.strip_prefix("~/"), &home) {
+            (Some(rest), Some(h)) => h.join(rest).display().to_string(),
+            _ => n,
+        }).collect();
+        let (places, others): (Vec<(String, bool)>, Vec<String>) = {
+            let snap = self.inner.hub.subscribe();
+            let s = snap.borrow();
+            let a = s.agents.iter().find(|a| a.id == id).context(tr("unknown agent"))?;
+            let whole = names.iter().any(|n| std::path::Path::new(n).is_absolute());
+            let others = s.repos.iter().map(|r| &r.path).chain(s.worktrees.iter().filter(|w| !w.prunable).map(|w| &w.path)).filter(|_| whole);
+            (a.places.iter().filter(|p| p.known).map(|p| (p.path.clone(), p.active)).collect(), others.cloned().collect())
+        };
+        let at = |place: &String| Some(files::Folder { dir: self.dir_at(id, Some(place)).ok()?, place: Some(place.clone()) });
+        let own = self.dir(id).ok();
+        // Its own folder by its place too when it was launched under the top of its repository.
+        let other = |p: &&(String, bool)| own.as_deref() != Some(std::path::Path::new(&p.0));
+        let mut folders: Vec<files::Folder> = own.iter().map(|dir| files::Folder { place: None, dir: dir.clone() }).collect();
+        folders.extend(places.iter().filter(other).filter_map(|(p, _)| at(p)));
+        // Where it works now first: its own folder, unless it went elsewhere.
+        if let Some((now, _)) = places.iter().find(|(p, active)| *active && !own.as_ref().is_some_and(|o| o.starts_with(p)))
+            && let Some(i) = folders.iter().position(|f| f.place.as_ref() == Some(now))
+        {
+            folders[..=i].rotate_right(1);
+        }
+        let found = files::named(folders, &names, seen).await;
+        // Named whole, in a folder the agent does not work in.
+        let left: Vec<String> = names.iter().zip(&found).filter(|(n, f)| f.is_none() && std::path::Path::new(n).is_absolute()).map(|(n, _)| n.clone()).collect();
+        if left.is_empty() {
+            return Ok(found);
+        }
+        let more = files::named(others.iter().filter(|p| left.iter().any(|n| std::path::Path::new(n).starts_with(p))).filter_map(at).collect(), &left, &[]).await;
+        let more: std::collections::HashMap<String, files::Named> = left.into_iter().zip(more).filter_map(|(n, f)| Some((n, f?))).collect();
+        Ok(names.iter().zip(found).map(|(n, f)| f.or_else(|| more.get(n).cloned())).collect())
     }
 
     /// Lines of the agent's folder matching the Files tab's search.
-    pub async fn search(&self, id: &str, query: &files::Query) -> Result<files::Found> {
-        files::search(&self.dir(id)?, query).await
+    pub async fn search(&self, id: &str, place: Option<&str>, query: &files::Query) -> Result<files::Found> {
+        files::search(&self.dir_at(id, place)?, query).await
     }
 
     /// The version on disk of files of the agent's folder open in its Files tab.
-    pub fn stamps(&self, id: &str, paths: &[String]) -> Result<Vec<Option<String>>> {
-        let dir = self.dir(id)?;
+    pub fn stamps(&self, id: &str, place: Option<&str>, paths: &[String]) -> Result<Vec<Option<String>>> {
+        let dir = self.dir_at(id, place)?;
         // A page of the Web view by its address too (`@scratchpad/…`, `@imported/…`).
         Ok(paths
             .iter()
@@ -386,5 +450,18 @@ impl Agents {
             bail!(tr!("it is working: its folder is {what} once its turn is over", what = what));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window names the folder to read: one of the agent's, and one Prism knows.
+    #[test]
+    fn reads_only_a_listed_and_known_place() {
+        assert_eq!(readable_place("/w/next", true, |_| true).unwrap(), PathBuf::from("/w/next"));
+        assert!(readable_place("/w/next", false, |_| true).is_err());
+        assert!(readable_place("/w/next", true, |_| false).is_err());
     }
 }

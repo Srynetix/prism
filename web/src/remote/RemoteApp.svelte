@@ -97,6 +97,7 @@
   import { overlapView, closeOverlap } from '../overlap-view.svelte'
   import { changesView, closeChanges } from '../changes-view.svelte'
   import { asideView } from '../asides.svelte'
+  import { phoneFile } from '../files-editor.svelte'
 
   /**
    * Prism on a phone: one view at a time, the bottom tabs chosen in `[remote] tabs`, the others
@@ -323,6 +324,8 @@
    */
   const LAYERS: Record<string, { depth: () => number; back: () => void }> = {
     agent: { depth: () => (agentsView.open && agentsView.selected ? 1 : 0), back: closeAgents },
+    // Its Files on the phone: the file shown, back to the list.
+    file: { depth: () => (agentsView.open && agentsView.selected && phoneFile.back ? 1 : 0), back: () => phoneFile.back?.() },
     shell: { depth: () => (shellView.key ? 1 : 0), back: closeShellView },
     mr: { depth: () => (mrView.ref ? 1 : 0), back: closeMr },
     ticket: { depth: () => (ticketView.id ? 1 + ticketView.trail.length : 0), back: () => (ticketView.trail.length ? backTicket() : closeTicket()) },

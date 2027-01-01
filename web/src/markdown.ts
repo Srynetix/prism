@@ -10,6 +10,7 @@
  * nested or not, whose content is read like the rest.
  */
 
+import type { FileLink } from './chat-files.svelte'
 import type { MrOption } from './linkify'
 import { ticketRegex } from './conventions'
 import { t } from './i18n.svelte'
@@ -28,6 +29,10 @@ export interface Span {
   ticket?: string
   /** `!1957` (`#1957` on GitHub) in an agent's words: the MRs it may name (linkify's `withMrs`), opened on a click. */
   mr?: MrOption[]
+  /** The address of a link that leads nowhere on the web (`src/gauge.ts#L12`): a file, in an agent's words. */
+  rel?: string
+  /** A file an agent names in its Chat (chat-files' `withFiles`), opened in its Files tab on a click. */
+  file?: FileLink
   /** Image (http(s)): displayed inline, `text` is its alt text. */
   image?: string
   /** `image` is a relative path (`images/x.png`): a file shipped with the app, see Markdown's `images`. */
@@ -66,7 +71,7 @@ export function withMentions(spans: Span[], marks: MentionMarks): Span[] {
   const me = marks.me?.toLowerCase()
   const out: Span[] = []
   for (const s of spans) {
-    if (s.code || s.href || s.image || s.emoji || s.action || s.ticket || s.mr !== undefined || s.local) {
+    if (s.code || s.href || s.image || s.emoji || s.action || s.ticket || s.mr !== undefined || s.file || s.local) {
       out.push(s)
       continue
     }
@@ -451,6 +456,16 @@ const uploadPath = (url: string) => (/^\/uploads\/[0-9a-f]{32}\/[^/]+$/.test(url
 /** Image by a relative path (`images/x.png`, `./images/x.png`): a file shipped with the app (Help). */
 const localPath = (url: string) => (/^(\.\/)?[\w-]+(\/[\w.-]+)*\.(png|jpe?g|gif|svg|webp)$/i.test(url) ? url.replace(/^\.\//, '') : undefined)
 
+/** A link's address with no scheme, nor within the page: a path, unescaped (`docs/My%20plan.md`). */
+function relPath(url: string): string | undefined {
+  if (!url || /^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(url)) return undefined
+  try {
+    return decodeURI(url)
+  } catch {
+    return url
+  }
+}
+
 /** Id of a heading, from its text: `Reviewing an MR` → `reviewing-an-mr`. */
 export const slug = (spans: Span[]) =>
   spans
@@ -479,7 +494,7 @@ export function inline(text: string, style: Omit<Span, 'text'> = {}): Span[] {
     } else if (label !== undefined) {
       const link = safeHref(href) ?? uploadPath(href)
       const act = /^prism:([\w-]+(?:\/[\w-]+)?)$/.exec(href)?.[1]
-      out.push(...inline(label, link ? { ...style, href: link } : act ? { ...style, action: act } : style))
+      out.push(...inline(label, link ? { ...style, href: link } : act ? { ...style, action: act } : relPath(href) ? { ...style, rel: relPath(href) } : style))
     } else if (bold1 ?? bold2) out.push(...inline((bold1 ?? bold2)!, { ...style, bold: true }))
     else if (strike !== undefined) out.push(...inline(strike, { ...style, strike: true }))
     else if (it1 ?? it2) out.push(...inline((it1 ?? it2)!, { ...style, italic: true }))

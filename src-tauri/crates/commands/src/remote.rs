@@ -147,7 +147,7 @@ fn secret_file(state: &AppState, command: &str, a: &Value) -> bool {
         return true;
     }
     let id = a.get("id").and_then(Value::as_str).unwrap_or_default();
-    let Ok(dir) = state.agents.dir(id) else { return true };
+    let Ok(dir) = state.agents.dir_at(id, a.get("place").and_then(Value::as_str)) else { return true };
     // `agent_file_text`'s path is from the repository's top (the diff's), the others' from the folder.
     let magic = if command == "agent_file_text" { "top,literal" } else { "literal" };
     let specs: Vec<String> = hidden.iter().map(|p| format!(":({magic}){p}")).collect();

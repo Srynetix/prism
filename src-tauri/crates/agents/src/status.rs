@@ -39,6 +39,8 @@ pub struct Fold {
     pub worktree_note: Option<String>,
     /// Worktrees created by a command of the agent (a skill): linked to it, never removed by it.
     pub adopted: Vec<String>,
+    /// The repositories and worktrees its tools touch: shown and read, never its own folder.
+    pub places: crate::places::Places,
     /// Turn finished, but background tasks will relaunch it (`Background`, or a subagent's
     /// permission): it is not up to me to answer.
     pub background: bool,
@@ -119,7 +121,7 @@ const LONGEST_STRETCH_MS: i64 = 3 * 3_600_000;
 
 impl Default for Fold {
     fn default() -> Self {
-        Self { status: SessionStatus::Idle, needs_action: None, last_activity: None, turn_at: None, worktree: None, worktree_note: None, adopted: Vec::new(), background: false, session: None, context: None, model: None, failing: None, transcript: None, planned: false, waiting: None, replied: false, active_ms: 0, working_since: None, now: 0, failure: None, offset: 0, partial: Vec::new() }
+        Self { status: SessionStatus::Idle, needs_action: None, last_activity: None, turn_at: None, worktree: None, worktree_note: None, adopted: Vec::new(), places: Default::default(), background: false, session: None, context: None, model: None, failing: None, transcript: None, planned: false, waiting: None, replied: false, active_ms: 0, working_since: None, now: 0, failure: None, offset: 0, partial: Vec::new() }
     }
 }
 
@@ -206,6 +208,7 @@ impl Fold {
         }) {
             self.transcript = Some(t.clone());
         }
+        self.places.note(l);
         if !l.sub && l.tool.as_deref() == Some("ExitPlanMode") {
             self.planned = true;
         }
@@ -502,14 +505,14 @@ mod tests {
     fn follows_the_context_window() {
         use crate::context::ContextUse;
         let mut f = Fold::default();
-        let full = ContextUse { used: 150_000, size: Some(200_000) };
+        let full = ContextUse { used: 150_000, size: Some(200_000), compaction: None };
         f.apply(&Line { context: Some(full), ..line("PostToolUse") });
         f.apply(&line("Notification"));
         assert_eq!(f.context, Some(full), "a line without a size keeps the last one");
         f.apply(&Line { reason: Some("compact".into()), ..line("SessionStart") });
         assert_eq!(f.context, None);
         // Command Code: its mod's figures, without the window, then its compaction.
-        f.apply(&Line { context: Some(ContextUse { used: 67_000, size: None }), model: Some("meta/muse".into()), ..line("Context") });
+        f.apply(&Line { context: Some(ContextUse { used: 67_000, size: None, compaction: None }), model: Some("meta/muse".into()), ..line("Context") });
         assert_eq!((f.context.map(|c| c.used), f.model.as_deref()), (Some(67_000), Some("meta/muse")));
         f.apply(&line("Compacted"));
         assert_eq!(f.context, None);

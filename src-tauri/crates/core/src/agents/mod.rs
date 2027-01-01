@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod compaction;
 pub mod context;
 pub mod models;
 pub mod provider;

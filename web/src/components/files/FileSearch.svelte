@@ -3,7 +3,8 @@
   import { invoke } from '../../bridge'
   import Icon from '../Icon.svelte'
   import { agentFilePreview, type AgentFile } from '../../agents.svelte'
-  import { agentWorking, checkStamps, filesSettings, metaOf, openFile } from '../../files-editor.svelte'
+  import { agentWorking, checkStamps, filesSettings, metaOf, openFile, readOnlyAt } from '../../files-editor.svelte'
+  import { at } from '../../places'
   import { armer } from '../../armed.svelte'
   import { pref, setPref } from '../../layout.svelte'
   import { toast, toastError } from '../../toast.svelte'
@@ -11,7 +12,6 @@
   import { t, tn } from '../../i18n.svelte'
   import type { FileSearch } from '../../bindings/FileSearch'
   import type { FileQuery } from '../../bindings/FileQuery'
-  import type { Agent } from '../../types'
 
   /**
    * Search in every file of the agent's folder (⌘⇧F): `git grep` on the computer — tracked and
@@ -20,7 +20,7 @@
    * only. A line found opens its file there. Replace all writes each file found (as it was read,
    * never while the agent works, nor over a file you edited and did not save).
    */
-  let { agent, files, seed }: { agent: Agent; files: AgentFile[]; seed: { text: string; at: number } | null } = $props()
+  let { folder, files, seed }: { folder: string; files: AgentFile[]; seed: { text: string; at: number } | null } = $props()
 
   let text = $state('')
   let regex = $state(pref<boolean>('agents.files.search.regex', false))
@@ -66,7 +66,7 @@
     busy = true
     const start = performance.now()
     try {
-      const r = await invoke<FileSearch>('agent_files_search', { id: agent.id, query: q })
+      const r = await invoke<FileSearch>('agent_files_search', { ...at(folder), query: q })
       if (n !== seq) return
       found = r
       error = ''
@@ -113,14 +113,14 @@
   }
 
   function open(path: string, line: number) {
-    openFile(agent.id, path, { line, search: new SearchQuery({ search: text, caseSensitive, regexp: regex, wholeWord: word, replace: replacement }) })
+    openFile(folder, path, { line, search: new SearchQuery({ search: text, caseSensitive, regexp: regex, wholeWord: word, replace: replacement }) })
   }
 
   /* ---------- Replace all ---------- */
 
   const armed = armer()
   let writing = $state(false)
-  const working = $derived(agentWorking(agent.id))
+  const working = $derived(agentWorking(folder))
   async function replaceAll() {
     if (!pattern || !found || writing) return
     if (!armed.confirm('replace')) return
@@ -129,15 +129,15 @@
     const skipped: string[] = []
     try {
       for (const [path] of groups) {
-        if (metaOf(agent.id, path)?.dirty) {
+        if (metaOf(folder, path)?.dirty) {
           skipped.push(path)
           continue
         }
-        const p = await agentFilePreview(agent.id, path)
+        const p = await agentFilePreview(folder, path)
         if (p.kind !== 'text') continue
         const next = regex ? p.text.replace(new RegExp(pattern.source, pattern.flags), replacement) : p.text.replace(new RegExp(pattern.source, pattern.flags), () => replacement)
         if (next === p.text) continue
-        await invoke('agent_file_save', { id: agent.id, path, original: p.text, text: next })
+        await invoke('agent_file_save', { id: folder, path, original: p.text, text: next })
         done++
       }
       toast(tn(done, '{n} file changed', '{n} files changed') + (skipped.length ? ` · ${tn(skipped.length, '{n} edited and not saved: left as it is', '{n} edited and not saved: left as they are')}` : ''), 5000)
@@ -145,7 +145,7 @@
       toastError(String(e))
     } finally {
       writing = false
-      await checkStamps(agent.id)
+      await checkStamps(folder)
       void run(query)
     }
   }
@@ -153,13 +153,13 @@
 
 <div class="search">
   <div class="row">
-    <button class="btn sm icon ghost tw" onclick={() => (replacing = !replacing)} title={t('Replace')}><Icon name={replacing ? 'chevronDown' : 'chevronRight'} size={10} /></button>
+    {#if !readOnlyAt(folder)}<button class="btn sm icon ghost tw" onclick={() => (replacing = !replacing)} title={t('Replace')}><Icon name={replacing ? 'chevronDown' : 'chevronRight'} size={10} /></button>{/if}
     <input bind:this={input} bind:value={text} placeholder={t('Search in every file')} spellcheck="false" autocomplete="off" onkeydown={(e) => { if (e.key === 'Escape' && text) { e.preventDefault(); text = '' } }} />
     <button class="btn sm ghost tog" class:on={caseSensitive} onclick={() => remember('case', (caseSensitive = !caseSensitive))} title={t('Match case')}>Aa</button>
     <button class="btn sm ghost tog" class:on={word} onclick={() => remember('word', (word = !word))} title={t('Whole words')}>W</button>
     <button class="btn sm ghost tog" class:on={regex} onclick={() => remember('regex', (regex = !regex))} title={t('Regular expression')}>.*</button>
   </div>
-  {#if replacing}
+  {#if replacing && !readOnlyAt(folder)}
     <div class="row in">
       <input bind:value={replacement} placeholder={regex ? t('Replace ($1 for a group)') : t('Replace')} spellcheck="false" autocomplete="off" />
       <button class="btn sm all" class:armed={armed.is('replace')} class:busy={writing} onclick={replaceAll} disabled={!found?.matches.length || working || writing || !pattern} title={working ? t('The agent works: its files are not written under it') : t('Replace in every file found (a second click confirms)')}>{#if writing}<span class="spinner"></span>{t('Replacing…')}{:else}<ArmedLabel armed={armed.is('replace')} label={t('All')} armedLabel={t('Click again to confirm')} />{/if}</button>

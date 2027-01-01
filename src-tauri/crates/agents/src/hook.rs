@@ -18,7 +18,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{context::ContextUse, worktree};
+use super::{
+    compaction::Compaction,
+    context::{ContextUse, LastReply},
+    worktree,
+};
 
 /// Events listened to; each one calls the same command.
 pub const EVENTS: [&str; 12] = [
@@ -82,6 +86,10 @@ pub struct Line {
     /// failing command again and again is going in circles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmd: Option<String>,
+    /// The roots of the repositories and worktrees the call worked in (`places`): on a command's
+    /// `PreToolUse`, another tool's `PostToolUse`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<String>,
     /// `SessionStart` (Claude Code): the conversation's transcript, whose usage figures are summed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
@@ -197,7 +205,7 @@ pub fn main(work: &Path) -> ExitCode {
             let event = input.hook_event_name.clone();
             // A subagent's tool call: its context is not the agent's, the news waits for the agent's own.
             let sub = input.agent_id.is_some();
-            if let Some((session, mut line)) = parse(input, t) {
+            if let Some((session, mut line)) = line_of(input, t, crate::compaction::of_session) {
                 if line.event == "SessionStart" {
                     line.session = conversation;
                 }
@@ -378,13 +386,27 @@ fn valid_session(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
+/// A call's line, the compaction not worked out (the settings of the computer running the tests).
+#[cfg(test)]
 fn parse(input: Input, t: i64) -> Option<(String, Line)> {
+    line_of(input, t, |_, _| None)
+}
+
+/// `compaction`: when the CLI compacts the conversation of that last reply, in that folder.
+fn line_of(input: Input, t: i64, compaction: impl Fn(&LastReply, Option<&Path>) -> Option<Compaction>) -> Option<(String, Line)> {
     if !valid_session(&input.session_id) {
         return None;
     }
     let what = input.tool_name.as_deref().and_then(|tool| summarize(tool, &input.tool_input, input.cwd.as_deref()));
     let path = file_path(input.tool_name.as_deref(), &input.tool_input, input.cwd.as_deref());
     let cmd = (input.tool_name.as_deref() == Some("Bash")).then(|| input.tool_input.get("command").and_then(|c| c.as_str()).map(first_line)).flatten();
+    let at = match (input.hook_event_name.as_str(), input.tool_name.as_deref(), input.cwd.as_deref()) {
+        // A command as it starts: once over, `cwd` is where its own `cd` left it. The rest once done.
+        (event, Some(tool), Some(cwd)) if (event == "PreToolUse" && tool == "Bash") || (event == "PostToolUse" && tool != "Bash") => {
+            crate::places::touched(tool, &input.tool_input, named_file(Some(tool), &input.tool_input), cwd)
+        }
+        _ => Vec::new(),
+    };
     let tool_call = matches!(input.hook_event_name.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest");
     let transcript = input.transcript_path.as_ref().filter(|_| input.hook_event_name == "SessionStart").map(|p| p.display().to_string());
     let background = input.background_tasks.len() + input.session_crons.len();
@@ -394,7 +416,7 @@ fn parse(input: Input, t: i64) -> Option<(String, Line)> {
         "SessionStart" => input.source.as_deref() == Some("resume"),
         _ => false,
     };
-    let context = input.transcript_path.as_deref().filter(|_| measured).and_then(super::context::read);
+    let context = input.transcript_path.as_deref().filter(|_| measured).and_then(super::context::last_reply).map(|l| ContextUse { compaction: compaction(&l, input.cwd.as_deref()), ..l.context });
     // An API error: its kind as the reason, its message (the CLI's own words about it) as what.
     let failed = input.hook_event_name == "StopFailure";
     let (what, reason) = if failed {
@@ -417,6 +439,7 @@ fn parse(input: Input, t: i64) -> Option<(String, Line)> {
         id: input.tool_use_id.filter(|_| tool_call),
         path,
         cmd,
+        at,
         transcript,
         sub: input.agent_id.is_some_and(|a| !a.is_empty()),
         ask: None,
@@ -464,12 +487,16 @@ fn first_line(text: &str) -> String {
 /// A file tool's path, relative to `cwd` when inside it: for Codex's `apply_patch`, the first
 /// file its patch names (`*** Update File: <path>`), the patch itself never kept.
 fn file_path(tool: Option<&str>, input: &serde_json::Value, cwd: Option<&Path>) -> Option<String> {
-    let p = match tool {
-        Some("apply_patch") => patched_file(input)?,
-        _ => input.get("file_path").or_else(|| input.get("notebook_path")).and_then(|v| v.as_str()).filter(|v| !v.is_empty())?,
-    };
-    let path = Path::new(p);
+    let path = Path::new(named_file(tool, input)?);
     Some(cwd.and_then(|c| path.strip_prefix(c).ok()).unwrap_or(path).display().to_string())
+}
+
+/// The file a file tool names, as it does.
+pub(crate) fn named_file<'a>(tool: Option<&str>, input: &'a serde_json::Value) -> Option<&'a str> {
+    match tool {
+        Some("apply_patch") => patched_file(input),
+        _ => input.get("file_path").or_else(|| input.get("notebook_path")).and_then(|v| v.as_str()).filter(|v| !v.is_empty()),
+    }
 }
 
 /// The first file a Codex patch adds, updates or deletes.
@@ -623,6 +650,28 @@ mod tests {
         // The CLI's own words first, the raw details failing them.
         let (_, both) = parse(serde_json::from_str(r#"{"session_id":"ab-12","hook_event_name":"StopFailure","error":"overloaded","error_details":"{\"type\":\"overloaded_error\"}","last_assistant_message":"API Error: 529 Overloaded"}"#).unwrap(), 1).unwrap();
         assert_eq!(both.what.as_deref(), Some("API Error: 529 Overloaded"));
+    }
+
+    /// Where a call worked is noted once: a command's folders read from where it starts.
+    #[test]
+    fn notes_where_a_call_worked() {
+        let base = std::env::temp_dir().join(format!("prism-hook-at-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        for d in ["a/.git", "a/web", "b/.git"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let base = base.canonicalize().unwrap();
+        let at = |event: &str, tool: &str, cwd: &str, input: serde_json::Value| {
+            let raw = serde_json::json!({ "session_id": "ab-12", "hook_event_name": event, "tool_name": tool, "cwd": base.join(cwd), "tool_input": input });
+            parse(serde_json::from_value(raw).unwrap(), 1).unwrap().1.at
+        };
+        let (a, b) = (base.join("a").display().to_string(), base.join("b").display().to_string());
+        let moved = serde_json::json!({ "command": "cd .. && make" });
+        assert_eq!(at("PreToolUse", "Bash", "a/web", moved.clone()), [a]);
+        assert!(at("PostToolUse", "Bash", "a", moved).is_empty());
+        let file = serde_json::json!({ "file_path": base.join("b/x.rs") });
+        assert!(at("PreToolUse", "Edit", "a", file.clone()).is_empty(), "not written yet");
+        assert_eq!(at("PostToolUse", "Edit", "a", file), [b]);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// A tool call from within a subagent is marked as such, the subagent's id left out.

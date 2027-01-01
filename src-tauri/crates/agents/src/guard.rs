@@ -59,6 +59,83 @@ pub fn removes_own_folder(command: &str, cwd: &Path, project: Option<&Path>) -> 
     false
 }
 
+/// The folders `command`, run from `cwd`, works in, in order: those its commands run from (a `cd`
+/// moving them, as `removes_own_folder` reads it) and those `git -C` names. A `cd` it cannot read
+/// (a variable set elsewhere, a substitution) leaves out what follows it.
+pub fn folders(command: &str, cwd: &Path) -> Vec<PathBuf> {
+    let mut here = Some(cwd.to_path_buf());
+    let mut stack = Vec::new();
+    let mut vars: Vec<(String, String)> = Vec::new();
+    let mut out = Vec::new();
+    // The folder a last `cd` left it in, when nothing ran there.
+    let mut moved = false;
+    for piece in pieces(command) {
+        let words = match piece {
+            Piece::Open => {
+                stack.push(here.clone());
+                continue;
+            }
+            Piece::Close => {
+                here = stack.pop().unwrap_or(here);
+                continue;
+            }
+            Piece::Words(words) => words,
+        };
+        let base = here.clone().unwrap_or_else(|| cwd.to_path_buf());
+        let words: Vec<String> = words.iter().map(|w| expand(&with_vars(w, &vars), &base)).collect();
+        if words.iter().all(|w| is_assignment(w)) {
+            vars.extend(words.iter().filter_map(|w| w.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())));
+            continue;
+        }
+        let words = program(&words);
+        let args = words.get(1..).unwrap_or_default();
+        let readable = |dir: &str| !dir.contains(['$', '`']);
+        // From a folder not known, only a whole path says where it goes.
+        let whole = |dir: &str| dir.starts_with('~') || Path::new(dir).is_absolute();
+        match words.first().map(|w| w.rsplit('/').next().unwrap_or(w)) {
+            Some("cd" | "pushd") => {
+                if let Some(dir) = args.iter().find(|a| !a.starts_with('-')) {
+                    here = (readable(dir) && (here.is_some() || whole(dir))).then(|| resolve(&base, dir));
+                    moved = true;
+                }
+            }
+            Some(name) => match git_globals(args).0.filter(|_| name == "git") {
+                Some(dir) => out.extend((readable(&dir) && (here.is_some() || whole(&dir))).then(|| resolve(&base, &dir))),
+                None => {
+                    out.extend(here.clone());
+                    moved = false;
+                }
+            },
+            None => {}
+        }
+    }
+    if moved || out.is_empty() {
+        out.extend(here);
+    }
+    out
+}
+
+/// `word` with the variables set earlier on the line (`R=/x; cd $R`), the last value of each.
+fn with_vars(word: &str, vars: &[(String, String)]) -> String {
+    let mut out = word.to_string();
+    for (i, (name, value)) in vars.iter().enumerate().rev() {
+        if vars[i + 1..].iter().any(|(n, _)| n == name) {
+            continue;
+        }
+        out = out.replace(&format!("${{{name}}}"), value);
+        // `$R`, not the start of `$REPO`.
+        let bare = format!("${name}");
+        let mut parts = out.split(&bare);
+        let mut next = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            next.push_str(if part.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') { &bare } else { value });
+            next.push_str(part);
+        }
+        out = next;
+    }
+    out
+}
+
 /// The command a line runs, past its assignments (`VAR=1`) and what runs it (`sudo`, `command`,
 /// `env`, `exec`, `nice`, `time`… and their options).
 fn program(words: &[String]) -> &[String] {
@@ -93,12 +170,22 @@ fn find_removes(args: &[String]) -> Option<Vec<String>> {
 /// `git [global options] worktree remove [options] <paths>`: the folder `-C` moves it to, if
 /// any, and its paths.
 fn worktree_remove(args: &[String]) -> Option<(Option<String>, Vec<String>)> {
+    let (base, rest) = git_globals(args);
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match rest.as_slice() {
+        ["worktree", "remove", more @ ..] => Some((base, operands(more).map(str::to_string).collect())),
+        _ => None,
+    }
+}
+
+/// `git`'s arguments past its global options: the folder `-C` moves it to, if any, and the rest.
+fn git_globals(args: &[String]) -> (Option<String>, &[String]) {
     let mut base: Option<String> = None;
     let mut i = 0;
     while let Some(a) = args.get(i) {
         match a.as_str() {
             "-C" => {
-                let dir = args.get(i + 1)?;
+                let Some(dir) = args.get(i + 1) else { break };
                 base = Some(match base {
                     Some(b) => Path::new(&b).join(dir).display().to_string(),
                     None => dir.clone(),
@@ -111,11 +198,7 @@ fn worktree_remove(args: &[String]) -> Option<(Option<String>, Vec<String>)> {
             _ => break,
         }
     }
-    let rest: Vec<&str> = args.get(i..)?.iter().map(String::as_str).collect();
-    match rest.as_slice() {
-        ["worktree", "remove", more @ ..] => Some((base, operands(more).map(str::to_string).collect())),
-        _ => None,
-    }
+    (base, args.get(i..).unwrap_or_default())
 }
 
 /// `VAR=value` before a command.
@@ -146,7 +229,7 @@ fn expand(word: &str, here: &Path) -> String {
     word.replace("$(pwd)", &here).replace("`pwd`", &here).replace("${PWD}", &here).replace("$PWD", &here).replace("${HOME}", &home).replace("$HOME", &home)
 }
 
-fn resolve(base: &Path, dir: &str) -> PathBuf {
+pub(crate) fn resolve(base: &Path, dir: &str) -> PathBuf {
     let dir = match dir.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => dirs::home_dir().map(|h| h.join(rest.trim_start_matches('/'))).unwrap_or_else(|| PathBuf::from(dir)),
         _ => PathBuf::from(dir),
@@ -397,6 +480,22 @@ mod tests {
         assert!(!own("cat <<EOF > notes.md\nrm -r ..\nEOF\necho done"), "a heredoc's lines are text");
         assert!(own("cat <<'EOF' > notes.md\nhi\nEOF\nrm -rf ."), "what follows it runs");
         assert!(!own("find src -name '*.tmp' -delete"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn says_where_a_command_works() {
+        let (root, repo, wt) = tree();
+        let at = |cmd: &str| folders(cmd, &wt);
+        assert_eq!(at("ls | wc -l"), [wt.clone(), wt.clone()]);
+        assert_eq!(at("cd ../../repo && ls"), std::slice::from_ref(&repo));
+        assert_eq!(at("cd ../../repo"), std::slice::from_ref(&repo), "nothing run there yet");
+        assert_eq!(at(&format!("git -C {} log; (cd src; ls)", repo.display())), [repo.clone(), wt.join("src")]);
+        assert_eq!(at(&format!("R={}; cd $R && make", repo.display())), std::slice::from_ref(&repo), "a variable of its own");
+        assert!(at("R=/x; cd $REPO && make").is_empty(), "another variable");
+        assert!(at("cd \"$ELSEWHERE\" && make && cd sub && make").is_empty(), "nobody knows where");
+        assert_eq!(at(&format!("cd $X; make; cd {}; make", repo.display())), std::slice::from_ref(&repo));
+        assert_eq!(at("cat <<EOF\ncd /\nEOF"), std::slice::from_ref(&wt), "a heredoc's lines are text");
         let _ = std::fs::remove_dir_all(root);
     }
 

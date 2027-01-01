@@ -26,6 +26,8 @@ import { views, BLOCK_LABELS, type BlockId } from './views'
 import { BLOCK_DEFS } from './blocks'
 import { awaitsMyReview, mergeState, ticketIndex, waitsForYou } from './rules'
 import { paletteFiles } from './palette-files.svelte'
+import { agentOf, placeOf, placesOf } from './places'
+import { pinPlace } from './place-pins.svelte'
 import { mrKey } from './mr-ref'
 import { forgeName, meOn } from './forge'
 import { shortcutLabel } from './shortcut'
@@ -145,7 +147,12 @@ function fileEntries(): Entry[] {
       hint: `${path.slice(0, cut) || './'} · ${title}`,
       words: path,
       run: () => {
-        openAgents(agent)
+        const id = agentOf(agent)
+        openAgents(id)
+        // Its panel on the folder the file is in, wherever the agent works now.
+        const a = live.snapshot?.agents.find((x) => x.id === id)
+        const own = a && placesOf(a)[0]?.path
+        if (placeOf(agent) ?? own) pinPlace(id, placeOf(agent) ?? own ?? null)
         agentsView.side = 'files'
         // The editor (CodeMirror) loaded only now: the palette is a phone's too.
         void import('./files-editor.svelte').then((m) => m.openFile(agent, path, { pin: true }))

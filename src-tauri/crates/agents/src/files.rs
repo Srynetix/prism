@@ -745,6 +745,79 @@ pub fn stamps(dir: &Path, paths: &[String]) -> Vec<Option<String>> {
     paths.iter().map(|p| resolve(dir, p).ok().and_then(|f| f.metadata().ok()).map(|m| stamp(&m))).collect()
 }
 
+/// A file named in an agent's Chat, found: in `place` (`None`: its own folder), `path` relative to it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NamedFile"))]
+pub struct Named {
+    pub place: Option<String>,
+    pub path: String,
+}
+
+/// A folder names are looked for in, as the side panel names it.
+pub struct Folder {
+    pub place: Option<String>,
+    pub dir: PathBuf,
+}
+
+/// The names looked for at once, and the folders whose files are listed for a name that is no path
+/// from their top.
+pub const MAX_NAMES: usize = 300;
+const LISTED: usize = 4;
+
+/// The files `names` are in `folders`, the first folder that has one: by its path from the top, or
+/// (`App.svelte`, `chat/turns.ts`) as the end of the path of one file git lists. Several end so: the
+/// one of them in `seen` (the files the agent read or wrote, as its Chat names them), otherwise none.
+/// Only what is a file there, links resolved inside the folder, outside `.git`.
+pub async fn named(folders: Vec<Folder>, names: &[String], seen: &[String]) -> Vec<Option<Named>> {
+    let inside = |f: &Folder, rel: &str| {
+        let root = f.dir.canonicalize().ok()?;
+        let path = root.join(rel).canonicalize().ok()?;
+        let hidden = path.strip_prefix(&root).ok()?.components().any(|c| c.as_os_str() == ".git");
+        (path.is_file() && !hidden).then(|| Named { place: f.place.clone(), path: rel.to_string() })
+    };
+    let mut lists: Vec<Option<Vec<String>>> = folders.iter().map(|_| None).collect();
+    let mut out = Vec::with_capacity(names.len());
+    for name in names.iter().take(MAX_NAMES) {
+        if Path::new(name).is_absolute() {
+            // The deepest folder holding it: a worktree can be inside its repository.
+            let of = folders.iter().filter_map(|f| Some((f, Path::new(name).strip_prefix(&f.dir).ok()?))).min_by_key(|(_, rel)| rel.components().count());
+            out.push(of.and_then(|(f, rel)| inside(f, &slashed(rel))).filter(|n| !climbs(&n.path)));
+            continue;
+        }
+        let rel = name.trim_start_matches("./");
+        if rel.is_empty() || climbs(rel) {
+            out.push(None);
+            continue;
+        }
+        let mut found = folders.iter().find_map(|f| inside(f, rel));
+        if found.is_none() {
+            let end = format!("/{rel}");
+            for (f, list) in folders.iter().zip(&mut lists).take(LISTED) {
+                if list.is_none() {
+                    let raw = git(&f.dir, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).await.unwrap_or_default();
+                    *list = Some(raw.split('\0').filter(|p| !p.is_empty()).map(String::from).collect());
+                }
+                // In conflict, a file is listed once per version.
+                let mut ends: Vec<&String> = list.iter().flatten().filter(|p| p.ends_with(&end)).collect();
+                ends.dedup();
+                if ends.len() > 1 {
+                    let was = |p: &str| seen.iter().any(|s| s == p || Path::new(s) == f.dir.join(p));
+                    ends.retain(|p| was(p));
+                    found = if let [one] = ends[..] { inside(f, one) } else { None };
+                    break;
+                }
+                if let [one] = ends[..] {
+                    found = inside(f, one);
+                    break;
+                }
+            }
+        }
+        out.push(found);
+    }
+    out.resize(names.len(), None);
+    out
+}
+
 /// Lines found by the Files tab's search: `path` relative to the agent's folder, `line` from 1.
 #[derive(Debug, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "FileMatch"))]
@@ -920,6 +993,9 @@ fn mime(path: &Path) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
+        Some("bmp") => "image/bmp",
+        Some("apng") => "image/apng",
         Some("ico") => "image/x-icon",
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
@@ -1096,6 +1172,44 @@ mod tests {
         assert!(found(Query { paths: Some(vec!["../notes.md".into()]), ..q("total", "") }).await.is_empty());
         let cut = search(&dir, &Query { max: 2, ..q("total", "") }).await.unwrap();
         assert_eq!((cut.matches.len(), cut.truncated), (2, true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn finds_the_files_an_agent_names() {
+        let dir = std::env::temp_dir().join(format!("prism-named-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.canonicalize().unwrap();
+        for (repo, files) in [("own", &["README.md", "src/a.rs", "src/one/mod.rs", "src/two/mod.rs"][..]), ("next", &["README.md", "web/App.svelte", "web/x/turns.ts"][..])] {
+            for f in files {
+                let p = base.join(repo).join(f);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, "x").unwrap();
+            }
+            git(&base.join(repo), &["init", "-q"]).await.unwrap();
+        }
+        std::fs::write(base.join("secret"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("secret"), base.join("own/out.txt")).unwrap();
+        let next = base.join("next").display().to_string();
+        let folders = || vec![Folder { place: Some(next.clone()), dir: base.join("next") }, Folder { place: None, dir: base.join("own") }];
+        let find = |names: &[&str], seen: &[&str]| {
+            let (names, seen): (Vec<String>, Vec<String>) = (names.iter().map(|n| n.to_string()).collect(), seen.iter().map(|n| n.to_string()).collect());
+            let folders = folders();
+            async move { named(folders, &names, &seen).await.into_iter().map(|n| n.map(|n| (n.place.is_some(), n.path))).collect::<Vec<_>>() }
+        };
+        let some = |there: bool, path: &str| Some((there, path.to_string()));
+        // The first folder that has it: where the agent works now.
+        assert_eq!(find(&["README.md", "./src/a.rs", "web/App.svelte"], &[]).await, [some(true, "README.md"), some(false, "src/a.rs"), some(true, "web/App.svelte")]);
+        // The end of a path, when one file only ends so, or one of them is its own.
+        assert_eq!(find(&["App.svelte", "x/turns.ts", "a.rs", "mod.rs", "pp.svelte"], &[]).await, [some(true, "web/App.svelte"), some(true, "web/x/turns.ts"), some(false, "src/a.rs"), None, None]);
+        assert_eq!(find(&["mod.rs"], &["src/two/mod.rs"]).await, [some(false, "src/two/mod.rs")]);
+        assert_eq!(find(&["mod.rs"], &["src/two/mod.rs", "src/one/mod.rs"]).await, [None]);
+        // Whole paths.
+        assert_eq!(find(&[&format!("{next}/web/App.svelte"), &base.join("own/src/a.rs").display().to_string()], &[]).await, [some(true, "web/App.svelte"), some(false, "src/a.rs")]);
+        // Nothing out of the folders, no folder, nothing of git's own.
+        assert_eq!(find(&["../secret", &base.join("secret").display().to_string(), &format!("{next}/../secret"), "out.txt", "src", ".git/config", "gone.rs", ""], &[]).await, vec![None; 8]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
