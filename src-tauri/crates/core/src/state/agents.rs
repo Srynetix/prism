@@ -257,6 +257,24 @@ pub struct WorktreeGone {
     pub branch_exists: bool,
 }
 
+/// A folder an agent works in (`Agent::places`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AgentPlace {
+    pub path: String,
+    /// The name of its repository's folder (a worktree's: the one it was made from).
+    pub repo: String,
+    pub branch: Option<String>,
+    /// It works there now: most of its last tool calls were.
+    pub active: bool,
+    /// Prism reads it: its own folder, a repository of the config, or a worktree of one.
+    pub known: bool,
+    /// Not known: the folder of its repository, to add to the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub root: Option<String>,
+}
+
 /// Agent launched by Prism in its tmux server (Agents view).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -290,6 +308,11 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
     pub also: Vec<String>,
+    /// The folders it works in, its own first: with it, those above (`adopted`, `also`) and the
+    /// repositories and worktrees its tools touch. Its side panel reads each. Empty: its own only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<AgentPlace>>"))]
+    pub places: Vec<AgentPlace>,
     pub branch: Option<String>,
     /// Its ticket: the one linked by hand, otherwise the one found in its title or branch.
     pub ticket: Option<String>,

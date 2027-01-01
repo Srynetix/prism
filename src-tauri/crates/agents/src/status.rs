@@ -39,6 +39,8 @@ pub struct Fold {
     pub worktree_note: Option<String>,
     /// Worktrees created by a command of the agent (a skill): linked to it, never removed by it.
     pub adopted: Vec<String>,
+    /// The repositories and worktrees its tools touch: shown and read, never its own folder.
+    pub places: crate::places::Places,
     /// Turn finished, but background tasks will relaunch it (`Background`, or a subagent's
     /// permission): it is not up to me to answer.
     pub background: bool,
@@ -119,7 +121,7 @@ const LONGEST_STRETCH_MS: i64 = 3 * 3_600_000;
 
 impl Default for Fold {
     fn default() -> Self {
-        Self { status: SessionStatus::Idle, needs_action: None, last_activity: None, turn_at: None, worktree: None, worktree_note: None, adopted: Vec::new(), background: false, session: None, context: None, model: None, failing: None, transcript: None, planned: false, waiting: None, replied: false, active_ms: 0, working_since: None, now: 0, failure: None, offset: 0, partial: Vec::new() }
+        Self { status: SessionStatus::Idle, needs_action: None, last_activity: None, turn_at: None, worktree: None, worktree_note: None, adopted: Vec::new(), places: Default::default(), background: false, session: None, context: None, model: None, failing: None, transcript: None, planned: false, waiting: None, replied: false, active_ms: 0, working_since: None, now: 0, failure: None, offset: 0, partial: Vec::new() }
     }
 }
 
@@ -206,6 +208,7 @@ impl Fold {
         }) {
             self.transcript = Some(t.clone());
         }
+        self.places.note(l);
         if !l.sub && l.tool.as_deref() == Some("ExitPlanMode") {
             self.planned = true;
         }

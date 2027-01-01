@@ -4,10 +4,12 @@ import { ready } from './agent-inbox.svelte'
 import { pref, setPref } from './layout.svelte'
 import type { MrDiff } from './mr-review.svelte'
 import { pathsInTreeOrder } from './mr-diff'
+import { agentOf, placeOf } from './places'
 
 /**
  * Review of an agent's diff (its Diff tab): notes on lines or ranges, a draft until sent as one
- * prompt typed in its terminal. Kept per agent with the layout, so a draft survives Prism quitting.
+ * prompt typed in its terminal. Kept per folder of the agent (`places.ts`: its id for its own) with
+ * the layout, so a draft survives Prism quitting.
  * Sent notes stay on their lines, "changed since" once the agent has touched them; resolved ones
  * fold, and are forgotten once the worktree commits (`HEAD` moves). Prism never edits the
  * worktree: even Revert is a note, the agent does the work.
@@ -134,13 +136,13 @@ function sameLines(diff: string, n: ReviewNote): boolean {
   return n.quote.every((q, i) => lines.get(n.from + i) === q)
 }
 
-/** The prompt the agent reads: the drafts in diff order, each with its place and the code quoted. */
-export function composePrompt(notes: ReviewNote[], order: string[]): string {
+/** The prompt the agent reads: the drafts in diff order, each with its place and the code quoted; `place`: the folder they are of, out of its own. */
+export function composePrompt(notes: ReviewNote[], order: string[], place: string | null = null): string {
   const rank = (p: string) => (order.indexOf(p) + 1 || order.length + 1)
   const list = [...notes].sort((a, b) => rank(a.path) - rank(b.path) || a.from - b.from)
   const quote = (q: string[]) => (q.length <= 6 ? q : [...q.slice(0, 2), '…', ...q.slice(-2)]).map((l) => `   > ${l}`).join('\n')
   const where = (n: ReviewNote) => `${n.path}, ${n.from === n.to ? 'line' : 'lines'} ${n.from === n.to ? n.from : `${n.from}–${n.to}`}${n.side === 'old' ? ' (removed)' : ''}`
-  const head = `Review of your changes (${list.length} note${list.length > 1 ? 's' : ''}). Address each, then summarize what you changed.`
+  const head = `Review of your changes${place ? ` in ${place}` : ''} (${list.length} note${list.length > 1 ? 's' : ''}). Address each, then summarize what you changed.`
   return [head, ...list.map((n, i) => `${i + 1}. ${where(n)}:\n${quote(n.quote)}\n   ${n.body.replace(/\n/g, '\n   ')}`)].join('\n\n')
 }
 
@@ -154,9 +156,9 @@ export async function sendReview(id: string, how: 'send' | 'insert' | 'interrupt
   if (!r.notes.some((n) => n.status === 'draft')) return
   r.error = undefined
   if (how === 'interrupt') {
-    await interruptAgent(id)
+    await interruptAgent(agentOf(id))
     await new Promise((res) => setTimeout(res, 700))
-  } else if (how === 'send' && !ready(id)) {
+  } else if (how === 'send' && !ready(agentOf(id))) {
     r.queued = true
     r.sentDiff = fingerprints(diff)
     save()
@@ -177,7 +179,7 @@ const fingerprints = (diff: MrDiff) => {
 async function deliver(id: string, enter: boolean, sentDiff: Record<string, string>, order: string[]) {
   const r = of(id)
   const notes = r.notes.filter((n) => n.status === 'draft')
-  await invoke('agent_prompt', { id, text: composePrompt(notes, order), enter })
+  await invoke('agent_prompt', { id: agentOf(id), text: composePrompt(notes, order, placeOf(id)), enter })
   const at = new Date().toISOString()
   for (const n of notes) {
     n.status = 'sent'
@@ -193,7 +195,7 @@ async function deliver(id: string, enter: boolean, sentDiff: Record<string, stri
 $effect.root(() => {
   $effect(() => {
     for (const [id, r] of Object.entries(all)) {
-      if (!r.queued || !ready(id)) continue
+      if (!r.queued || !ready(agentOf(id))) continue
       r.queued = false
       const order = Object.keys(r.sentDiff ?? {})
       deliver(id, true, r.sentDiff ?? {}, order).catch((e) => {

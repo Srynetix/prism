@@ -76,6 +76,7 @@ fn agent(id: &str, f: impl FnOnce(&mut Agent)) -> Agent {
         worktree_note: None,
         worktree_gone: None,
         adopted: Vec::new(),
+        places: Vec::new(),
         also: Vec::new(),
         branch: None,
         ticket: None,

@@ -4,6 +4,7 @@
   import { symbolsOf } from '../../editor/symbols'
   import { draftOf, setDraft } from '../../chat-drafts.svelte'
   import { toast } from '../../toast.svelte'
+  import { pathIn } from '../../places'
   import { t } from '../../i18n.svelte'
   import { pushLayer } from '../../layers.svelte'
   import type { AgentFile } from '../../agents.svelte'
@@ -15,7 +16,7 @@
    * symbols, `#words` searches every file. ↵ opens, ⌘↵ beside the file shown, ⇧↵ adds `@path`
    * to the agent's Chat prompt.
    */
-  let { agent, files, onclose, onsearch }: { agent: Agent; files: AgentFile[]; onclose: () => void; onsearch: (text: string) => void } = $props()
+  let { agent, folder, files, onclose, onsearch }: { agent: Agent; folder: string; files: AgentFile[]; onclose: () => void; onsearch: (text: string) => void } = $props()
 
   let input = $state('')
   let field: HTMLInputElement | undefined = $state()
@@ -26,7 +27,7 @@
   $effect(() => field?.focus())
   let selected = $state(0)
   const asked = $derived(parseAsk(input))
-  const tabs = $derived(tabsOf(agent.id))
+  const tabs = $derived(tabsOf(folder))
   const active = $derived(tabs.active)
 
   type Line = { kind: 'file'; path: string; at: number[]; status: string | null; group: string } | { kind: 'line'; line: number } | { kind: 'symbol'; name: string; from: number; depth: number; at: number[]; sort: string } | { kind: 'text'; query: string }
@@ -37,7 +38,7 @@
     if (a.kind === 'line') return active ? [{ kind: 'line', line: a.line }] : []
     if (a.kind === 'text') return [{ kind: 'text', query: a.query }]
     if (a.kind === 'symbol') {
-      const st = active ? bufferOf(agent.id, active)?.state : null
+      const st = active ? bufferOf(folder, active)?.state : null
       if (!st) return []
       return symbolsOf(st)
         .map((s) => ({ s, m: matchPath(s.name, a.query) }))
@@ -70,13 +71,13 @@
     if (l.kind === 'file') {
       if (how === 'prompt') {
         const now = draftOf(agent.id)
-        setDraft(agent.id, `${now ? `${now.replace(/\s+$/, '')} ` : ''}@${l.path} `)
+        setDraft(agent.id, `${now ? `${now.replace(/\s+$/, '')} ` : ''}@${pathIn(folder, l.path)} `)
         toast(t('Added to the prompt of {name} (Chat)', { name: agent.title || agent.id }), 3000)
-      } else openFile(agent.id, l.path, { side: how === 'side', line: asked.kind === 'file' ? asked.line ?? undefined : undefined })
-    } else if (l.kind === 'line' && active) goToLine(agent.id, active, l.line)
+      } else openFile(folder, l.path, { side: how === 'side', line: asked.kind === 'file' ? asked.line ?? undefined : undefined })
+    } else if (l.kind === 'line' && active) goToLine(folder, active, l.line)
     else if (l.kind === 'symbol' && active) {
-      const st = bufferOf(agent.id, active)?.state
-      if (st) goToLine(agent.id, active, st.doc.lineAt(l.from).number)
+      const st = bufferOf(folder, active)?.state
+      if (st) goToLine(folder, active, st.doc.lineAt(l.from).number)
     } else if (l.kind === 'text') onsearch(l.query)
     onclose()
   }

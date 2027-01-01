@@ -906,29 +906,29 @@ pub async fn agent_task_files_changed(state: State<'_, AppState>, id: String) ->
 
 /// Files of an agent's folder, with their git status; `ignored`: also those `.gitignore` leaves out.
 #[prism_macros::command]
-pub async fn agent_files(state: State<'_, AppState>, id: String, ignored: Option<bool>) -> Cmd<crate::agents::files::Listing> {
+pub async fn agent_files(state: State<'_, AppState>, id: String, place: Option<String>, ignored: Option<bool>) -> Cmd<crate::agents::files::Listing> {
     if crate::demo::active() {
         return crate::demo::details::agent_files(&state.hub.subscribe().borrow(), &id).map_err(Into::into);
     }
-    state.agents.files(&id, ignored.unwrap_or(false)).await.map_err(Into::into)
+    state.agents.files(&id, place.as_deref(), ignored.unwrap_or(false)).await.map_err(Into::into)
 }
 
 /// Files of an agent's folder saved where the computer's save dialog said (`dest`): one as it is,
 /// several or a folder as a zip.
 #[prism_macros::command]
-pub async fn agent_files_export(state: State<'_, AppState>, id: String, paths: Vec<String>, name: String, dest: String) -> Cmd {
-    state.agents.export(&id, paths, name, crate::agents::files::MAX_DOWNLOAD, dest.into()).await?;
+pub async fn agent_files_export(state: State<'_, AppState>, id: String, place: Option<String>, paths: Vec<String>, name: String, dest: String) -> Cmd {
+    state.agents.export(&id, place.as_deref(), paths, name, crate::agents::files::MAX_DOWNLOAD, dest.into()).await?;
     Ok(())
 }
 
 /// Files of an agent's folder for a phone: one as it is, several or a folder as a zip, written to
 /// a file the remote then serves the phone once over HTTP (`AgentDownload`: where to fetch it).
 #[prism_macros::command]
-pub async fn agent_files_download(state: State<'_, AppState>, id: String, paths: Vec<String>, name: String) -> Cmd<crate::agents::files::Prepared> {
+pub async fn agent_files_download(state: State<'_, AppState>, id: String, place: Option<String>, paths: Vec<String>, name: String) -> Cmd<crate::agents::files::Prepared> {
     if crate::demo::active() {
         return Err(anyhow::anyhow!("no download in the demo").into());
     }
-    Ok(state.agents.prepare_download(&id, paths, name).await?)
+    Ok(state.agents.prepare_download(&id, place.as_deref(), paths, name).await?)
 }
 
 /// The files of an agent's folder the Web view can show, for its picker; `ignored`: also those
@@ -992,11 +992,11 @@ pub fn agent_artifacts(state: State<'_, AppState>, id: String) -> Cmd<Vec<crate:
 
 /// Diff of an agent's folder: uncommitted (against HEAD), or of its whole branch (`branch`).
 #[prism_macros::command]
-pub async fn agent_diff(state: State<'_, AppState>, id: String, branch: bool) -> Cmd<crate::agents::files::Diff> {
+pub async fn agent_diff(state: State<'_, AppState>, id: String, place: Option<String>, branch: bool) -> Cmd<crate::agents::files::Diff> {
     if crate::demo::active() {
         return crate::demo::details::agent_diff(&state.hub.subscribe().borrow(), &id, branch).map_err(Into::into);
     }
-    state.agents.diff(&id, branch).await.map_err(Into::into)
+    state.agents.diff(&id, place.as_deref(), branch).await.map_err(Into::into)
 }
 
 /// The two sides of an overlap (`Snapshot.overlaps`, by its folders): their diffs against their
@@ -1013,20 +1013,20 @@ pub async fn overlap_diff(state: State<'_, AppState>, a: String, b: String) -> C
 
 /// A file of an agent's diff, whole, from its working tree: the Markdown preview of the diff.
 #[prism_macros::command]
-pub async fn agent_file_text(state: State<'_, AppState>, id: String, path: String) -> Cmd<String> {
+pub async fn agent_file_text(state: State<'_, AppState>, id: String, place: Option<String>, path: String) -> Cmd<String> {
     if crate::demo::active() {
         return crate::demo::details::agent_text(&state.hub.subscribe().borrow(), &id, &path).map_err(Into::into);
     }
-    state.agents.text(&id, &path).await.map_err(Into::into)
+    state.agents.text(&id, place.as_deref(), &path).await.map_err(Into::into)
 }
 
 /// An image of an agent's diff, as a `data:` URL: from its working tree, or (`old`) as it is in what the diff compares it to.
 #[prism_macros::command]
-pub async fn agent_diff_image(state: State<'_, AppState>, id: String, path: String, branch: bool, old: bool) -> Cmd<String> {
+pub async fn agent_diff_image(state: State<'_, AppState>, id: String, place: Option<String>, path: String, branch: bool, old: bool) -> Cmd<String> {
     if crate::demo::active() {
         return Err(anyhow::anyhow!("no image in the demo").into());
     }
-    state.agents.diff_image(&id, &path, branch, old).await.map_err(Into::into)
+    state.agents.diff_image(&id, place.as_deref(), &path, branch, old).await.map_err(Into::into)
 }
 
 /// A Markdown or text page of the Web view, read where the `prismfile:` scheme would serve it.
@@ -1038,8 +1038,8 @@ pub fn agent_page_text(state: State<'_, AppState>, id: String, path: String) -> 
 
 /// Opens a file of an agent's folder in the `[open_with]` editor (Files preview).
 #[prism_macros::command]
-pub async fn agent_open_file(state: State<'_, AppState>, id: String, path: String) -> Cmd {
-    let file = state.agents.file_path(&id, &path)?;
+pub async fn agent_open_file(state: State<'_, AppState>, id: String, place: Option<String>, path: String) -> Cmd {
+    let file = state.agents.file_path(&id, place.as_deref(), &path)?;
     let editor = state.hub.subscribe().borrow().open_with.editor.clone().ok_or(tr("no editor in [open_with]"))?;
     crate::platform::open_with(&file, Some(&editor)).await.map_err(Into::into)
 }
@@ -1047,30 +1047,30 @@ pub async fn agent_open_file(state: State<'_, AppState>, id: String, path: Strin
 /// A file of an agent's folder for the Files preview: text with its uncommitted lines, an
 /// image, or why it is not shown.
 #[prism_macros::command]
-pub async fn agent_file_preview(state: State<'_, AppState>, id: String, path: String) -> Cmd<crate::agents::files::Preview> {
+pub async fn agent_file_preview(state: State<'_, AppState>, id: String, place: Option<String>, path: String) -> Cmd<crate::agents::files::Preview> {
     if crate::demo::active() {
         return crate::demo::details::agent_preview(&state.hub.subscribe().borrow(), &id, &path).map_err(Into::into);
     }
-    state.agents.preview(&id, &path).await.map_err(Into::into)
+    state.agents.preview(&id, place.as_deref(), &path).await.map_err(Into::into)
 }
 
 /// Lines of an agent's folder matching its Files tab's search (`git grep`).
 #[prism_macros::command]
-pub async fn agent_files_search(state: State<'_, AppState>, id: String, query: crate::agents::files::Query) -> Cmd<crate::agents::files::Found> {
+pub async fn agent_files_search(state: State<'_, AppState>, id: String, place: Option<String>, query: crate::agents::files::Query) -> Cmd<crate::agents::files::Found> {
     if crate::demo::active() {
         return crate::demo::details::agent_search(&state.hub.subscribe().borrow(), &id, &query).map_err(Into::into);
     }
-    state.agents.search(&id, &query).await.map_err(Into::into)
+    state.agents.search(&id, place.as_deref(), &query).await.map_err(Into::into)
 }
 
 /// The version on disk of files open in an agent's Files tab: those the agent changed are read again.
 // Off the main thread (where Tauri runs a plain `fn`): it reads the disk.
 #[prism_macros::command(async)]
-pub fn agent_files_stamps(state: State<'_, AppState>, id: String, paths: Vec<String>) -> Cmd<Vec<Option<String>>> {
+pub fn agent_files_stamps(state: State<'_, AppState>, id: String, place: Option<String>, paths: Vec<String>) -> Cmd<Vec<Option<String>>> {
     if crate::demo::active() {
         return Ok(paths.iter().map(|_| Some("demo".into())).collect());
     }
-    state.agents.stamps(&id, &paths).map_err(Into::into)
+    state.agents.stamps(&id, place.as_deref(), &paths).map_err(Into::into)
 }
 
 /// An image attached to one of the agent's prompts, as a `data:` URL: its Chat shows it.

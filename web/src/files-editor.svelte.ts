@@ -9,6 +9,7 @@ import { languageOf } from './editor/languages'
 import { baseExtensions, compartments, loadVim, prefsEffects, vimApi, type EditorPrefs } from './editor/setup'
 import { pref, setPref } from './layout.svelte'
 import { live } from './live.svelte'
+import { agentOf, at as folderArgs, placeOf } from './places'
 import { toast } from './toast.svelte'
 import { t } from './i18n.svelte'
 
@@ -18,6 +19,7 @@ import { t } from './i18n.svelte'
  * the agent changes it on disk (`checkStamps`): read again in place when it was not edited here,
  * otherwise kept, the difference offered (`conflict`). Saved as it was read until then
  * (`agent_file_save`'s `original`), never while the agent works: then once its turn is over.
+ * `agent` is a folder's ref (`places.ts`): a folder it works in besides its own is read only.
  */
 
 export interface Tab {
@@ -75,6 +77,8 @@ const NONE: AgentTabs = { tabs: [], active: null, split: null, recent: [] }
 /** Its tabs, to read (never written: `own`). */
 export const tabsOf = (agent: string): AgentTabs => tabsAll[agent] ?? NONE
 const own = (agent: string): AgentTabs => (tabsAll[agent] ??= { tabs: [], active: null, split: null, recent: [] })
+/** A folder of the agent's besides its own: read, never written from here. */
+export const readOnlyAt = (agent: string) => placeOf(agent) !== null
 export const metaOf = (agent: string, path: string): Meta | undefined => metas[keyOf(agent, path)]
 export const bufferOf = (agent: string, path: string) => buffers.get(keyOf(agent, path))
 
@@ -85,7 +89,7 @@ export const filesSettings = () => live.snapshot?.files ?? { vim: false, wrap: f
 export const filesFontSize = () => filesSettings().font_size || 11.5
 function prefsFor(key: string): EditorPrefs {
   const s = filesSettings()
-  return { vim: s.vim, wrap: s.wrap, fontSize: filesFontSize(), readOnly: !isDesktop() && !metas[key]?.editing }
+  return { vim: s.vim, wrap: s.wrap, fontSize: filesFontSize(), readOnly: readOnlyAt(key.split('\u0000')[0]) || (!isDesktop() && !metas[key]?.editing) }
 }
 
 /** Every editor shown brought to the settings as they are now (a setting changed). */
@@ -327,14 +331,14 @@ export function setEditing(agent: string, path: string, on: boolean) {
 
 /** It works: its folder is not written under it. */
 export const agentWorking = (agent: string) => {
-  const a = live.snapshot?.agents?.find((x) => x.id === agent)
+  const a = live.snapshot?.agents?.find((x) => x.id === agentOf(agent))
   return a?.status === 'running' || a?.status === 'waiting_tool'
 }
 
 export async function saveBuffer(key: string) {
   const b = buffers.get(key)
   const m = metas[key]
-  if (!b?.state || !m || m.saving) return
+  if (!b?.state || !m || m.saving || readOnlyAt(b.agent)) return
   const text = b.state.doc.toString()
   if (text === b.disk && !m.conflict) return
   if (m.conflict) return toast(t('The agent changed this file: compare first, or take one of the versions'), 4000)
@@ -376,7 +380,7 @@ export const hasPending = (agent: string) => [...buffers].some(([key, b]) => b.a
 export async function checkStamps(agent: string): Promise<boolean> {
   const loaded = [...buffers.values()].filter((b) => b.agent === agent && b.state)
   if (!loaded.length) return false
-  const stamps = await invoke<(string | null)[]>('agent_files_stamps', { id: agent, paths: loaded.map((b) => b.path) }).catch(() => null)
+  const stamps = await invoke<(string | null)[]>('agent_files_stamps', { ...folderArgs(agent), paths: loaded.map((b) => b.path) }).catch(() => null)
   if (!stamps) return false
   let changed = false
   for (const [i, b] of loaded.entries()) {

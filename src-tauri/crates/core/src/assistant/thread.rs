@@ -189,6 +189,7 @@ pub(crate) mod tests {
             worktree_note: None,
             worktree_gone: None,
             adopted: Vec::new(),
+            places: Vec::new(),
             also: Vec::new(),
             branch: None,
             ticket: None,

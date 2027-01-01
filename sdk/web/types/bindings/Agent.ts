@@ -2,6 +2,7 @@
 import type { AgentFailure } from "./AgentFailure";
 import type { AgentGate } from "./AgentGate";
 import type { AgentLeg } from "./AgentLeg";
+import type { AgentPlace } from "./AgentPlace";
 import type { AgentProvider } from "./AgentProvider";
 import type { AgentState } from "./AgentState";
 import type { AgentUsage } from "./AgentUsage";
@@ -53,7 +54,12 @@ adopted: Array<string>,
 /**
  * The worktrees of the other repositories it was launched in too (`also`), while they exist.
  */
-also?: Array<string>, branch: string | null, 
+also?: Array<string>, 
+/**
+ * The folders it works in, its own first: with it, those above (`adopted`, `also`) and the
+ * repositories and worktrees its tools touch. Its side panel reads each. Empty: its own only.
+ */
+places?: Array<AgentPlace>, branch: string | null, 
 /**
  * Its ticket: the one linked by hand, otherwise the one found in its title or branch.
  */
@@ -91,6 +97,10 @@ read?: boolean,
  * At its prompt, the next prompt Claude Code suggests (dimmed in its input), read off its screen.
  */
 suggestion: string | null, 
+/**
+ * Its earlier suggestions, newest first, while Prism runs: still offered, sent as they are.
+ */
+suggestions?: Array<string>, 
 /**
  * What its CLI asks before it starts, read off its screen (it sends no hook until answered):
  * to trust its folder, to approve Prism's hooks. Its status is then `WaitingTool`.

@@ -2,6 +2,16 @@ import type { Dictionary } from '..'
 
 /** The agents: their view, launcher, chains, side panels, terminals and shells. */
 export default {
+  'The folder shown': 'Le dossier affiché',
+  'works here': 'y travaille',
+  'not in Prism': 'absent de Prism',
+  'Follow': 'Suivre',
+  'Out of the agent’s own folder: read here, changed by the agent': 'Hors du dossier de l’agent : se lit ici, c’est l’agent qui le modifie',
+  'Stay no more on this folder: follow the agent': 'Ne plus rester sur ce dossier : suivre l’agent',
+  'The agent works in {name}: show it, and follow the agent': 'L’agent travaille dans {name} : l’afficher, et suivre l’agent',
+  'It works in {name}, a repository Prism does not know: its files are not read.': 'Il travaille dans {name}, un dépôt que Prism ne connaît pas : ses fichiers ne sont pas lus.',
+  'Add the repository…': 'Ajouter le dépôt…',
+  'It works in {path} now{branch}: its Files and Diff can show it': 'Il travaille maintenant dans {path}{branch} : ses onglets Fichiers et Diff peuvent l’afficher',
   'Effort {effort}': 'Effort {effort}',
   'Back to {effort}': 'Retour à {effort}',
   'its CLI’s default': 'la valeur par défaut de sa CLI',

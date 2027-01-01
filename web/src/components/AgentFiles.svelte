@@ -27,7 +27,14 @@
    * Narrow, the tree on top and the file in a card below; from `WIDE` pixels of panel, side by
    * side, and a second file can open beside the first (◫).
    */
-  let { agent, onweb, ondiff }: { agent: Agent; onweb: (path: string) => void; ondiff: () => void } = $props()
+  let { agent, folder, onweb, ondiff }: {
+    agent: Agent
+    /** The folder shown, by its ref (`places.ts`): recreated for another. */
+    folder: string
+    /** Absent: its pages do not open in the Web tab, which serves the agent's own folder. */
+    onweb?: (path: string) => void
+    ondiff: () => void
+  } = $props()
 
   let files = $state<AgentFile[] | null>(null)
   let truncated = $state(false)
@@ -44,7 +51,7 @@
   async function load() {
     error = ''
     try {
-      const r = await agentFiles(agent.id, withIgnored)
+      const r = await agentFiles(folder, withIgnored)
       files = r.files
       root = r.root
       truncated = r.truncated
@@ -89,13 +96,13 @@
 
   // Folded and unfolded folders, per agent: what was toggled by hand; the rest follows the default.
   // svelte-ignore state_referenced_locally
-  let toggled = $state<Record<string, boolean>>(pref<Record<string, Record<string, boolean>>>('agents.side.tree', {})[agent.id] ?? {})
+  let toggled = $state<Record<string, boolean>>(pref<Record<string, Record<string, boolean>>>('agents.side.tree', {})[folder] ?? {})
   const isOpen = (d: Dir) => toggled[d.path] ?? (filtering || d.changed > 0)
   function toggle(path: string, open?: boolean) {
     const d = find(path)
     if (!d) return
     toggled = { ...toggled, [path]: open ?? !isOpen(d) }
-    setPref('agents.side.tree', { ...pref<Record<string, Record<string, boolean>>>('agents.side.tree', {}), [agent.id]: toggled })
+    setPref('agents.side.tree', { ...pref<Record<string, Record<string, boolean>>>('agents.side.tree', {}), [folder]: toggled })
   }
   function find(path: string): Dir | null {
     let d: Dir | undefined = tree
@@ -127,7 +134,7 @@
   function pick(r: Row, pin = false) {
     selected = r.path
     if (r.dir) toggle(r.path)
-    else openFile(agent.id, r.path, { pin })
+    else openFile(folder, r.path, { pin })
   }
   function onkeydown(e: KeyboardEvent) {
     const i = rows.findIndex((r) => r.path === selected)
@@ -137,7 +144,7 @@
       if (!next) return
       selected = next.path
       treeEl?.querySelector(`[data-path="${CSS.escape(next.path)}"]`)?.scrollIntoView({ block: 'nearest' })
-      if (!next.dir) openFile(agent.id, next.path)
+      if (!next.dir) openFile(folder, next.path)
     }
     if (e.key === 'ArrowDown') go(i + 1)
     else if (e.key === 'ArrowUp') go(i < 0 ? 0 : i - 1)
@@ -164,7 +171,7 @@
   async function download(paths: string[], name: string) {
     downloading = true
     try {
-      const saved = await downloadAgentFiles(agent.id, paths, name)
+      const saved = await downloadAgentFiles(folder, paths, name)
       if (saved) toast(t('{name} saved', { name: saved }))
     } catch (e) {
       error = String(e)
@@ -179,14 +186,14 @@
 
   /* ---------- Tabs ---------- */
 
-  const tabs = $derived(tabsOf(agent.id))
+  const tabs = $derived(tabsOf(folder))
   const statusOf = $derived(new Map((files ?? []).map((f) => [f.path, f.status])))
   const openPaths = $derived(new Set(tabs.tabs.map((x) => x.path)))
   const closer = armer()
   function close(path: string) {
     // Not saved: a second click closes it all the same.
-    if (metaOf(agent.id, path)?.dirty && !closer.confirm(path)) return toastInfo(t('Not saved: click again to close it all the same'), 2500)
-    closeTab(agent.id, path)
+    if (metaOf(folder, path)?.dirty && !closer.confirm(path)) return toastInfo(t('Not saved: click again to close it all the same'), 2500)
+    closeTab(folder, path)
   }
   /** The pane the keyboard is in: the second one opens beside the first. */
   let focusedPane = $state(0)
@@ -218,23 +225,23 @@
       // Anywhere in the tab (a banner's button, the tree): the file shown.
       e.preventDefault()
       e.stopPropagation()
-      void saveBuffer(keyOf(agent.id, focusedPane === 1 && tabs.split ? tabs.split : tabs.active))
+      void saveBuffer(keyOf(folder, focusedPane === 1 && tabs.split ? tabs.split : tabs.active))
     } else if (e.key === 'Escape' && (e.target as HTMLElement | null)?.closest?.('.cm-editor')) e.stopPropagation()
   }
 
   /* ---------- The agent writing ---------- */
 
-  const working = $derived(agentWorking(agent.id))
+  const working = $derived(agentWorking(folder))
   // Its turn over: what waited is saved.
   $effect(() => {
-    if (!working && hasPending(agent.id)) savePending(agent.id)
+    if (!working && hasPending(folder)) savePending(folder)
   })
   // Files it changes are read again; the list too, its statuses with them.
   $effect(() => {
     if (!filesSettings().live_reload) return
     const timer = setInterval(() => {
       if (document.hidden) return
-      void checkStamps(agent.id).then((changed) => {
+      void checkStamps(folder).then((changed) => {
         if (changed) void load()
       })
     }, 2500)
@@ -247,12 +254,12 @@
   })
   // The palette offers these files.
   $effect(() => {
-    paletteFiles.agent = agent.id
+    paletteFiles.agent = folder
     paletteFiles.title = agent.title
     paletteFiles.paths = (files ?? []).map((f) => f.path)
   })
   onDestroy(() => {
-    if (paletteFiles.agent === agent.id) Object.assign(paletteFiles, { agent: null, title: '', paths: [] })
+    if (paletteFiles.agent === folder) Object.assign(paletteFiles, { agent: null, title: '', paths: [] })
   })
 
   /* ---------- Split ---------- */
@@ -282,14 +289,14 @@
   <button onclick={() => (quickOpen = true)} title={t('Open a file by its name (⌘P)')}><Icon name="search" size={11} />⌘P</button>
 </div>
 {#if navTab === 'search'}
-  <FileSearch {agent} files={files ?? []} {seed} />
+  <FileSearch {folder} files={files ?? []} {seed} />
 {:else}
 <div class="bar">
   <input bind:value={query} placeholder={t('Filter files')} spellcheck="false" />
   <button class="btn sm" class:on={changedOnly} onclick={() => setChanged(!changedOnly)} title={t('Only the files git sees as changed')}>{t('Changed')} {changed}</button>
   <button class="btn sm" class:on={withIgnored} onclick={() => setIgnored(!withIgnored)} title={t('Also the files .gitignore leaves out (.env, builds…), dimmed; dependencies and caches (node_modules, target…) never listed')}>{t('Ignored')}</button>
   <button class="btn sm icon" onclick={downloadListed} disabled={downloading || (!selectedDir && !filtered.length)} title={zipTitle}><Icon name="download" spin={downloading} /></button>
-  <button class="btn sm icon" onclick={() => { toggled = {}; setPref('agents.side.tree', { ...pref<Record<string, Record<string, boolean>>>('agents.side.tree', {}), [agent.id]: {} }) }} title={t('Back to the default: only the folders holding changes open')}><Icon name="chevronDown" /></button>
+  <button class="btn sm icon" onclick={() => { toggled = {}; setPref('agents.side.tree', { ...pref<Record<string, Record<string, boolean>>>('agents.side.tree', {}), [folder]: {} }) }} title={t('Back to the default: only the folders holding changes open')}><Icon name="chevronDown" /></button>
   <button class="btn sm icon" onclick={load} title={t('Read the folder again')}><Icon name="refresh" /></button>
 </div>
 {#if error}<p class="err">{error}</p>{/if}
@@ -309,7 +316,7 @@
       tabindex="-1"
       class:open={openPaths.has(r.path)}
       onclick={() => pick(r)}
-      ondblclick={() => !r.dir && pinTab(agent.id, r.path)}
+      ondblclick={() => !r.dir && pinTab(folder, r.path)}
       title={r.dir ? r.path : `${r.path}${r.status ? ` · ${STATUS[r.status] ?? r.status}` : ''}${r.ignored ? ` · ${t('ignored by .gitignore')}` : ''}`}
     >
       <span class="car">{#if r.dir}<Icon name={isOpen(find(r.path)!) ? 'chevronDown' : 'chevronRight'} size={10} />{/if}</span>
@@ -331,12 +338,12 @@
   {#if tabs.tabs.length}
     <div class="ftabs" role="tablist">
       {#each tabs.tabs as tab (tab.path)}
-        {@const m = metaOf(agent.id, tab.path)}
+        {@const m = metaOf(folder, tab.path)}
         {@const st = statusOf.get(tab.path)}
         <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
         <div class="ft" class:on={tab.path === tabs.active} class:side={tab.path === tabs.split} class:loose={!tab.pinned} role="tab" tabindex="-1" aria-selected={tab.path === tabs.active} title={tab.path}
-          onclick={(e) => openFile(agent.id, tab.path, { side: wide && (e.altKey || focusedPane === 1) })}
-          ondblclick={() => pinTab(agent.id, tab.path)}
+          onclick={(e) => openFile(folder, tab.path, { side: wide && (e.altKey || focusedPane === 1) })}
+          ondblclick={() => pinTab(folder, tab.path)}
           onauxclick={(e) => e.button === 1 && close(tab.path)}>
           <span class="nm">{tab.path.slice(tab.path.lastIndexOf('/') + 1)}</span>
           {#if st}<span class="s s{st === '?' ? 'u' : st}">{st}</span>{/if}
@@ -345,15 +352,15 @@
         </div>
       {/each}
       <span class="grow"></span>
-      {#if wide && tabs.active}<button class="btn sm icon ghost tb" class:on={!!tabs.split} onclick={() => setSplit(agent.id, tabs.split ? null : (tabs.tabs.find((x) => x.path !== tabs.active)?.path ?? null))} disabled={!tabs.split && tabs.tabs.length < 2} title={tabs.split ? t('One file') : t('Two files side by side: ⌘↵ in quick open, or ⌥-click a tab, opens one beside')}><Icon name="split" /></button>{/if}
+      {#if wide && tabs.active}<button class="btn sm icon ghost tb" class:on={!!tabs.split} onclick={() => setSplit(folder, tabs.split ? null : (tabs.tabs.find((x) => x.path !== tabs.active)?.path ?? null))} disabled={!tabs.split && tabs.tabs.length < 2} title={tabs.split ? t('One file') : t('Two files side by side: ⌘↵ in quick open, or ⌥-click a tab, opens one beside')}><Icon name="split" /></button>{/if}
     </div>
   {/if}
   {#if tabs.active}
     <div class="panes">
-      <FilePane {agent} path={tabs.active} status={statusOf.get(tabs.active) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 0)} />
+      <FilePane {agent} {folder} path={tabs.active} status={statusOf.get(tabs.active) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 0)} />
       {#if wide && tabs.split}
         <div class="sep"></div>
-        <FilePane {agent} path={tabs.split} status={statusOf.get(tabs.split) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 1)} />
+        <FilePane {agent} {folder} path={tabs.split} status={statusOf.get(tabs.split) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 1)} />
       {/if}
     </div>
   {:else}
@@ -361,7 +368,7 @@
   {/if}
 </div>
 </div>
-{#if quickOpen}<QuickOpen {agent} files={files ?? []} onclose={() => (quickOpen = false)} onsearch={searchFor} />{/if}
+{#if quickOpen}<QuickOpen {agent} {folder} files={files ?? []} onclose={() => (quickOpen = false)} onsearch={searchFor} />{/if}
 </div>
 
 <style>

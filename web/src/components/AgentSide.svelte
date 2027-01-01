@@ -12,6 +12,7 @@
   import AgentLaunch from './AgentLaunch.svelte'
   import AgentGit from './AgentGit.svelte'
   import AgentNotes from './AgentNotes.svelte'
+  import AgentPlaceBar from './AgentPlaceBar.svelte'
   import AgentPlan from './AgentPlan.svelte'
   import WebComments from './WebComments.svelte'
   import { webDraft } from '../web-comments.svelte'
@@ -29,6 +30,8 @@
   import { ago } from '../time'
   import { pref, setPref } from '../layout.svelte'
   import { webAskedOf } from '../web-requests.svelte'
+  import { at, folderRef, placeOf, placesOf, shownPlace } from '../places'
+  import { pinPlace, pinnedPlace } from '../place-pins.svelte'
   import { holdEscape, layers } from '../layers.svelte'
   import type { MrDiff } from '../mr-review.svelte'
   import type { Agent } from '../types'
@@ -48,6 +51,34 @@
    */
   const phone = !isDesktop()
 
+  /* ---------- The folder shown ---------- */
+
+  /**
+   * Files and Diff read one of the folders the agent works in (`places.ts`): where it works now,
+   * or the one picked. It does not change under you: with the focus in the panel (a file read, a
+   * note written), the one shown stays, and the bar says where the agent went.
+   */
+  let sideEl = $state<HTMLElement>()
+  const places = $derived(placesOf(agent))
+  const pinned = $derived(pinnedPlace(agent.id))
+  const target = $derived(shownPlace(places, pinned))
+  // svelte-ignore state_referenced_locally
+  let shownAt = $state<string | null>(target)
+  const there = $derived(shownAt === null || places.some((p) => p.path === shownAt && p.known))
+  let pinWas: string | null | undefined
+  $effect(() => {
+    const [next, pin] = [target, pinned]
+    const asked = pinWas !== undefined && pin !== pinWas
+    pinWas = pin
+    if (next === untrack(() => shownAt)) return
+    if (asked || !there || !sideEl?.contains(document.activeElement)) shownAt = next
+  })
+  const folder = $derived(folderRef(agent.id, there ? shownAt : null))
+  function pickPlace(path: string | null) {
+    pinPlace(agent.id, path)
+    shownAt = shownPlace(places, path)
+  }
+
   /* ---------- Diff ---------- */
 
   let branch = $state(pref<boolean>('agents.side.branch', false))
@@ -59,17 +90,31 @@
   let diffError = $state('')
   let diffBusy = $state(false)
   async function loadDiff() {
+    const of = folder
     diffBusy = true
     diffError = ''
     try {
-      diff = await agentDiff(agent.id, branch)
-      changed = syncWithDiff(agent.id, diff)
+      const next = await agentDiff(of, branch)
+      if (of !== folder) return
+      diff = next
+      changed = syncWithDiff(of, next)
     } catch (e) {
-      diffError = String(e)
+      if (of === folder) diffError = String(e)
     } finally {
-      diffBusy = false
+      if (of === folder) diffBusy = false
     }
   }
+  // Another folder: its own diff, read as its tab shows.
+  $effect(() => {
+    void folder
+    return () => {
+      diff = null
+      diffError = ''
+      diffBusy = false
+      since = false
+      changed = new Set()
+    }
+  })
   /** What a diff reads: the same value, the same view. */
   const diffKey = (d: NonNullable<typeof diff>) => `${d.against} ${d.head} ${d.truncated}\n${d.files.map((f) => `${f.old_path}>${f.new_path}:${fingerprint(f.diff)}`).join('\n')}`
   let diffBox = $state<HTMLDivElement>()
@@ -81,12 +126,13 @@
   async function refreshDiff() {
     if (diffBusy || !diff || diffBox?.contains(document.activeElement) && document.activeElement?.matches('textarea, input')) return
     const was = branch
+    const of = folder
     try {
-      const next = await agentDiff(agent.id, branch)
-      if (was !== branch || diffBusy || !diff || diffKey(next) === diffKey(diff) || diffBox?.contains(document.activeElement) && document.activeElement?.matches('textarea, input')) return
+      const next = await agentDiff(of, branch)
+      if (of !== folder || was !== branch || diffBusy || !diff || diffKey(next) === diffKey(diff) || diffBox?.contains(document.activeElement) && document.activeElement?.matches('textarea, input')) return
       const top = diffBox?.scrollTop ?? 0
       diff = next
-      changed = syncWithDiff(agent.id, next)
+      changed = syncWithDiff(folder, next)
       diffError = ''
       await tick()
       if (diffBox) diffBox.scrollTop = top
@@ -100,20 +146,20 @@
   /** Sent notes whose lines read differently in the last diff read. */
   let changed = $state(new Set<string>())
   const review = $derived<ReviewHooks>({
-    notes: notesOf(agent.id).map((n) => ({ ...n, changed: changed.has(n.id) })),
-    add: (n) => addNote(agent.id, { ...n, head: diff?.head ?? '' }),
-    edit: (id, body) => editNote(agent.id, id, body),
-    remove: (id) => removeNote(agent.id, id),
-    resolve: (id) => resolveNote(agent.id, id),
+    notes: notesOf(folder).map((n) => ({ ...n, changed: changed.has(n.id) })),
+    add: (n) => addNote(folder, { ...n, head: diff?.head ?? '' }),
+    edit: (id, body) => editNote(folder, id, body),
+    remove: (id) => removeNote(folder, id),
+    resolve: (id) => resolveNote(folder, id),
   })
-  const pending = $derived(drafts(agent.id))
-  const queued = $derived(isQueued(agent.id))
+  const pending = $derived(drafts(folder))
+  const queued = $derived(isQueued(folder))
   const busy = $derived(agent.state === 'running' && (agent.status === 'running' || agent.status === 'waiting_tool'))
   /** A menu of its on its screen (a permission, its question): Send waits for its answer (`agent-inbox`). */
   const menu = $derived(agent.state === 'running' && !ready(agent.id))
   /** "Since my notes": only the files whose diff moved since the notes were sent. */
   let since = $state(false)
-  const sentDiff = $derived(sentDiffOf(agent.id))
+  const sentDiff = $derived(sentDiffOf(folder))
   const shownDiff = $derived(diff && since && sentDiff ? { ...diff, files: diff.files.filter((f) => sentDiff[f.new_path || f.old_path] !== fingerprint(f.diff)) } : diff)
   /**
    * An image of the diff, kept while what it is read from stays (the view is drawn again when any
@@ -122,8 +168,8 @@
    */
   async function diffImage(path: string, old: boolean): Promise<string> {
     const d = diff
-    const version = old ? (d ? `${d.against}@${d.head}` : null) : await invoke<(string | null)[]>('agent_files_stamps', { id: agent.id, paths: [path] }).then(([s]) => s, () => null)
-    return agentDiffImage(agent.id, path, branch, old, version)
+    const version = old ? (d ? `${d.against}@${d.head}` : null) : await invoke<(string | null)[]>('agent_files_stamps', { ...at(folder), paths: [path] }).then(([s]) => s, () => null)
+    return agentDiffImage(folder, path, branch, old, version)
   }
   let showPrompt = $state(false)
   let sending = $state(false)
@@ -133,7 +179,7 @@
     sending = true
     reviewError = ''
     try {
-      await sendReview(agent.id, how, diff)
+      await sendReview(folder, how, diff)
       showPrompt = false
     } catch (e) {
       reviewError = String(e)
@@ -151,7 +197,7 @@
   let wasBusy = false
   $effect(() => {
     const now = busy
-    if (wasBusy && !now && tab === 'diff' && notesOf(agent.id).some((n) => n.status === 'sent')) void loadDiff()
+    if (wasBusy && !now && tab === 'diff' && notesOf(folder).some((n) => n.status === 'sent')) void loadDiff()
     wasBusy = now
   })
 
@@ -391,7 +437,11 @@
   })
 </script>
 
-<aside class="side">
+{#snippet placeBar()}
+  {#if places.length > 1}<AgentPlaceBar {agent} {places} shown={placeOf(folder)} pinned={pinned !== null && places.some((p) => p.path === pinned)} onpick={pickPlace} />{/if}
+{/snippet}
+
+<aside class="side" bind:this={sideEl}>
   {#if tab === 'activity'}
     <AgentActivityPanel {agent} />
   {:else if tab === 'launch'}
@@ -405,9 +455,11 @@
   {:else if tab === 'tasks'}
     <AgentTasks {agent} onrun={() => (tab = 'shell')} />
   {:else if tab === 'files'}
-    <AgentFiles {agent} onweb={(path) => { tab = 'web'; go(path) }} ondiff={() => (tab = 'diff')} />
+    {@render placeBar()}
+    {#key folder}<AgentFiles {agent} {folder} onweb={placeOf(folder) ? undefined : (path) => { tab = 'web'; go(path) }} ondiff={() => (tab = 'diff')} />{/key}
   {:else if tab === 'diff'}
-    <AgentGit {agent} onchange={loadDiff} />
+    {@render placeBar()}
+    {#if !placeOf(folder)}<AgentGit {agent} onchange={loadDiff} />{/if}
     <div class="bar">
       <div class="seg">
         <button class:on={!branch} onclick={() => setBranch(false)} title={t('Working tree against HEAD')}>{t('Uncommitted')}</button>
@@ -415,7 +467,7 @@
       </div>
       {#if diff}<small class="muted">{t('vs {ref}', { ref: diff.against })}</small>{/if}
       <span class="grow"></span>
-      {#if !phone && sentDiff && notesOf(agent.id).some((n) => n.status === 'sent')}<button class="btn sm" class:on={since} onclick={() => (since = !since)} title={t('Only the files that changed since the notes were sent')}>{t('Since my notes')}</button>{/if}
+      {#if !phone && sentDiff && notesOf(folder).some((n) => n.status === 'sent')}<button class="btn sm" class:on={since} onclick={() => (since = !since)} title={t('Only the files that changed since the notes were sent')}>{t('Since my notes')}</button>{/if}
       <button class="btn sm icon" onclick={loadDiff} disabled={diffBusy} title={t('Compute the diff again')}><Icon name="refresh" spin={diffBusy} /></button>
     </div>
     {#if diffError}<p class="err">{diffError}</p>{/if}
@@ -423,7 +475,7 @@
     <div class="diff" bind:this={diffBox} onkeydown={onDiffKey}>
       {#if shownDiff}
         {#if shownDiff.files.length}
-          {#key shownDiff}<MrDiffView iid="agent:{agent.id}" diff={shownDiff} discussions={[]} me={null} source={(path) => agentFileText(agent.id, path)} image={diffImage} review={phone ? undefined : review} {phone} />{/key}
+          {#key shownDiff}<MrDiffView iid="agent:{folder}" diff={shownDiff} discussions={[]} me={null} source={(path) => agentFileText(folder, path)} image={diffImage} review={phone ? undefined : review} {phone} />{/key}
           {#if shownDiff.truncated}<p class="empty">{t('Diff cut: too large.')}</p>{/if}
         {:else}
           <p class="empty">{since ? t('Nothing changed since the notes were sent.') : branch ? t('No change on this branch.') : t('No change since the last commit.')}</p>
@@ -437,7 +489,7 @@
           <span class="muted">{queued ? t('to send once {agent}’s menu is answered', { agent: nameOf(agent) }) : t('not sent')}</span>
           <span class="grow"></span>
           {#if queued}
-            <button class="btn sm" onclick={() => cancelQueue(agent.id)} title={t('Keep them as drafts')}>{t('Cancel')}</button>
+            <button class="btn sm" onclick={() => cancelQueue(folder)} title={t('Keep them as drafts')}>{t('Cancel')}</button>
             <button class="btn sm" onclick={() => send('interrupt')} disabled={sending} title={t('Stop {agent}’s turn (Esc), then send', { agent: nameOf(agent) })}>{t('Interrupt and send')}</button>
           {:else}
             <button class="btn sm" class:on={showPrompt} onclick={() => (showPrompt = !showPrompt)} title={t('What {agent} will read', { agent: nameOf(agent) })}>{t('Preview')}</button>
@@ -446,8 +498,8 @@
           {/if}
         </div>
         {#if busy && !menu && !queued}<p class="muted note">{t('{agent} is working: it reads them once its turn is over.', { agent: nameOf(agent) })} <button class="link" onclick={() => send('interrupt')} disabled={sending}>{t('Interrupt and send')}</button></p>{/if}
-        {#if reviewError || sendError(agent.id)}<p class="err">{reviewError || sendError(agent.id)}</p>{/if}
-        {#if showPrompt && diff}<pre class="prompt">{composePrompt(pending, diff.files.map((f) => f.new_path || f.old_path))}</pre>{/if}
+        {#if reviewError || sendError(folder)}<p class="err">{reviewError || sendError(folder)}</p>{/if}
+        {#if showPrompt && diff}<pre class="prompt">{composePrompt(pending, diff.files.map((f) => f.new_path || f.old_path), placeOf(folder))}</pre>{/if}
       </div>
     {/if}
   {:else}

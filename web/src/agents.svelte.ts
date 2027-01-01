@@ -1,3 +1,4 @@
+import { at } from './places'
 import type { MrRef } from './mr-ref'
 import { Channel, hasCore, invoke, isDesktop } from './bridge'
 import { closeSettings, saveNow, settingsView } from './settings.svelte'
@@ -594,8 +595,9 @@ export const agentTasks = (id: string) => invoke<TaskSource[]>('agent_tasks', { 
  * is false. `interrupt`: Ctrl-C a busy shell first. Returns the shell's key.
  */
 export const runInShell = (id: string, n: number | null, command: string, opts: { enter?: boolean; interrupt?: boolean } = {}) => invoke<string>('agent_run', { id, n, command, enter: opts.enter ?? true, interrupt: opts.interrupt ?? false })
+// What the side panel reads takes a folder's ref (`places.ts`): the agent's own, or another it works in.
 /** `ignored`: also the files `.gitignore` leaves out (their heavy folders, dependencies and caches, not walked). */
-export const agentFiles = (id: string, ignored = false) => invoke<AgentFileListing>('agent_files', { id, ignored })
+export const agentFiles = (id: string, ignored = false) => invoke<AgentFileListing>('agent_files', { ...at(id), ignored })
 /**
  * Files of the agent's folder downloaded: one file as it is, several or a folder (`dir/`) as
  * `<name>.zip`. On the computer, saved where its dialog says (Downloads first); on a phone, prepared
@@ -608,11 +610,11 @@ export async function downloadAgentFiles(id: string, paths: string[], name: stri
     const [{ save }, { downloadDir, join }] = await Promise.all([import('@tauri-apps/plugin-dialog'), import('@tauri-apps/api/path')])
     const dest = await save({ defaultPath: await join(await downloadDir(), file) })
     if (!dest) return null
-    await invoke('agent_files_export', { id, paths, name, dest })
+    await invoke('agent_files_export', { ...at(id), paths, name, dest })
     return baseName(dest) || file
   }
   // Prepared on the computer, fetched once from its address over HTTP, streamed into the phone's downloads.
-  const d = await invoke<AgentDownload>('agent_files_download', { id, paths, name })
+  const d = await invoke<AgentDownload>('agent_files_download', { ...at(id), paths, name })
   const link = Object.assign(document.createElement('a'), { href: d.url, download: d.name })
   document.body.append(link)
   link.click()
@@ -620,9 +622,9 @@ export async function downloadAgentFiles(id: string, paths: string[], name: stri
   return d.name
 }
 /** Uncommitted (against HEAD), or the whole branch (`branch`: against its base). */
-export const agentDiff = (id: string, branch: boolean) => invoke<AgentDiff>('agent_diff', { id, branch })
+export const agentDiff = (id: string, branch: boolean) => invoke<AgentDiff>('agent_diff', { ...at(id), branch })
 /** A file of an agent's diff, whole, from its working tree: the Markdown preview. */
-export const agentFileText = (id: string, path: string) => invoke<string>('agent_file_text', { id, path })
+export const agentFileText = (id: string, path: string) => invoke<string>('agent_file_text', { ...at(id), path })
 /**
  * An image of its diff as a `data:` URL: from its working tree, or (`old`) as it is in what the diff
  * compares it to. `version` (what it is read from: a revision, the file's stamp) keeps it among the
@@ -630,11 +632,11 @@ export const agentFileText = (id: string, path: string) => invoke<string>('agent
  * read again was 60 ms of git and 20 MB sent.
  */
 export const agentDiffImage = (id: string, path: string, branch: boolean, old: boolean, version?: string | null) => {
-  const read = () => invoke<string>('agent_diff_image', { id, path, branch, old })
+  const read = () => invoke<string>('agent_diff_image', { ...at(id), path, branch, old })
   return version ? once(`${id}\ndiff:${branch}:${old}:${version}:${path}`, read) : read()
 }
 /** A file of the agent's folder for the Files preview (path relative to the folder, as listed). */
-export const agentFilePreview = (id: string, path: string) => invoke<FilePreview>('agent_file_preview', { id, path })
+export const agentFilePreview = (id: string, path: string) => invoke<FilePreview>('agent_file_preview', { ...at(id), path })
 /** An image attached to one of its prompts (its path as typed there), as a `data:` URL; once per path. */
 export const agentAttachment = (id: string, path: string) => once(`${id}\n${path}`, () => invoke<string>('agent_attachment', { id, path }))
 /** Image `n` pasted in one of its prompts (`ConversationTurn.pasted`), as a `data:` URL; once per image. */
@@ -658,7 +660,7 @@ function once(key: string, load: () => Promise<string>): Promise<string> {
   return p
 }
 /** Opens one file of the agent's folder in the `[open_with]` editor. */
-export const openAgentFile = (id: string, path: string) => invoke('agent_open_file', { id, path })
+export const openAgentFile = (id: string, path: string) => invoke('agent_open_file', { ...at(id), path })
 export const agentPages = (id: string, ignored: boolean) => invoke<AgentPage[]>('agent_pages', { id, ignored })
 export const agentArtifacts = (id: string) => invoke<AgentArtifact[]>('agent_artifacts', { id })
 /** Address prefix of an artifact in the Web view (same value as `files::SCRATCHPAD`). */

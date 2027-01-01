@@ -23,6 +23,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("nothing was left in this repository", "aucun agent n’a été laissé dans ce dépôt"),
     ("its folder is gone: {dir}", "son dossier n’existe plus : {dir}"),
     ("this agent has no worktree", "cet agent n’a pas de worktree"),
+    ("{path} is not one of this agent's folders any more", "{path} ne fait plus partie des dossiers de cet agent"),
+    ("{path} is not a repository Prism knows: add it to read it here", "{path} n’est pas un dépôt connu de Prism : ajoutez-le pour le lire ici"),
     ("its worktree {path} was removed", "son worktree {path} a été supprimé"),
     ("its worktree is still there", "son worktree est toujours là"),
     ("its repository is not found", "son dépôt est introuvable"),

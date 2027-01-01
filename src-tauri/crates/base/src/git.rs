@@ -61,6 +61,25 @@ fn guard(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `dir` is the top of a repository of the config, or of a worktree of one: what an agent went to by
+/// itself is read only then. Stricter than `guard`, which lets the folders you chose be any clone: an
+/// agent could make a repository whose config runs its programs, and work there.
+pub fn known(dir: &Path) -> bool {
+    known_in(&TRUSTED.read().unwrap(), dir)
+}
+
+fn known_in(trusted: &[PathBuf], dir: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else { return false };
+    let dotgit = dir.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dotgit) else { return false };
+    if meta.is_dir() {
+        return trusted.contains(&dir);
+    }
+    let text = if meta.is_file() { std::fs::read_to_string(&dotgit).unwrap_or_default() } else { return false };
+    let Some(admin) = text.trim().strip_prefix("gitdir:").and_then(|t| dir.join(t.trim()).canonicalize().ok()) else { return false };
+    trusted.iter().any(|r| admin.parent() == Some(r.join(".git/worktrees").as_path()))
+}
+
 /// The longest a git call may take: one waiting on a credential prompt or a dead remote would
 /// otherwise hold its caller (a refresh loop) for good. Generous, for a push.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -155,6 +174,25 @@ mod tests {
     /// Git runs in a trusted repository and its linked worktrees; not where an agent put a `.git`
     /// of its own: a file pointing elsewhere, or a repository in place of its worktree.
     #[cfg(unix)]
+    #[test]
+    fn knows_a_configured_repository_and_its_worktrees_only() {
+        let base = std::env::temp_dir().join(format!("prism-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["repo/.git/worktrees/wt", "repo/sub", "clone/.git", "wt", "forged"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let base = base.canonicalize().unwrap();
+        std::fs::write(base.join("wt/.git"), format!("gitdir: {}", base.join("repo/.git/worktrees/wt").display())).unwrap();
+        std::fs::write(base.join("forged/.git"), format!("gitdir: {}", base.join("clone/.git").display())).unwrap();
+        let trusted = [base.join("repo")];
+        let known = |d: &str| super::known_in(&trusted, &base.join(d));
+        assert!(known("repo") && known("wt"));
+        assert!(!known("clone"), "a clone the agent made or found by itself");
+        assert!(!known("forged") && !known("repo/sub") && !known("gone"));
+        assert!(!super::known_in(&[], &base.join("repo")), "no repository configured: none known");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn trusts_only_the_config_s_repositories() {
         let dir = std::env::temp_dir().join(format!("prism-git-trust-{}", std::process::id()));

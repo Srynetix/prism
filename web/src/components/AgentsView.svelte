@@ -10,6 +10,7 @@
   import { askWeb } from '../web-requests.svelte'
   import ActionMenu from './ActionMenu.svelte'
   import AgentSide from './AgentSide.svelte'
+  import { elsewhere } from '../places'
   import AgentChat from './AgentChat.svelte'
   import AgentLabels from './AgentLabels.svelte'
   import KindBadge from './KindBadge.svelte'
@@ -593,6 +594,7 @@
               {#if e.kind === 'agent' && e.a.worktree_gone}<span class="pill warn" title={t('Its worktree {path} was removed', { path: e.a.worktree_gone.path })}>{t('worktree removed')}</span>{/if}
               {#if e.kind === 'agent' && e.a.model}<span class="pill model" title={t('The model answering: {model}', { model: e.a.model })}>{modelName(e.a.model)}</span>{/if}
               <span class="br">{where(e)}</span>
+              {#if e.kind === 'agent'}{@render worksIn(e.a)}{/if}
               {#if e.kind === 'agent'}{#each agentPorts(e.a.id) as { port, server } (port)}<span class="pill port" title={t('Listens on :{port} · {server} · open it from its header', { port, server: serverTitle(server) })}>:{port}</span>{/each}{/if}
               {#if e.kind === 'agent' && (e.a.context || e.a.usage)}<span class="use">{#if e.a.context}<ContextGauge context={e.a.context} compact />{/if}{#if e.a.usage}<AgentUsageChip usage={e.a.usage} provider={e.a.provider} compact />{/if}</span>{/if}
             </span>
@@ -601,6 +603,12 @@
         {#if finished && !fold && g.items.length > FINISHED_SHOWN}
           <button class="more" onclick={() => (allFinished = !allFinished)}>{allFinished ? t('Show less') : t('Show {n} more', { n: g.items.length - FINISHED_SHOWN })}</button>
         {/if}
+{/snippet}
+
+<!-- Where its tools work now, when out of its own folder (`places.ts`). -->
+{#snippet worksIn(a: Agent)}
+  {@const p = elsewhere(a)}
+  {#if p}<span class="pill wt" title={t('It works in {path} now{branch}: its Files and Diff can show it', { path: tildePath(p.path), branch: p.branch ? ` (${p.branch})` : '' })}>→ {p.repo}{p.branch ? ` · ${p.branch}` : ''}</span>{/if}
 {/snippet}
 
 {#snippet plus(repo: string)}
@@ -871,6 +879,7 @@
             <span class="path" title="{a.branch ? `${t('Branch {branch}', { branch: a.branch })} · ` : ''}{tildePath(a.worktree ?? a.cwd)}">{a.branch ?? tildePath(a.worktree ?? a.cwd)}</span>
             {#if a.worktree}<span class="pill wt" title={t('Worktree of this agent: {path}', { path: tildePath(a.worktree) })}>{t('worktree')}</span>{/if}
             {#if a.worktree_gone}<span class="pill warn" title={t('Its worktree {path} was removed', { path: tildePath(a.worktree_gone.path) })}>{t('worktree removed')}</span>{/if}
+            {@render worksIn(a)}
             {@render ports(a)}
             <span class="grow"></span>
             {#if a.category}<KindBadge name={a.category} />{/if}
@@ -896,6 +905,7 @@
           {#if a.worktree_gone}<span class="pill warn" title={t('Its worktree {path} was removed', { path: tildePath(a.worktree_gone.path) })}>{t('worktree removed')}</span>{/if}
           {#each a.adopted ?? [] as p (p)}<span class="pill wt" title={t('{path}: created by a command of this agent (a skill)', { path: tildePath(p) })}>+ {baseName(p)}</span>{/each}
           {#each a.also ?? [] as p (p)}<span class="pill wt also" title={t('{path}: its worktree in this repository too, same branch (--add-dir)', { path: tildePath(p) })}>+ {agentRepo({ cwd: p, worktree: p }, live.snapshot) ?? baseName(p)}</span>{/each}
+          {@render worksIn(a)}
           {@render ports(a)}
           <span class="grow"></span>
           <label class="chip" style:--k={a.category ? kindColor(a.category) : null} title={t('Kind: what it does (guessed from its command at launch)')}>

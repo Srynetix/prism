@@ -1062,6 +1062,7 @@ impl Demo {
             worktree_note: None,
             worktree_gone: None,
             adopted: Vec::new(),
+            places: Vec::new(),
             also: Vec::new(),
             branch: Some(branch.into()),
             ticket: Some(format!("SHOP-{ticket}")),
