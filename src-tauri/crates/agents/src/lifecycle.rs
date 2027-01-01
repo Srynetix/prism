@@ -124,6 +124,7 @@ impl Agents {
             extra: Vec::new(),
             legs: Vec::new(),
             resumed: None,
+            forked: None,
             branch: None,
             repo: None,
             created_at: Utc::now(),
@@ -312,7 +313,7 @@ impl Agents {
         }
         let category = launch.category.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).or_else(|| self.kind_of(prompt.as_deref()));
         let (ticket, mr) = prepared.map(|r| (r.ticket, r.mr)).unwrap_or_default();
-        let record = Record { id: id.clone(), provider, title, cwd, prompt, worktree, category, tags: clean_tags(launch.tags), ticket, mr, launch: Some(spec), prepared: false, extra, legs: Vec::new(), resumed: None, branch: None, repo: None, created_at: Utc::now() };
+        let record = Record { id: id.clone(), provider, title, cwd, prompt, worktree, category, tags: clean_tags(launch.tags), ticket, mr, launch: Some(spec), prepared: false, extra, legs: Vec::new(), resumed: None, forked: None, branch: None, repo: None, created_at: Utc::now() };
         self.update_registry(|reg| {
             reg.records.retain(|r| r.id != id);
             reg.records.push(record)
@@ -563,11 +564,15 @@ impl Agents {
         // still missing, asking for it again.
         // In the permission mode it was launched in (plan stays plan).
         let mode = record.launch.as_ref().and_then(|l| l.permission_mode.as_deref());
-        let started = session.is_some() || transcript.as_deref().is_some_and(|t| Path::new(t).is_file()) || claude_conversation_exists(self.home_of(id).as_deref(), &record.id);
+        // A copy of another session, not written yet (no message sent): copied again.
+        let copy = record.forked.as_deref().filter(|_| !claude_conversation_exists(self.home_of(id).as_deref(), session.as_deref().unwrap_or(&record.id)) && !transcript.as_deref().is_some_and(|t| Path::new(t).is_file()));
+        let started = copy.is_some() || session.is_some() || transcript.as_deref().is_some_and(|t| Path::new(t).is_file()) || claude_conversation_exists(self.home_of(id).as_deref(), &record.id);
         // In its worktree: the CLI does not always bring it back there by itself. Removed under it,
         // not in the repository without a word: Resume in the repository, Recreate the worktree.
         let mut cwd = if started { self.dir(id)? } else { self.run_dir(id)? };
-        let argv = if provider == Provider::Claude && !started {
+        let argv = if let Some(source) = copy {
+            provider.fork(&record.id, source, &self.wiring(provider), mode).context(tr("its conversation is not found on this computer"))?
+        } else if provider == Provider::Claude && !started {
             let missing = record.worktree.as_ref().filter(|w| !w.is_dir()).and_then(|w| w.file_name()).map(|n| n.to_string_lossy().into_owned());
             if missing.is_some() {
                 cwd = record.cwd.clone();

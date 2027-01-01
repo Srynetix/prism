@@ -481,7 +481,7 @@ fn file_path(tool: Option<&str>, input: &serde_json::Value, cwd: Option<&Path>) 
 }
 
 /// The file a file tool names, as it does.
-fn named_file<'a>(tool: Option<&str>, input: &'a serde_json::Value) -> Option<&'a str> {
+pub(crate) fn named_file<'a>(tool: Option<&str>, input: &'a serde_json::Value) -> Option<&'a str> {
     match tool {
         Some("apply_patch") => patched_file(input),
         _ => input.get("file_path").or_else(|| input.get("notebook_path")).and_then(|v| v.as_str()).filter(|v| !v.is_empty()),

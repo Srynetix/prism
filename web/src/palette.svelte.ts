@@ -151,7 +151,8 @@ function fileEntries(): Entry[] {
         openAgents(id)
         // Its panel on the folder the file is in, wherever the agent works now.
         const a = live.snapshot?.agents.find((x) => x.id === id)
-        if (a && placesOf(a).length) pinPlace(id, placeOf(agent) ?? placesOf(a)[0].path)
+        const own = a && placesOf(a)[0]?.path
+        if (placeOf(agent) ?? own) pinPlace(id, placeOf(agent) ?? own ?? null)
         agentsView.side = 'files'
         // The editor (CodeMirror) loaded only now: the palette is a phone's too.
         void import('./files-editor.svelte').then((m) => m.openFile(agent, path, { pin: true }))

@@ -587,6 +587,10 @@ pub struct ClaudeSession {
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub path: Option<String>,
+    /// The folder its CLI ran in, under which it finds the session again; never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub cwd: Option<String>,
 }
 
 /// Archived desktop session that had a worktree: enough to tell what it was used for, and

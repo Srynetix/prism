@@ -180,6 +180,12 @@ pub async fn agent_reopen(state: State<'_, AppState>, repo: String) -> Cmd<Strin
     state.agents.reopen(&repo).await.map_err(Into::into)
 }
 
+/// A Claude Desktop session taken on by a new agent, on a copy of its conversation (Resume in Prism).
+#[prism_macros::command]
+pub async fn agent_take_desktop(state: State<'_, AppState>, session: String) -> Cmd<String> {
+    state.agents.take_desktop(&session).await.map_err(Into::into)
+}
+
 /// Restarts Claude on its conversation, even mid-work.
 #[prism_macros::command]
 pub async fn agent_restart(state: State<'_, AppState>, id: String) -> Cmd {

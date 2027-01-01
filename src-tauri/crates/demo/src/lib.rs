@@ -990,6 +990,7 @@ impl Demo {
             repo: None,
             transcript: None,
             path: None,
+            cwd: None,
         };
         vec![
             session("demo-s1", "Why does e2e-checkout flake?", Some("release/2026.10"), SessionStatus::NeedsYou, Some("Should I quarantine the test or raise the timeout?"), 6),
@@ -1241,6 +1242,7 @@ impl Demo {
             repo: None,
             transcript: None,
             path: None,
+            cwd: None,
         }));
         s.usage = Some(ClaudeUsage {
             five_hour: Some(UsageWindow { utilization: 42.0, resets_at: Some(self.in_(130)) }),

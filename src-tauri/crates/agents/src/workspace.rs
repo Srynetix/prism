@@ -21,12 +21,16 @@ impl Agents {
         Ok(worktree.unwrap_or(record.cwd))
     }
 
-    /// The folder its side panel reads: `place`, one of the agent's (`Agent::places`), or its own.
-    /// Any other folder is refused, and one Prism does not know (`git::known`): the agent chose it.
+    /// The folder its side panel reads: `place`, one of the agent's (`Agent::places`) or a clone or
+    /// worktree Prism follows, or its own. Any other folder is refused, and one Prism does not know
+    /// (`git::known`): the agent chose it.
     pub fn dir_at(&self, id: &str, place: Option<&str>) -> Result<PathBuf> {
         let Some(place) = place else { return self.dir(id) };
         let snap = self.inner.hub.subscribe();
-        let listed = snap.borrow().agents.iter().find(|a| a.id == id).is_some_and(|a| a.places.iter().any(|p| p.path == place));
+        let listed = {
+            let s = snap.borrow();
+            s.agents.iter().find(|a| a.id == id).is_some_and(|a| a.places.iter().any(|p| p.path == place) || s.repos.iter().any(|r| r.path == place) || s.worktrees.iter().any(|w| !w.prunable && w.path == place))
+        };
         readable_place(place, listed, prism_base::git::known)
     }
 

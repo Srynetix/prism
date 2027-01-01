@@ -3,7 +3,7 @@
   import { drafts } from '../agent-review.svelte'
   import { isDesktop } from '../bridge'
   import { repoAdd } from '../clones.svelte'
-  import { folderRef } from '../places'
+  import { folderRef, placeName as name } from '../places'
   import { openSettings } from '../settings.svelte'
   import { tildePath } from '../platform'
   import { t, tn } from '../i18n.svelte'
@@ -11,13 +11,15 @@
   import type { AgentPlace } from '../bindings/AgentPlace'
 
   /**
-   * Which folder the Files and Diff tabs read, when an agent works in several (`Agent.places`): it
-   * follows the agent, or stays on the one picked. One of a repository Prism does not know is
-   * named, not read: added to the repositories first.
+   * Which folder the Files and Diff tabs read: one the agent works in (`Agent.places`), which it
+   * follows unless one is picked, or any other clone or worktree Prism follows. One of a
+   * repository Prism does not know is named, not read: added to the repositories first.
    */
-  let { agent, places, shown, pinned, onpick }: {
+  let { agent, places, others, shown, pinned, onpick }: {
     agent: Agent
+    /** Those it works in, its own first. */
     places: AgentPlace[]
+    others: AgentPlace[]
     /** The folder shown; null: the agent's own. */
     shown: string | null
     pinned: boolean
@@ -25,12 +27,12 @@
     onpick: (path: string | null) => void
   } = $props()
 
-  const here = $derived(places.find((p) => p.path === shown) ?? places[0])
+  const here = $derived([...places, ...others].find((p) => p.path === shown) ?? places[0])
   const active = $derived(places.find((p) => p.active) ?? places[0])
-  const name = (p: AgentPlace) => `${p.repo}${p.branch ? ` · ${p.branch}` : ''}`
-  function label(p: AgentPlace, i: number) {
-    const notes = drafts(folderRef(agent.id, i ? p.path : null)).length
-    return [name(p), p.active ? t('works here') : '', notes ? tn(notes, '{n} note', '{n} notes') : '', p.known ? '' : t('not in Prism')].filter(Boolean).join(' — ')
+  const repos = $derived([...new Set(others.map((p) => p.repo))])
+  function label(p: AgentPlace) {
+    const notes = drafts(folderRef(agent.id, p === places[0] ? null : p.path)).length
+    return [name(p), p.active && places.length > 1 ? t('works here') : '', notes ? tn(notes, '{n} note', '{n} notes') : '', p.known ? '' : t('not in Prism')].filter(Boolean).join(' — ')
   }
   function addRepo() {
     repoAdd.publish = ''
@@ -42,7 +44,8 @@
 <div class="places">
   <Icon name="folder" size={12} />
   <select value={here.path} onchange={(e) => onpick(e.currentTarget.value)} aria-label={t('The folder shown')} title={tildePath(here.path)}>
-    {#each places as p, i (p.path)}<option value={p.path} disabled={!p.known}>{label(p, i)}</option>{/each}
+    <optgroup label={t('Where it works')}>{#each places as p (p.path)}<option value={p.path} disabled={!p.known}>{label(p)}</option>{/each}</optgroup>
+    {#each repos as repo (repo)}<optgroup label={repo}>{#each others.filter((p) => p.repo === repo) as p (p.path)}<option value={p.path}>{label(p)}</option>{/each}</optgroup>{/each}
   </select>
   {#if here !== places[0]}<span class="pill" title={t('Out of the agent’s own folder: read here, changed by the agent')}>{t('Read-only')}</span>{/if}
   {#if pinned || (active !== here && active.known)}

@@ -80,6 +80,8 @@ pub struct UsageFold {
     pub located: Option<PathBuf>,
     /// When the transcript was last looked for, not found: searched again only after a while.
     pub searched: Option<std::time::Instant>,
+    /// Claude Code: a copy of another session, what was said before this is that one's.
+    pub since: Option<DateTime<Utc>>,
     /// A reply of a model without a known price: the cost is no longer complete.
     unpriced: bool,
     /// Codex's rollout: the model of its last `turn_context`, and the session's running total, to
@@ -124,10 +126,14 @@ impl UsageFold {
             return;
         }
         if let Some(at) = claude_interruption(line) {
-            self.interrupted = Some(at);
+            if self.since.is_none_or(|s| at >= s) {
+                self.interrupted = Some(at);
+            }
             return;
         }
-        let Some(msg) = serde_json::from_slice::<ClaudeRecord>(line).ok().and_then(ClaudeRecord::reply) else { return };
+        let Some(r) = serde_json::from_slice::<ClaudeRecord>(line).ok() else { return };
+        let copied = self.since.zip(r.timestamp).is_some_and(|(s, t)| t < s);
+        let Some(msg) = r.reply().filter(|_| !copied) else { return };
         if let Some(id) = msg.id && !self.seen.insert(id) {
             return;
         }

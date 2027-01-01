@@ -30,7 +30,8 @@
   import { ago } from '../time'
   import { pref, setPref } from '../layout.svelte'
   import { webAskedOf } from '../web-requests.svelte'
-  import { at, folderRef, placeOf, placesOf, shownPlace } from '../places'
+  import { live } from '../live.svelte'
+  import { at, folderRef, otherPlaces, placeOf, placesHere, shownPlace } from '../places'
   import { pinPlace, pinnedPlace } from '../place-pins.svelte'
   import { holdEscape, layers } from '../layers.svelte'
   import type { MrDiff } from '../mr-review.svelte'
@@ -59,12 +60,13 @@
    * note written), the one shown stays, and the bar says where the agent went.
    */
   let sideEl = $state<HTMLElement>()
-  const places = $derived(placesOf(agent))
+  const places = $derived(placesHere(agent, live.snapshot))
+  const others = $derived(otherPlaces(places, live.snapshot))
   const pinned = $derived(pinnedPlace(agent.id))
-  const target = $derived(shownPlace(places, pinned))
+  const target = $derived(shownPlace(places, pinned, others))
   // svelte-ignore state_referenced_locally
   let shownAt = $state<string | null>(target)
-  const there = $derived(shownAt === null || places.some((p) => p.path === shownAt && p.known))
+  const there = $derived(shownAt === null || [...places, ...others].some((p) => p.path === shownAt && p.known))
   let pinWas: string | null | undefined
   $effect(() => {
     const [next, pin] = [target, pinned]
@@ -76,7 +78,7 @@
   const folder = $derived(folderRef(agent.id, there ? shownAt : null))
   function pickPlace(path: string | null) {
     pinPlace(agent.id, path)
-    shownAt = shownPlace(places, path)
+    shownAt = shownPlace(places, path, others)
   }
 
   /* ---------- Diff ---------- */
@@ -438,7 +440,7 @@
 </script>
 
 {#snippet placeBar()}
-  {#if places.length > 1}<AgentPlaceBar {agent} {places} shown={placeOf(folder)} pinned={pinned !== null && places.some((p) => p.path === pinned)} onpick={pickPlace} />{/if}
+  {#if places.length + others.length > 1}<AgentPlaceBar {agent} {places} {others} shown={placeOf(folder)} pinned={pinned !== null && [...places, ...others].some((p) => p.path === pinned)} onpick={pickPlace} />{/if}
 {/snippet}
 
 <aside class="side" bind:this={sideEl}>

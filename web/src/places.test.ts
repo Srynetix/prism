@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { agentOf, at, elsewhere, folderRef, pathIn, placeOf, shownPlace } from './places'
+import { agentOf, at, elsewhere, folderRef, otherPlaces, pathIn, placeName, placeOf, placesHere, shownPlace } from './places'
 import { composePrompt } from './agent-review.svelte'
 import type { AgentPlace } from './bindings/AgentPlace'
-import type { Agent } from './types'
+import type { Agent, Snapshot } from './types'
 
 const place = (path: string, over: Partial<AgentPlace> = {}): AgentPlace => ({ path, repo: path.split('/').pop()!, branch: 'main', active: false, known: true, ...over })
 
@@ -34,6 +34,27 @@ describe('the folder shown', () => {
     expect(shownPlace(places, '/w/b')).toBeNull()
     expect(elsewhere({ places } as Agent)?.path).toBe('/w/b')
     expect(elsewhere({} as Agent)).toBeNull()
+  })
+})
+
+describe('the other folders Prism follows', () => {
+  const snap = {
+    repos: [{ name: 'app', path: '/w/app' }, { name: 'next', path: '/w/next' }],
+    worktrees: [
+      { path: '/w/app', repo: 'app', branch: 'main', prunable: false },
+      { path: '/w/app.worktrees/x', repo: 'app', branch: 'feat/x', prunable: false },
+      { path: '/w/next.worktrees/y', repo: 'next', branch: 'feat/y', prunable: false },
+      { path: '/w/next.worktrees/gone', repo: 'next', branch: 'old', prunable: true },
+    ],
+  } as unknown as Snapshot
+  const agent = { cwd: '/w/next', worktree: null, branch: 'main' } as unknown as Agent
+  it('offers them all, its repositories first, each once', () => {
+    const own = placesHere(agent, snap)
+    expect(own.map((p) => [p.path, p.repo, p.active])).toEqual([['/w/next', 'next', true]])
+    const others = otherPlaces(own, snap)
+    expect(others.map(placeName)).toEqual(['next · feat/y', 'app · main', 'app · feat/x'])
+    expect(shownPlace(own, '/w/app', others)).toBe('/w/app')
+    expect(shownPlace(own, '/w/app')).toBeNull()
   })
 })
 

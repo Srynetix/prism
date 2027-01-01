@@ -21,6 +21,7 @@ mod gate;
 mod guard;
 pub mod hook;
 mod input;
+mod desktop;
 mod left;
 mod lifecycle;
 pub mod live;
@@ -641,6 +642,8 @@ fn read_agent(r: Record, home: Option<&Path>, repo: Option<&Path>, folds: &mut H
         let u = usages.entry(r.id.clone()).or_default();
         let session = fold.session.as_deref().unwrap_or(&r.id);
         let finds = !r.prepared && r.provider.finds_transcript();
+        // A copy of another session: what that one consumed is not the agent's.
+        u.since = r.forked.as_ref().map(|_| r.created_at);
         locate(fold.transcript.as_deref().map(Path::new), &mut u.located, &mut u.searched, finds, || usage::find_transcript(home, session));
         if let Some(path) = u.located.clone() {
             // Claude Code moved it from session to session (`continued`): every file, each reply
@@ -948,6 +951,7 @@ fn as_session(a: &Agent) -> ClaudeSession {
         repo: None,
         transcript: None,
         path: None,
+        cwd: None,
     }
 }
 
@@ -1213,7 +1217,7 @@ mod tests {
         for d in [repo.join(".claude/worktrees/entered"), planned.clone(), other.clone()] {
             std::fs::create_dir_all(d).unwrap();
         }
-        let r = Record { id: "a".into(), provider: Default::default(), title: "T".into(), cwd: repo.clone(), prompt: None, worktree: Some(planned.clone()), category: None, tags: Vec::new(), ticket: None, mr: None, launch: None, prepared: false, extra: Vec::new(), legs: Vec::new(), resumed: None, branch: None, repo: None, created_at: Utc::now() };
+        let r = Record { id: "a".into(), provider: Default::default(), title: "T".into(), cwd: repo.clone(), prompt: None, worktree: Some(planned.clone()), category: None, tags: Vec::new(), ticket: None, mr: None, launch: None, prepared: false, extra: Vec::new(), legs: Vec::new(), resumed: None, forked: None, branch: None, repo: None, created_at: Utc::now() };
         assert!(own_worktree(&r, &planned));
         assert!(own_worktree(&r, &repo.join(".claude/worktrees/entered")), "one Claude Code made in its folder");
         assert!(!own_worktree(&r, &other), "another agent's");
@@ -1243,6 +1247,7 @@ mod tests {
             extra: Vec::new(),
             legs: Vec::new(),
             resumed: None,
+            forked: None,
             branch: None,
             repo: None,
             created_at: Utc::now(),

@@ -177,6 +177,7 @@ fn summarize(m: RawSession, transcript: Option<&Path>) -> ClaudeSession {
         repo: None,
         transcript: transcript.map(|t| t.display().to_string()),
         path,
+        cwd: m.cwd.filter(|c| !c.is_empty()),
     }
 }
 

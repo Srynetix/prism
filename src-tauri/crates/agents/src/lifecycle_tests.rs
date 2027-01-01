@@ -1282,3 +1282,60 @@ async fn an_agent_just_launched_is_at_work() {
     assert_eq!(b.agents.at_work("", false).await.in_dir(&b.project), None, "stopped");
     assert_eq!(b.agents.at_work("", true).await.in_dir(&b.project), Some("Fresh"), "stopped, not closed");
 }
+
+/// A Claude Desktop session taken on: an agent on a copy of its conversation, copied again until
+/// it is written, the session itself never resumed; closed, its folder stays.
+#[tokio::test]
+async fn a_desktop_session_is_taken_on_as_a_copy() {
+    let b = Bench::new();
+    let home = b.root.join("claude");
+    b.agents.inner.settings.lock().unwrap().accounts = vec![prism_core::config::AgentAccount { name: "Here".into(), cli: Provider::Claude, dir: home.clone(), default: true }];
+    let projects = home.join("projects/-project");
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::create_dir_all(b.project.join(".git")).unwrap();
+    std::fs::create_dir_all(b.root.join("next/.git")).unwrap();
+    let next = b.root.join("next").canonicalize().unwrap();
+    let reply = |n: u32, at: chrono::DateTime<Utc>| {
+        let call = serde_json::json!({ "type": "tool_use", "name": "Write", "input": { "file_path": next.join("a.rs") } });
+        serde_json::json!({ "type": "assistant", "timestamp": at, "cwd": b.project, "message": { "id": format!("msg_{n}"), "model": "claude-opus-5-5", "usage": { "input_tokens": 1000, "output_tokens": 100 }, "content": [call] } }).to_string() + "\n"
+    };
+    let before = reply(1, Utc::now() - chrono::Duration::hours(1));
+    let source = projects.join("cd-34.jsonl");
+    std::fs::write(&source, &before).unwrap();
+    let session = |status: SessionStatus| ClaudeSession {
+        id: "local_1".into(), title: " Work ".into(), folder: "project".into(), worktree: None, branch: None, ticket: None, status, needs_action: None, read: false, last_activity: None, group: None, group_order: None, order_in_group: None,
+        origin: state::SessionOrigin::Desktop, repo: None, transcript: Some(source.display().to_string()), path: None, cwd: Some(b.project.display().to_string()),
+    };
+    let set = |status: SessionStatus| b.hub.update(|s| { s.sessions = vec![session(status)]; true });
+    for busy in [SessionStatus::Running, SessionStatus::WaitingTool] {
+        set(busy);
+        assert!(b.agents.take_desktop("local_1").await.unwrap_err().to_string().contains("not over"));
+    }
+    set(SessionStatus::NeedsYou);
+    assert!(b.agents.take_desktop("local_2").await.is_err());
+
+    let id = b.agents.take_desktop("local_1").await.unwrap();
+    let fork = ["claude", "--resume", "cd-34", "--fork-session", "--session-id", id.as_str()];
+    assert_eq!(b.tmux.argv(&id).unwrap()[..6], fork);
+    let a = b.shown(&id).await.unwrap();
+    assert_eq!((a.title.as_str(), a.cwd.as_str(), a.worktree.is_none()), ("Work", b.project.to_str().unwrap(), true));
+    assert!(a.places.iter().any(|p| Path::new(&p.path) == next), "where it wrote, found in its conversation: {:?}", a.places);
+    assert!(a.usage.is_none());
+    assert_eq!(b.agents.conversation(&id, 10, &[]).await.unwrap().map(|c| c.turns.is_empty()), Some(false), "the session's, until its own");
+
+    // Stopped before its first message, its hooks having named a file never written: copied again.
+    let start = hook::Line { t: Utc::now().timestamp_millis(), event: "SessionStart".into(), session: Some(id.clone()), transcript: Some(projects.join(format!("{id}.jsonl")).display().to_string()), ..Default::default() };
+    hook::append(&b.agents.inner.events, &id, &start).unwrap();
+    b.shown(&id).await.unwrap();
+    b.agents.restart(&id).await.unwrap();
+    assert_eq!(b.tmux.argv(&id).unwrap()[..6], fork);
+
+    // Written: its own resumed, the replies copied not counted as its own.
+    std::fs::write(projects.join(format!("{id}.jsonl")), before.clone() + &reply(2, Utc::now() + chrono::Duration::seconds(5))).unwrap();
+    assert_eq!(b.shown(&id).await.unwrap().usage.map(|u| (u.replies, u.output)), Some((1, 100)));
+    b.agents.restart(&id).await.unwrap();
+    assert_eq!(b.tmux.argv(&id).unwrap()[..3], ["claude".to_string(), "--resume".into(), id.clone()]);
+
+    b.agents.close(&id).await.unwrap();
+    assert!(b.project.is_dir() && std::fs::read_to_string(&source).unwrap() == before, "its folder and the session, as they were");
+}

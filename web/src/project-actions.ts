@@ -32,6 +32,12 @@ export async function reopenLeft(repo: string) {
   openAgents(id)
 }
 
+/** A Claude Desktop session taken on by a new agent, on a copy of its conversation, and shown. */
+export async function takeDesktop(session: string) {
+  const id = await invoke<string>('agent_take_desktop', { session })
+  openAgents(id)
+}
+
 /** Its next ticket to pick, on the boards the tracker reads (Obsidian's name their repository). */
 export function nextOf(repo: string): Ticket | null {
   const pickup = live.snapshot?.pickup

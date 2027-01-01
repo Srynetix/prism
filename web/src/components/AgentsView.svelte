@@ -53,7 +53,7 @@
   import { agentEntry, desktopEntry, FAVORITES, groupEntries, groupLabel, GROUP_BY, shortOf, SORTS, tagsOf, taskOf, TASK_ICON, where, type Entry, type Filter, type GroupBy, type SortBy } from '../agents-list'
   import { t, tn, tc } from '../i18n.svelte'
   import { projectsOf, type Project } from '../projects'
-  import { implement, newAgentIn, nextOf, reopenLeft } from '../project-actions'
+  import { implement, newAgentIn, nextOf, reopenLeft, takeDesktop } from '../project-actions'
   import { namedByQuickAction, quickActionsHere, runQuickAction } from '../quick-actions'
   import RoutineReview from './RoutineReview.svelte'
   import OverlapChip from './OverlapChip.svelte'
@@ -117,6 +117,8 @@
   let launcher: ReturnType<typeof AgentLauncher> | undefined = $state()
   /** An action on the shown agent failed. */
   let error = $state('')
+  /** A Desktop session being taken on. */
+  let taking = $state(false)
   /** The configured repositories, in their order: the groups by repository. */
   const repos = $derived((live.snapshot?.repositories ?? []).map((r) => r.name))
   /** An agent's overlaps with the other agents and worktrees: its chip. */
@@ -760,8 +762,14 @@
       </header>
       <div class="deskpane">
         <div class="deskcard">
-          <div class="hd"><span class="ic"><Icon name="external" /></span><div><b>{t('This session runs in Claude Desktop')}</b><p>{t('Prism reads its status from disk, never its conversation.')}</p></div></div>
+          <div class="hd"><span class="ic"><Icon name="external" /></span><div><b>{t('This session runs in Claude Desktop')}</b><p>{t('Prism reads its status from disk, and its conversation only to resume it here.')}</p></div></div>
           {#if c.needs_action}<div class="ask">? {c.needs_action}</div>{/if}
+          {#if error}<p class="err">{error}</p>{/if}
+          {#if agentsAvailable()}
+            {@const busy = c.status === 'running' || c.status === 'waiting_tool'}
+            <button class="btn primary take" onclick={() => { taking = true; void act(() => takeDesktop(c.id)).finally(() => (taking = false)) }} disabled={taking || busy} title={busy ? t('Its turn is not over: let Claude Desktop finish it, or stop it there first') : t('A Prism agent in the same folder, on a copy of its conversation')}><Icon name="claude" />{t('Resume in Prism')}</button>
+            <p>{busy ? t('Its turn is not over: let Claude Desktop finish it, or stop it there first') : t('In the same folder, on a copy of its conversation: the session stays as it is in Desktop, and the two go on apart.')}</p>
+          {/if}
           {#if desktopUrl(c.id)}<a class="open" href={desktopUrl(c.id)}>{t('Open in Claude Desktop')}</a>{/if}
           <p>{t('Its worktree belongs to Desktop: the Worktrees view removes it once the session is archived.')}</p>
         </div>
@@ -1146,6 +1154,7 @@
   .deskcard .ic { display: inline-flex; padding: 7px; border-radius: var(--r8); background: color-mix(in srgb, var(--src-claude) 18%, transparent); color: var(--src-claude); }
   .deskcard p { margin: 0; color: var(--text-muted); font-size: var(--fs-meta); }
   .deskcard .ask { padding: 8px 10px; border-radius: var(--r8); background: var(--warn-bg); color: var(--warn); }
+  .deskcard .take { align-self: flex-start; }
   .deskcard .open { align-self: flex-start; padding: 4px 12px; border-radius: var(--r6); background: var(--src-claude); color: #fff; text-decoration: none; font-weight: 500; }
 
   .row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }

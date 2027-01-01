@@ -132,7 +132,7 @@ impl Agents {
 
     /// Image `n` pasted in one of its prompts (`Turn::pasted`), as a `data:` URL, for its Chat.
     pub fn pasted_image(&self, id: &str, line: u64, n: usize, part: u32) -> Result<String> {
-        let transcript = self.transcript(id)?.context("no transcript")?;
+        let transcript = self.transcript(id)?.or_else(|| self.copied_from(id)).context("no transcript")?;
         // A turn of a file the conversation continued from (`continued`): `part` files back.
         let chain = crate::continued::chain(&transcript);
         let (t, _) = chain.iter().rev().nth(part as usize).context("no such transcript")?;
@@ -146,7 +146,8 @@ impl Agents {
         // Its question asked or plan proposed, not in its transcript yet (Command Code): a conversation of its own
         // before its first turn is written.
         let waiting = self.inner.folds.lock().unwrap().get(id).and_then(|f| f.waiting.clone());
-        let transcript = self.transcript(id)?;
+        // A Desktop session just taken on: the one it is a copy of, until its first message.
+        let transcript = self.transcript(id)?.or_else(|| self.copied_from(id));
         if transcript.is_none() && waiting.is_none() {
             return Ok(None);
         }

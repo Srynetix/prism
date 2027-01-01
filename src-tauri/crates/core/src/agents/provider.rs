@@ -315,6 +315,18 @@ impl Provider {
         argv
     }
 
+    /// Starts on a copy of the session `source`, under the id `id`: `source` is left as it is, in
+    /// another program's hands (Claude Desktop). Claude Code only.
+    pub fn fork(self, id: &str, source: &str, wiring: &Path, mode: Option<&str>) -> Option<Vec<String>> {
+        if self != Self::Claude || !valid_session(source) || !valid_session(id) {
+            return None;
+        }
+        let mut argv: Vec<String> = [self.program(), "--resume", source, "--fork-session", "--session-id", id, "--settings"].map(String::from).into();
+        argv.push(wiring.display().to_string());
+        argv.extend(self.mode_args(mode));
+        Some(argv)
+    }
+
     /// Picks `session` up again with a first prompt (an agent back on a CLI it ran before), in the
     /// permission `mode` asked: Claude Code, Codex and Antigravity CLI take one on resume; none for the others,
     /// which start a new conversation.
@@ -586,6 +598,13 @@ mod tests {
         assert_eq!(Provider::Codex.with_cli(codex, &cli)[..4], ["codex", "resume", "--model", "gpt-x"]);
         assert!(Provider::OpenCode.resume_with("ses_1", hooks, None, "go").is_none(), "a new conversation instead");
         assert!(Provider::Claude.resume_with("--x", hooks, None, "go").is_none());
+    }
+
+    #[test]
+    fn forks_under_its_own_id() {
+        let fork = |p: Provider, source: &str| p.fork("ab-12", source, Path::new("/h.json"), None);
+        assert_eq!(fork(Provider::Claude, "cd-34").unwrap(), ["claude", "--resume", "cd-34", "--fork-session", "--session-id", "ab-12", "--settings", "/h.json"]);
+        assert!(fork(Provider::Claude, "--dangerously").is_none() && fork(Provider::Codex, "cd-34").is_none());
     }
 
     #[test]
