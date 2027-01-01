@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConversationTool, ConversationTurn } from '../../agents.svelte'
-import { fromPrism, matches, promptImages, proposalCard, publishedCards, segments, silentReply, summarize, sumSteps } from './turns'
+import { fromPrism, matches, promptImages, proposalCard, publishedCards, pushedOut, segments, silentReply, summarize, sumSteps } from './turns'
 
 const tool = (t: Partial<ConversationTool>) => ({ type: 'tool' as const, tool: 'Edit', kind: 'write' as const, what: null, state: 'ok' as const, output: null, diff: [], added: 0, removed: 0, at: null, ms: null, ...t })
 
@@ -138,5 +138,21 @@ describe("the assistant's thread", () => {
   })
   it("keeps a line it told apart from the steps", () => {
     expect(segments([{ type: 'thinking', text: 'hm' } as never, tool({ tool: 'mcp__prism__assistant_tell', kind: 'other' as never, assistant: 'tell', what: '!142 · shop merged' })]).map((s) => s.type)).toEqual(['steps', 'one'])
+  })
+})
+
+describe('pushedOut', () => {
+  const at = (n: number, minute: number) => ({ n, at: `2027-01-01T10:${String(minute).padStart(2, '0')}:00Z`, prompt: `p${minute}`, entries: [] }) as unknown as ConversationTurn
+  it('keeps the turns new ones push out of the page', () => {
+    const held = [at(1, 1), at(2, 2), at(3, 3)]
+    expect(pushedOut(held, [at(2, 2), at(3, 3), at(4, 4)]).map((t) => t.n)).toEqual([1])
+    expect(pushedOut(held, held)).toEqual([])
+  })
+  it('keeps none when the turns are numbered from elsewhere, or none is in both', () => {
+    const held = [at(1, 11), at(2, 12), at(3, 13)]
+    // Read further back: the same turns, ten numbers later.
+    expect(pushedOut(held, [at(9, 9), at(10, 10), at(11, 11), at(12, 12), at(13, 13)])).toEqual([])
+    expect(pushedOut(held, [at(3, 33), at(4, 34)])).toEqual([])
+    expect(pushedOut([], held)).toEqual([])
   })
 })

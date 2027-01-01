@@ -108,6 +108,11 @@
   let more = $state(false)
   /** Its Chat: the calm dock (permission card, keys behind ⌨︎, context as a line). */
   const calm = $derived(tab === 'chat')
+  /** Once open, its Chat stays under the other tabs, hidden: back to it, you are where you left it. */
+  let chatSeen = $state(false)
+  $effect.pre(() => {
+    if (tab === 'chat') chatSeen = true
+  })
   let keysOpen = $state(false)
   let ctxOpen = $state(false)
   const stateWords = $derived(quickAgent ? agentStateLabel(quickAgent, true) : '')
@@ -716,8 +721,8 @@
         <div bind:this={host} class="host"></div>
       </div>
     </div>
-    {#if tab === 'chat'}
-      <div class="over"><ChatView {id} agent={quickAgent} working={quickAgent?.status === 'running'} acts={acts && !stopped} {typing} passkey {tail} onterminal={() => (picked = 'terminal')} onplan={() => (picked = 'plan')} onfiles={() => (picked = 'files')} /></div>
+    {#if chatSeen}
+      <div class="over" class:away={tab !== 'chat'}><ChatView {id} away={tab !== 'chat'} agent={quickAgent} working={quickAgent?.status === 'running'} acts={acts && !stopped} {typing} passkey {tail} onterminal={() => (picked = 'terminal')} onplan={() => (picked = 'plan')} onfiles={() => (picked = 'files')} /></div>
     {/if}
   </div>
   {#if !shell && (context || usage) && (!ctxLine || ctxOpen)}
@@ -854,6 +859,7 @@
   /* The history above the screen, one scroll; the screen one stage tall, measured even under the Chat. */
   .scroller { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .over { position: absolute; inset: 0; display: flex; flex-direction: column; z-index: 1; }
+  .over.away { display: none; }
   /* Under its Chat, the terminal stays attached and laid out, but unseen: a glass theme's Chat (Synthwave) would show it through. */
   .scroller.under { visibility: hidden; }
   .screen { height: 100%; overflow: hidden; padding: 6px 4px; }

@@ -124,6 +124,8 @@ export default {
   'Copy its path': 'Copier son chemin',
   'Cancel': 'Annuler',
   'Open {file} in Files': 'Ouvrir {file} dans Fichiers',
+  'To what came since you last read it': 'Aller à ce qui est arrivé depuis votre dernière lecture',
+  'New since you last read it': 'Nouveau depuis votre dernière lecture',
   'Saving…': 'Enregistrement…',
   'Save': 'Enregistrer',
   'Reading…': 'Lecture…',

@@ -42,6 +42,21 @@ export function summarize(turn: ConversationTurn): TurnSummary {
 }
 
 /**
+ * The turns of `held` that new ones pushed out of the page just read (its last N). None when the
+ * two are not numbered alike (read further back, a long session's turns are numbered from there;
+ * another conversation): no turn is in both.
+ */
+export function pushedOut(held: ConversationTurn[], read: ConversationTurn[]): ConversationTurn[] {
+  if (!read.length || !held.length || held[0].n >= read[0].n) return []
+  const byN = new Map(held.map((t) => [t.n, t]))
+  const alike = read.some((t) => {
+    const was = byN.get(t.n)
+    return !!was && was.at === t.at && was.prompt === t.prompt
+  })
+  return alike ? held.filter((t) => t.n < read[0].n) : []
+}
+
+/**
  * Whether a search's words are all in the turn (any case); its reminders' words only when they are
  * shown where they came (`reminders`), never found where nothing shows them.
  */
