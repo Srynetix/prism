@@ -123,6 +123,7 @@ export default {
   '{name} copied': '{name} copié',
   'Copy its path': 'Copier son chemin',
   'Cancel': 'Annuler',
+  'Open {file} in Files': 'Ouvrir {file} dans Fichiers',
   'Saving…': 'Enregistrement…',
   'Save': 'Enregistrer',
   'Reading…': 'Lecture…',

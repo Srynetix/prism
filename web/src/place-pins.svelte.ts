@@ -10,3 +10,11 @@ export function pinPlace(id: string, path: string | null) {
   else pins[id] = path
   setPref(KEY, $state.snapshot(pins))
 }
+
+/** A folder its side panel is asked to show (a file opened from its Chat), without staying on it: taken by the panel. */
+const asked = $state<Record<string, { place: string | null }>>({})
+export function askPlace(id: string, place: string | null) {
+  asked[id] = { place }
+}
+export const placeAskedOf = (id: string) => asked[id]
+export const takePlace = (id: string) => delete asked[id]

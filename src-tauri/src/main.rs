@@ -280,6 +280,7 @@ fn export_bindings() {
     agents::activity::Activity::export_all(&cfg).unwrap();
     state::AgentCost::export_all(&cfg).unwrap();
     agents::files::Listing::export_all(&cfg).unwrap();
+    agents::files::Named::export_all(&cfg).unwrap();
     agents::files::Diff::export_all(&cfg).unwrap();
     agents::files::OverlapDiff::export_all(&cfg).unwrap();
     agents::files::Preview::export_all(&cfg).unwrap();

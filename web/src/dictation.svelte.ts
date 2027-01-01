@@ -98,6 +98,16 @@ export function filesOfAgent(agent: string): string[] {
   return [...seen]
 }
 
+/** The paths an agent's conversation read or wrote, as its Chat shows them, newest first, 200 at most. */
+export function touchedBy(agent: string): string[] {
+  const seen = new Set<string>()
+  for (const turn of conversations.get(agent)?.turns.toReversed() ?? []) {
+    for (const e of turn.entries) if (e.type === 'tool' && (e.kind === 'read' || e.kind === 'write') && e.what) seen.add(e.what)
+    if (seen.size >= 200) break
+  }
+  return [...seen].slice(0, 200)
+}
+
 /** The microphone muted, turned off or too low (the Sound block, `[sound]`): nothing would be heard. */
 export function micWarning(): MicWarning | null {
   const s = live.snapshot?.blocks?.sound as SoundState | undefined

@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 
 use super::{job_id, Demo, HELM, HOST, PROJECT, STAGE_JOBS};
 use crate::{
-    agents::files::{Diff, FileEntry, Found, Listing, Match, OverlapDiff, Preview, Query},
+    agents::files::{Diff, FileEntry, Found, Listing, Match, Named, OverlapDiff, Preview, Query},
     collectors::{
         calendar::{Attendee, EventDetails},
         environments::{PodInfo, PodLog},
@@ -1799,6 +1799,18 @@ pub fn agent_preview(s: &Snapshot, id: &str, path: &str) -> Result<Preview> {
         None => (None, false),
     };
     Ok(Preview::Text { size: text.len() as u64, text, head, new, stamp: "demo".into() })
+}
+
+/// The demo's files an agent's Chat names: by their path, or its end when one file only ends so.
+pub fn agent_named(s: &Snapshot, id: &str, names: &[String]) -> Result<Vec<Option<Named>>> {
+    let files = agent_files(s, id)?.files;
+    Ok(names
+        .iter()
+        .map(|n| {
+            let ends: Vec<&FileEntry> = files.iter().filter(|f| f.path == *n || f.path.ends_with(&format!("/{n}"))).collect();
+            if let [one] = ends[..] { Some(Named { place: None, path: one.path.clone() }) } else { None }
+        })
+        .collect())
 }
 
 /// The Files search over the demo's files, plain text (a regex read as such).

@@ -32,7 +32,7 @@
   import { webAskedOf } from '../web-requests.svelte'
   import { live } from '../live.svelte'
   import { at, folderRef, otherPlaces, placeOf, placesHere, shownPlace } from '../places'
-  import { pinPlace, pinnedPlace } from '../place-pins.svelte'
+  import { pinPlace, pinnedPlace, placeAskedOf, takePlace } from '../place-pins.svelte'
   import { holdEscape, layers } from '../layers.svelte'
   import type { MrDiff } from '../mr-review.svelte'
   import type { Agent } from '../types'
@@ -64,16 +64,30 @@
   const others = $derived(otherPlaces(places, live.snapshot))
   const pinned = $derived(pinnedPlace(agent.id))
   const target = $derived(shownPlace(places, pinned, others))
+  // Opened by a file named in its Chat: on that file's folder from the start.
   // svelte-ignore state_referenced_locally
-  let shownAt = $state<string | null>(target)
+  const first = placeAskedOf(agent.id)
+  // svelte-ignore state_referenced_locally
+  let shownAt = $state<string | null>(first ? first.place : target)
   const there = $derived(shownAt === null || [...places, ...others].some((p) => p.path === shownAt && p.known))
   let pinWas: string | null | undefined
   $effect(() => {
     const [next, pin] = [target, pinned]
-    const asked = pinWas !== undefined && pin !== pinWas
+    const opening = pinWas === undefined
+    const asked = pin !== pinWas
     pinWas = pin
+    if (opening) return
     if (next === untrack(() => shownAt)) return
     if (asked || !there || !sideEl?.contains(document.activeElement)) shownAt = next
+  })
+  // A file opened from its Chat: its folder, until the agent moves or another is picked.
+  $effect(() => {
+    const asked = placeAskedOf(agent.id)
+    if (!asked) return
+    untrack(() => {
+      shownAt = asked.place
+      takePlace(agent.id)
+    })
   })
   const folder = $derived(folderRef(agent.id, there ? shownAt : null))
   function pickPlace(path: string | null) {

@@ -314,6 +314,7 @@ commands! {
     agents::agent_diff_image: Read [phone: state, id: String, place: Option<String>, path: String, branch: bool, old: bool],
     agents::agent_page_text: Read [phone: state, id: String, path: String; sync],
     agents::agent_file_preview: Read [phone: state, id: String, place: Option<String>, path: String],
+    agents::agent_files_named: Read [phone: state, id: String, names: Vec<String>, seen: Vec<String>],
     agents::agent_files_search: Read [phone: state, id: String, place: Option<String>, query: crate::agents::files::Query],
     agents::agent_files_stamps: Read [phone: state, id: String, place: Option<String>, paths: Vec<String>; sync],
     agents::agent_attachment: Read [phone: state, id: String, path: String; sync],

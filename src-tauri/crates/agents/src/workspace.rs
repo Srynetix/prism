@@ -211,6 +211,46 @@ impl Agents {
         files::preview(&self.dir_at(id, place)?, path).await
     }
 
+    /// The files its Chat names (`files::named`): where it works now first, then its own folder, the
+    /// others it works in; one named whole, in any clone or worktree Prism follows too. Each folder
+    /// is one its side panel reads (`dir_at`).
+    pub async fn named(&self, id: &str, names: Vec<String>, seen: &[String]) -> Result<Vec<Option<files::Named>>> {
+        let home = dirs::home_dir();
+        let names: Vec<String> = names.into_iter().map(|n| match (n.strip_prefix("~/"), &home) {
+            (Some(rest), Some(h)) => h.join(rest).display().to_string(),
+            _ => n,
+        }).collect();
+        let (places, others): (Vec<(String, bool)>, Vec<String>) = {
+            let snap = self.inner.hub.subscribe();
+            let s = snap.borrow();
+            let a = s.agents.iter().find(|a| a.id == id).context(tr("unknown agent"))?;
+            let whole = names.iter().any(|n| std::path::Path::new(n).is_absolute());
+            let others = s.repos.iter().map(|r| &r.path).chain(s.worktrees.iter().filter(|w| !w.prunable).map(|w| &w.path)).filter(|_| whole);
+            (a.places.iter().filter(|p| p.known).map(|p| (p.path.clone(), p.active)).collect(), others.cloned().collect())
+        };
+        let at = |place: &String| Some(files::Folder { dir: self.dir_at(id, Some(place)).ok()?, place: Some(place.clone()) });
+        let own = self.dir(id).ok();
+        // Its own folder by its place too when it was launched under the top of its repository.
+        let other = |p: &&(String, bool)| own.as_deref() != Some(std::path::Path::new(&p.0));
+        let mut folders: Vec<files::Folder> = own.iter().map(|dir| files::Folder { place: None, dir: dir.clone() }).collect();
+        folders.extend(places.iter().filter(other).filter_map(|(p, _)| at(p)));
+        // Where it works now first: its own folder, unless it went elsewhere.
+        if let Some((now, _)) = places.iter().find(|(p, active)| *active && !own.as_ref().is_some_and(|o| o.starts_with(p)))
+            && let Some(i) = folders.iter().position(|f| f.place.as_ref() == Some(now))
+        {
+            folders[..=i].rotate_right(1);
+        }
+        let found = files::named(folders, &names, seen).await;
+        // Named whole, in a folder the agent does not work in.
+        let left: Vec<String> = names.iter().zip(&found).filter(|(n, f)| f.is_none() && std::path::Path::new(n).is_absolute()).map(|(n, _)| n.clone()).collect();
+        if left.is_empty() {
+            return Ok(found);
+        }
+        let more = files::named(others.iter().filter(|p| left.iter().any(|n| std::path::Path::new(n).starts_with(p))).filter_map(at).collect(), &left, &[]).await;
+        let more: std::collections::HashMap<String, files::Named> = left.into_iter().zip(more).filter_map(|(n, f)| Some((n, f?))).collect();
+        Ok(names.iter().zip(found).map(|(n, f)| f.or_else(|| more.get(n).cloned())).collect())
+    }
+
     /// Lines of the agent's folder matching the Files tab's search.
     pub async fn search(&self, id: &str, place: Option<&str>, query: &files::Query) -> Result<files::Found> {
         files::search(&self.dir_at(id, place)?, query).await

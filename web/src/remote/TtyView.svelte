@@ -717,7 +717,7 @@
       </div>
     </div>
     {#if tab === 'chat'}
-      <div class="over"><ChatView {id} agent={quickAgent} working={quickAgent?.status === 'running'} acts={acts && !stopped} {typing} passkey {tail} onterminal={() => (picked = 'terminal')} onplan={() => (picked = 'plan')} /></div>
+      <div class="over"><ChatView {id} agent={quickAgent} working={quickAgent?.status === 'running'} acts={acts && !stopped} {typing} passkey {tail} onterminal={() => (picked = 'terminal')} onplan={() => (picked = 'plan')} onfiles={() => (picked = 'files')} /></div>
     {/if}
   </div>
   {#if !shell && (context || usage) && (!ctxLine || ctxOpen)}

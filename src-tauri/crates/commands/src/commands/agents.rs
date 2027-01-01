@@ -1060,6 +1060,16 @@ pub async fn agent_file_preview(state: State<'_, AppState>, id: String, place: O
     state.agents.preview(&id, place.as_deref(), &path).await.map_err(Into::into)
 }
 
+/// The files an agent's Chat names, each where it is (none: no such file), to open them in its
+/// Files tab; `seen`: those it read or wrote, which tell two of the same name apart.
+#[prism_macros::command]
+pub async fn agent_files_named(state: State<'_, AppState>, id: String, names: Vec<String>, seen: Vec<String>) -> Cmd<Vec<Option<crate::agents::files::Named>>> {
+    if crate::demo::active() {
+        return crate::demo::details::agent_named(&state.hub.subscribe().borrow(), &id, &names).map_err(Into::into);
+    }
+    state.agents.named(&id, names, &seen).await.map_err(Into::into)
+}
+
 /// Lines of an agent's folder matching its Files tab's search (`git grep`).
 #[prism_macros::command]
 pub async fn agent_files_search(state: State<'_, AppState>, id: String, place: Option<String>, query: crate::agents::files::Query) -> Cmd<crate::agents::files::Found> {

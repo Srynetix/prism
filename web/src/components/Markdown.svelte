@@ -9,6 +9,8 @@
   import { live } from '../live.svelte'
   import { openMrOptions } from '../mr-choice.svelte'
   import { mrKey } from '../mr-ref'
+  import { fileNamed, filesHost, withFiles } from '../chat-files.svelte'
+  import FileName from './chat/FileName.svelte'
   import RemoteImage from './RemoteImage.svelte'
   import Icon from './Icon.svelte'
   import { t, tn } from '../i18n.svelte'
@@ -29,7 +31,7 @@
    * With `onimage`, a click on such an image calls it with its URL.
    * `mrs`: an agent's words — the MRs they name (`!1957`) open their panel, as in its Terminal;
    * their images are links, never fetched, their code blocks copied with a button. `scope`: the repositories that agent works in
-   * (`mrScopeOf`), whose MRs its `!1957` are.
+   * (`mrScopeOf`), whose MRs its `!1957` are. In its Chat, the files they name open in its Files tab.
    * `mention`: a comment's mentions drawn as chips, mine lit (see `MentionMarks`).
    */
   let {
@@ -55,6 +57,13 @@
   const resolve = (href: string) => (href.startsWith('/') ? (forge ? forgeLink(forge, href) : undefined) : href)
 
   const blocks = $derived(parsed ?? (plain ? [{ kind: 'paragraph' as const, spans: inline(text) }] : parse(text)))
+
+  /** The Chat these words are in: the files they name are links. */
+  const files = filesHost()
+  function said(list: Span[]): Span[] {
+    const host = files()
+    return withMrs(host ? withFiles(list, (name) => fileNamed(host.id, name)) : list, scope)
+  }
 
   const CALLOUT = { tip: t('Tip'), note: t('Note'), warning: t('Careful') }
 
@@ -92,13 +101,14 @@
 </script>
 
 {#snippet spans(list: Span[])}
-  {@const shown = forge ? withEmoji(list, onGithubWeb(forge), projectOf(forge)) : mrs && hasCore() ? withMrs(list, scope) : list}
+  {@const shown = forge ? withEmoji(list, onGithubWeb(forge), projectOf(forge)) : mrs && hasCore() ? said(list) : list}
   {#each mention ? withMentions(shown, mention) : shown as s, i (i)}
     {#if s.mention}<span class="mention" class:me={s.mention === 'me'} class:b={s.bold} class:i={s.italic}>{s.text}</span>
     {:else if s.emoji}<CustomEmoji url={s.emoji} name={s.text} />
     {:else if s.local}{#if images?.[s.image!] && onimage}<button class="local zoom" onclick={() => onimage(images[s.image!], s.text)} title={t('{text} · click to enlarge', { text: s.text })} style:max-width={s.width ? `min(${s.width}px, 100%)` : undefined}><img src={images[s.image!]} alt={s.text} /></button>{:else if images?.[s.image!]}<img class="local" src={images[s.image!]} alt={s.text} title={s.text} style:max-width={s.width ? `min(${s.width}px, 100%)` : undefined} />{:else}<span><Icon name="image" /> {s.text}</span>{/if}
     {:else if s.image}<span class="inline-img"><RemoteImage url={s.image} alt={s.text} width={s.width} {forge} fetched={!mrs} onopen={onimage ? () => onimage(s.image!, s.text) : undefined} /></span>
     {:else if s.action && onaction}<button class="action" onclick={() => onaction(s.action!)}>{s.text}</button>
+    {:else if s.file && files()}<FileName host={files()!} file={s.file} text={s.text} code={s.code} />
     {:else if s.mr !== undefined}<button class="ticket" onclick={(e) => openMrOptions(s.mr!, below(e.currentTarget))} title={mrTitle(s.mr, s.text)}>{s.text}</button>
     {:else if s.ticket && canPreview()}<button class="ticket" onclick={() => openTicket(s.ticket!)} title={t('Preview {ticket}', { ticket: s.ticket })}>{s.text}</button>
     {:else if s.href && resolve(s.href)}<a href={resolve(s.href)} target="_blank" rel="noreferrer" title={resolve(s.href)} class:b={s.bold} class:i={s.italic} class:s={s.strike} class:c={s.code}>{#if s.icon}<Icon name={s.icon} /> {/if}{s.text}</a>

@@ -170,6 +170,7 @@ export function setSplit(agent: string, path: string | null) {
 
 function forget(key: string) {
   buffers.delete(key)
+  jumps.delete(key)
   delete metas[key]
 }
 
@@ -303,8 +304,16 @@ export function attachView(key: string, view: EditorView | null, previous: strin
   views.set(key, view)
   if (view.state !== b.state) view.setState(b.state)
   view.dispatch({ effects: prefsEffects(prefsFor(key)) })
+  const line = jumps.get(key)
+  if (!line) return
+  jumps.delete(key)
+  // Once it is laid out: it has no height yet.
+  requestAnimationFrame(() => views.get(key) === view && goToLine(b.agent, b.path, line))
 }
 export const detachView = (key: string, view: EditorView) => views.get(key) === view && views.delete(key)
+
+/** Lines to go to once an editor shows their file: it opened with the panel, not there yet. */
+const jumps = new Map<string, number>()
 
 export function goToLine(agent: string, path: string, line: number, search?: SearchQuery) {
   const key = keyOf(agent, path)
@@ -313,6 +322,7 @@ export function goToLine(agent: string, path: string, line: number, search?: Sea
   const n = Math.max(1, Math.min(line, b.state.doc.lines))
   const l = b.state.doc.line(n)
   const view = views.get(key)
+  if (!view) jumps.set(key, n)
   apply(key, { selection: EditorSelection.cursor(l.from), effects: [EditorView.scrollIntoView(l.from, { y: 'center' }), ...(search ? [setSearchQuery.of(search)] : [])] })
   if (view) {
     if (search) openSearchPanel(view)

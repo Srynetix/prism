@@ -7,6 +7,8 @@
 <script lang="ts">
   import { holdEscape } from '../../layers.svelte'
   import { mrScopeOf } from '../../linkify'
+  import { fileMention, fileNamed, forgetFiles, openNamed, recheckFiles, setFilesHost } from '../../chat-files.svelte'
+  import FileName from './FileName.svelte'
   import { untrack } from 'svelte'
   import { pollsShown } from '../../polls.svelte'
   import { clock } from '../../clock.svelte'
@@ -70,7 +72,7 @@
    * Its plans (plan mode) as cards, commented on passage by passage and answered here (PlanCard);
    * its long answers commented on too (`[agents] comment_answers`, CommentedAnswer).
    */
-  let { id, agent, working, acts, typing, passkey = false, tail = [], wide = false, pending = null, onlanded, onterminal, onplan, onweb }: {
+  let { id, agent, working, acts, typing, passkey = false, tail = [], wide = false, pending = null, onlanded, onterminal, onplan, onweb, onfiles }: {
     id: string
     /** Its chain, as a chip of the rail. */
     agent?: Agent
@@ -93,9 +95,31 @@
     onplan?: () => void
     /** Shows a page of its folder or scratchpad in its Web tab (an artifact it published). */
     onweb?: (address: string) => void
+    /** Shows its Files tab: the files it names are links that open there. */
+    onfiles?: () => void
   } = $props()
   /** The repositories it works in, whose MRs its `!12` name. */
   const mrScope = $derived(mrScopeOf(id, shared.snapshot))
+
+  /** The files it names are links; looked for again after each turn, and where it goes to work. */
+  setFilesHost(() => (onfiles ? { id, open: onfiles } : null))
+  const here = $derived((agent?.places ?? []).filter((p) => p.active || p.known).map((p) => `${p.path}${p.active ? '*' : ''}`).join('\n'))
+  $effect(() => {
+    const agentId = id
+    return () => void forgetFiles(agentId)
+  })
+  $effect(() => {
+    void here
+    untrack(() => recheckFiles(id, true))
+  })
+  $effect(() => {
+    if (!working) untrack(() => recheckFiles(id))
+  })
+  /** The file a read or an edit names, once found. */
+  const fileOf = (t: ConversationTool) => {
+    const m = onfiles && (t.kind === 'read' || t.kind === 'write') && t.what ? fileMention(t.what) : null
+    return m && fileNamed(id, m.name)
+  }
 
   const PAGE = 30
   /** All its turns (the backend's limit too): Prism reads its transcript further back for them. */
@@ -545,7 +569,7 @@
       <span class="st ok"><Icon name="check" /></span>
     </button>
     {#if open[row.key]}
-      <div class="reads">{#each row.tools as t, i (i)}<div><b>{t.tool}</b> {t.what ?? ''}</div>{/each}</div>
+      <div class="reads">{#each row.tools as t, i (i)}{@const f = fileOf(t)}<div><b>{t.tool}</b> {#if f}<FileName host={{ id, open: onfiles! }} file={f} text={t.what ?? ''} />{:else}{t.what ?? ''}{/if}</div>{/each}</div>
       {#if remindersMode === 'shown'}{#each remindersOf(row.tools.map((t) => ({ type: 'tool' as const, ...t }))) as r, i (i)}{@render reminder(r, `${row.key}:r${i}`)}{/each}{/if}
     {/if}
   {:else if row.entry.type === 'text'}
@@ -654,6 +678,8 @@
     </div>
   {:else}
     {@const t = row.entry}
+    {@const f = fileOf(t)}
+    <div class="tr" class:named={f} class:joined={t.diff.length > 0 && isOpen(row.key, t)}>
     <button class="tool" class:failed={t.state === 'failed'} class:edit={t.diff.length > 0} class:opened={detailed(t) && isOpen(row.key, t)} onclick={() => detailed(t) && toggleCall(row.key, t)} aria-expanded={detailed(t) ? isOpen(row.key, t) : undefined}>
       <Icon name={ICONS[t.kind]} /><b>{t.tool}</b><span class="what" class:path={t.kind === 'write' || t.kind === 'read'}><bdi>{t.what ?? ''}</bdi></span>
       {#if t.added || t.removed}<span class="n"><i class="add">+{t.added}</i> <i class="del">−{t.removed}</i></span>{/if}
@@ -661,6 +687,8 @@
       {#if t.state === 'running' && t.at}<span class="dur">{since(t.at)}</span>{:else if t.ms !== null && t.ms >= 1000}<span class="dur">{dur(t.ms)}</span>{/if}
       {#if t.state === 'running'}<span class="st run"><span class="dot warn pulse"></span></span>{:else if t.state === 'failed'}<span class="st ko"><Icon name="fail" /></span>{:else}<span class="st ok"><Icon name="check" /></span>{/if}
     </button>
+    {#if f}<button class="go" onclick={() => openNamed({ id, open: onfiles! }, f)} title={tr('Open {file} in Files', { file: t.what ?? f.path })} aria-label={tr('Open {file} in Files', { file: t.what ?? f.path })}><Icon name="files" size={12} /></button>{/if}
+    </div>
     {#if t === running && live?.output.length}
       <pre class="out">{live.output.join('\n')}</pre>
     {/if}
@@ -944,8 +972,15 @@
   .tool.failed { border-color: color-mix(in srgb, var(--ko) 45%, var(--border)); }
   .reads { margin: -4px 0 0 30px; font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--text-muted); overflow-wrap: anywhere; }
   .reads b { color: var(--text); font-weight: 600; font-family: var(--sans); }
+  /* A call on a file: its row, and at its end the file in Files. */
+  .tr { position: relative; }
+  .tr.named .tool { padding-right: 34px; }
+  .go { position: absolute; top: 0; right: 4px; bottom: 0; display: inline-flex; align-items: center; margin: auto 0; height: 24px; padding: 0 6px; border: 0; border-radius: var(--r6); background: none; color: var(--text-muted); cursor: pointer; }
+  .go:hover { color: var(--accent); background: var(--surface-muted); }
+  :global(html.remote) .tr.named .tool { padding-right: 44px; }
+  :global(html.remote) .go { height: 32px; padding: 0 11px; }
   .tool.opened.edit { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-  .tool.opened.edit + .diff { margin-top: -9px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+  .tr.joined + .diff { margin-top: -9px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
   .diff .all { display: block; width: 100%; padding: 3px 10px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
   .diff .all:hover { color: var(--accent); }
   .said-box { position: relative; }
