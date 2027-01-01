@@ -2,6 +2,7 @@
 import type { FactKind } from "./FactKind";
 import type { LaunchSpec } from "./LaunchSpec";
 import type { ProposalAction } from "./ProposalAction";
+import type { StandingSpec } from "./StandingSpec";
 
 /**
  * A proposal of the assistant, waiting for the user's click in its Chat.
@@ -43,6 +44,10 @@ source?: string,
  * A fact's kind.
  */
 fact_kind?: FactKind, 
+/**
+ * A standing order to take.
+ */
+standing?: StandingSpec, 
 /**
  * Why, in the assistant's words.
  */

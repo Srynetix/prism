@@ -247,7 +247,7 @@ mod tests {
     /// module's, registered by `handler()`.
     #[test]
     fn the_desk_commands_are_here() {
-        let sources = [include_str!("mod.rs"), include_str!("profiles.rs"), include_str!("../machines.rs"), include_str!("../dictation.rs"), include_str!("../zoom.rs"), include_str!("../ask.rs")].concat();
+        let sources = [include_str!("mod.rs"), include_str!("profiles.rs"), include_str!("../machines.rs"), include_str!("../dictation.rs"), include_str!("../zoom.rs"), include_str!("../ask.rs"), include_str!("../claude_window.rs")].concat();
         let handler = &sources[sources.find("generate_handler![").unwrap()..];
         let handler = &handler[..handler.find("];").unwrap()];
         for name in prism_commands::commands::DESK {

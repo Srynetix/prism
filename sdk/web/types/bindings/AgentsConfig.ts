@@ -162,6 +162,12 @@ view: 'chat' | 'terminal',
  */
 fold_steps: boolean, 
 /**
+ * How an agent's Chat opens, as Claude Desktop's views: `summary`, its words and your prompts
+ * with one line per turn for what it did; `normal`, its steps folded (`fold_steps`); `verbose`,
+ * one line per call. Each Chat can switch for itself. Any other value reads as `normal`.
+ */
+chat_view: 'summary' | 'normal' | 'verbose', 
+/**
  * In an agent's Chat (Claude Code), what Claude Code sent it besides your words — its
  * reminders (`<system-reminder>`), a hook's context, a file changed under it: `marker`, out of
  * the conversation, a ⓘ at the end of the turn (or on the call) showing them on a click;
