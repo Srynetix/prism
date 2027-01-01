@@ -102,9 +102,13 @@
   let picked = $state<Tab | null>(untrack(() => !shell && agentsView.onTerminal) ? 'terminal' : null)
   agentsView.onTerminal = false
   const tab = $derived<Tab>(picked ?? (chats ? 'chat' : 'terminal'))
-  /** The tabs always shown (and the one picked among the others); the others behind More. */
+  /** The tabs always shown, and the last one picked among the others: from its Chat to a file and back, a tap each way. The others behind More. */
   const MAIN: Tab[] = ['chat', 'terminal', 'diff']
-  const shownTabs = $derived(TABS.filter(([tb]) => MAIN.includes(tb) || tb === tab))
+  let extra = $state<Tab | null>(null)
+  $effect(() => {
+    if (!MAIN.includes(tab)) extra = tab
+  })
+  const shownTabs = $derived(TABS.filter(([tb]) => MAIN.includes(tb) || tb === tab || tb === extra))
   let more = $state(false)
   /** Its Chat: the calm dock (permission card, keys behind ⌨︎, context as a line). */
   const calm = $derived(tab === 'chat')

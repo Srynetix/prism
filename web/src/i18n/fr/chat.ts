@@ -112,7 +112,6 @@ export default {
   'List cut: filter to narrow.': 'Liste coupée : filtrez pour la réduire.',
   '{n} line': '{n} ligne',
   '{n} lines': '{n} lignes',
-  'Edit it here': 'Le modifier ici',
   'Edit': 'Modifier',
   'Show the Markdown source': 'Afficher la source Markdown',
   'Source': 'Source',

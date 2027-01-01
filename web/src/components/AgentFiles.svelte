@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { isDesktop } from '../bridge'
   import Icon from './Icon.svelte'
   import Gutter from './Gutter.svelte'
   import FilePane from './files/FilePane.svelte'
   import FileSearch from './files/FileSearch.svelte'
   import QuickOpen from './files/QuickOpen.svelte'
   import { agentFiles, downloadAgentFiles, type AgentFile } from '../agents.svelte'
-  import { agentWorking, applySettings, checkStamps, closeTab, filesSettings, hasPending, keyOf, metaOf, openFile, paletteFiles, pinTab, saveBuffer, savePending, setSplit, tabsOf } from '../files-editor.svelte'
+  import { agentWorking, applySettings, checkStamps, closeTab, fileShown, filesSettings, hasPending, keyOf, metaOf, openFile, paletteFiles, phoneFile, pinTab, saveBuffer, savePending, setSplit, showList, tabsOf } from '../files-editor.svelte'
   import { armer } from '../armed.svelte'
   import { keyedAction } from '../app-menu'
   import { paletteKey, paletteOn } from '../palette.svelte'
@@ -25,7 +26,8 @@
    * opens. ⌘P opens a file by its name. "Ignored" lists the files `.gitignore` leaves out too
    * (dimmed). ⬇ downloads the selected folder, or else the files listed, as a zip.
    * Narrow, the tree on top and the file in a card below; from `WIDE` pixels of panel, side by
-   * side, and a second file can open beside the first (◫).
+   * side, and a second file can open beside the first (◫). Narrow on a phone, one at a time: the
+   * list, then the file over it, its ‹ (or Back) going back to the list where it was.
    */
   let { agent, folder, onweb, ondiff }: {
     agent: Agent
@@ -110,6 +112,7 @@
     return d ?? null
   }
 
+  const IMAGE = /\.(a?png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i
   /** At most this many rows: a whole repository does not fit in the DOM. */
   const SHOWN = 1500
   const rows = $derived.by(() => {
@@ -270,6 +273,15 @@
   const WIDE = 640
   let width = $state(0)
   const wide = $derived(width >= WIDE)
+  /** On a phone's width: the list or the file, each on the whole panel. */
+  const solo = $derived(!isDesktop() && !wide)
+  const over = $derived(solo && fileShown(folder))
+  const back = () => showList(folder)
+  $effect(() => {
+    if (!over) return
+    phoneFile.back = back
+    return () => (phoneFile.back = null)
+  })
   let treeH = $state(pref<number>('agents.side.treeH', TREE_H))
   let treeW = $state(pref<number>('agents.side.treeW', TREE_W))
   const resize = (delta: number, [a, b]: [number, number]) => {
@@ -281,12 +293,12 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="files" class:wide bind:clientWidth={width} onkeydown={onFilesKey}>
-<div class="nav" style:height={wide ? null : `${treeH}px`} style:width={wide ? `${treeW}px` : null}>
+<div class="files" class:wide class:solo bind:clientWidth={width} onkeydown={onFilesKey}>
+<div class="nav" inert={over} style:height={wide || solo ? null : `${treeH}px`} style:width={wide ? `${treeW}px` : null}>
 <div class="seg navseg">
   <button class:on={navTab === 'files'} onclick={() => setNav('files')}>{t('Files')}</button>
   <button class:on={navTab === 'search'} onclick={() => setNav('search')} title={t('Search in every file (⌘⇧F)')}>{t('Search')}</button>
-  <button onclick={() => (quickOpen = true)} title={t('Open a file by its name (⌘P)')}><Icon name="search" size={11} />⌘P</button>
+  {#if isDesktop()}<button onclick={() => (quickOpen = true)} title={t('Open a file by its name (⌘P)')}><Icon name="search" size={11} />⌘P</button>{/if}
 </div>
 {#if navTab === 'search'}
   <FileSearch {folder} files={files ?? []} {seed} />
@@ -320,7 +332,7 @@
       title={r.dir ? r.path : `${r.path}${r.status ? ` · ${STATUS[r.status] ?? r.status}` : ''}${r.ignored ? ` · ${t('ignored by .gitignore')}` : ''}`}
     >
       <span class="car">{#if r.dir}<Icon name={isOpen(find(r.path)!) ? 'chevronDown' : 'chevronRight'} size={10} />{/if}</span>
-      <span class="ic"><Icon name={r.dir ? 'folder' : 'files'} size={12} /></span>
+      <span class="ic"><Icon name={r.dir ? 'folder' : IMAGE.test(r.name) ? 'image' : 'files'} size={12} /></span>
       <span class="nm">{r.name}</span>
       {#if r.dir && r.changed}<span class="cnt" title={tn(r.changed, '{n} changed file', '{n} changed files')}>{r.changed}</span>{/if}
       {#if r.status}<span class="s s{r.status === '?' ? 'u' : r.status}">{r.status}</span>{/if}
@@ -332,10 +344,11 @@
 </div>
 {/if}
 </div>
-<Gutter dir={wide ? 'x' : 'y'} onresize={resize} onreset={resetSplit} />
+{#if !solo}<Gutter dir={wide ? 'x' : 'y'} onresize={resize} onreset={resetSplit} />{/if}
+{#if !solo || over}
 <div class="well">
 <div class="prev">
-  {#if tabs.tabs.length}
+  {#if tabs.tabs.length > (solo ? 1 : 0)}
     <div class="ftabs" role="tablist">
       {#each tabs.tabs as tab (tab.path)}
         {@const m = metaOf(folder, tab.path)}
@@ -357,7 +370,7 @@
   {/if}
   {#if tabs.active}
     <div class="panes">
-      <FilePane {agent} {folder} path={tabs.active} status={statusOf.get(tabs.active) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 0)} />
+      <FilePane {agent} {folder} path={tabs.active} status={statusOf.get(tabs.active) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 0)} onback={solo ? back : undefined} />
       {#if wide && tabs.split}
         <div class="sep"></div>
         <FilePane {agent} {folder} path={tabs.split} status={statusOf.get(tabs.split) ?? null} {onweb} {ondiff} ondownload={(p) => void download([p], folderName(p))} onfocus={() => (focusedPane = 1)} />
@@ -368,6 +381,7 @@
   {/if}
 </div>
 </div>
+{/if}
 {#if quickOpen}<QuickOpen {agent} {folder} files={files ?? []} onclose={() => (quickOpen = false)} onsearch={searchFor} />{/if}
 </div>
 
@@ -416,7 +430,7 @@
   .wide .prev { border: none; border-radius: 0; box-shadow: none; }
   .navseg { display: flex; margin: 6px 8px 0; }
   .navseg > button { flex: 1; justify-content: center; }
-  .navseg > button:last-child { flex: 0 0 auto; font-size: var(--fs-tag); }
+  .navseg > button:nth-child(3) { flex: 0 0 auto; font-size: var(--fs-tag); }
   .n.open .nm { text-decoration: underline dotted color-mix(in srgb, var(--text-muted) 70%, transparent); text-underline-offset: 2px; }
   .ftabs { display: flex; align-items: stretch; flex-shrink: 0; background: var(--surface-muted); border-bottom: 1px solid var(--border); font-size: var(--fs-meta); overflow-x: auto; scrollbar-width: none; }
   .ft { display: flex; align-items: center; gap: 5px; padding: 4px 4px 4px 10px; border-right: 1px solid var(--border); color: var(--text-muted); white-space: nowrap; cursor: pointer; }
@@ -432,6 +446,20 @@
   .panes { flex: 1; min-height: 0; display: flex; }
   .panes .sep { flex: 0 0 1px; background: var(--border); }
   /* On the phone: rows a thumb can hit, a filter iOS does not zoom in on. */
-  :global(html.remote) .n { padding-block: 6px; }
-  :global(html.remote) .bar input { font-size: var(--fs-head); }
+  :global(html.remote) .n { min-height: 40px; gap: 7px; font-size: var(--fs-body); }
+  :global(html.remote) .n .s { width: 18px; }
+  :global(html.remote) .tree { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  :global(html.remote) .navseg > button { min-height: 34px; }
+  :global(html.remote) .ft { min-height: 36px; }
+  :global(html.remote) .ft .x { width: 30px; height: 30px; }
+  /* The filter on a line of its own. */
+  :global(html.remote) .bar { flex-wrap: wrap; }
+  :global(html.remote) .bar input { flex: 1 0 100%; box-sizing: border-box; height: 38px; font-size: var(--fs-head); }
+  :global(html.remote) .bar .btn { height: 34px; }
+  :global(html.remote) .bar .btn.icon { width: 40px; }
+  :global(html.remote) .bar .btn.icon:nth-of-type(3) { margin-left: auto; }
+  /* One at a time: the list on the whole panel; the file over it, the list kept under where it was. */
+  .solo .nav { flex: 1; background: var(--surface); }
+  .solo .well { position: absolute; inset: 0; z-index: 1; padding: 0; background: var(--surface); }
+  .solo .prev { border: none; border-radius: 0; box-shadow: none; }
 </style>

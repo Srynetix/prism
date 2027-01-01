@@ -31,6 +31,7 @@
   import { pref, setPref } from '../layout.svelte'
   import { webAskedOf } from '../web-requests.svelte'
   import { live } from '../live.svelte'
+  import { phoneFile } from '../files-editor.svelte'
   import { at, folderRef, otherPlaces, placeOf, placesHere, shownPlace } from '../places'
   import { pinPlace, pinnedPlace, placeAskedOf, takePlace } from '../place-pins.svelte'
   import { holdEscape, layers } from '../layers.svelte'
@@ -471,7 +472,8 @@
   {:else if tab === 'tasks'}
     <AgentTasks {agent} onrun={() => (tab = 'shell')} />
   {:else if tab === 'files'}
-    {@render placeBar()}
+    <!-- On a phone, a file has the whole panel: the folder is picked from the list. -->
+    {#if !phoneFile.back}{@render placeBar()}{/if}
     {#key folder}<AgentFiles {agent} {folder} onweb={placeOf(folder) ? undefined : (path) => { tab = 'web'; go(path) }} ondiff={() => (tab = 'diff')} />{/key}
   {:else if tab === 'diff'}
     {@render placeBar()}

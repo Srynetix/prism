@@ -4,14 +4,17 @@
   import { isDesktop } from '../../bridge'
   import Icon from '../Icon.svelte'
   import Markdown from '../Markdown.svelte'
+  import ImagePane from './ImagePane.svelte'
+  import PhoneFileBar from './PhoneFileBar.svelte'
   import { agentsSettings, openAgentFile } from '../../agents.svelte'
-  import { attachView, agentWorking, bufferOf, compare, detachView, endCompare, ensureLoaded, keepMine, keyOf, metas, saveBuffer, setEditing, takeTheirs } from '../../files-editor.svelte'
+  import { attachView, agentWorking, bufferOf, compare, detachView, discard, endCompare, ensureLoaded, keepMine, keyOf, metas, peekChange, saveBuffer, setEditing, takeTheirs } from '../../files-editor.svelte'
   import { hunks } from '../../editor/git-gutter'
   import { languageName } from '../../editor/languages'
   import { symbolsAt } from '../../editor/symbols'
   import { ask, quote, refOf, type Passage } from '../../editor/ask'
   import { promptAgent } from '../../note-send'
   import { draftOf, setDraft } from '../../chat-drafts.svelte'
+  import { armer } from '../../armed.svelte'
   import { addNote } from '../../notes.svelte'
   import { agentRepo } from '../../repositories'
   import { pathIn, placeOf } from '../../places'
@@ -20,6 +23,7 @@
   import { copy, toast, toastError } from '../../toast.svelte'
   import State from '../ui/State.svelte'
   import { t, tn } from '../../i18n.svelte'
+  import type { IconName } from '../../icons'
   import type { Agent } from '../../types'
 
   /**
@@ -27,9 +31,10 @@
    * its changes against HEAD, its actions), the editor or its preview (Markdown rendered, an
    * image…), its status line. Lines selected: handed to the agent (Ask agent, Add to prompt) or
    * to a note. The agent changed it under an edit: a banner to compare, take its version or keep
-   * yours. A second pane shows another file beside it.
+   * yours. A second pane shows another file beside it. On a phone it is text to read until Edit:
+   * a tap in it places no cursor and brings no keyboard; its header is `PhoneFileBar`.
    */
-  let { agent, folder, path, status, onweb, ondiff, ondownload, onfocus }: {
+  let { agent, folder, path, status, onweb, ondiff, ondownload, onfocus, onback }: {
     agent: Agent
     /** The folder it is in, by its ref (`places.ts`). */
     folder: string
@@ -40,6 +45,8 @@
     ondiff: () => void
     ondownload: (path: string) => void
     onfocus?: () => void
+    /** On a phone, the list it came from. */
+    onback?: () => void
   } = $props()
 
   const STATUS: Record<string, string> = { M: t('Modified'), A: t('Added'), D: t('Deleted'), R: t('Renamed'), '?': t('Untracked') }
@@ -60,13 +67,29 @@
   const meta = $derived(metas[key])
   // Read again as its text, cursor or selection move.
   const buf = $derived(meta && meta.version >= 0 ? bufferOf(folder, path) : undefined)
-  const preview = $derived(buf?.preview ?? null)
+  const preview = $derived(meta && meta.version >= 0 ? (buf?.preview ?? null) : null)
   const est = $derived(meta && meta.version >= 0 ? buf?.state ?? null : null)
   const working = $derived(agentWorking(folder))
 
   let mdSource = $state(pref<boolean>('agents.side.mdSource', false))
   const setMdSource = (on: boolean) => setPref('agents.side.mdSource', (mdSource = on))
-  const rendered = $derived(preview?.kind === 'text' && isMd(path) && !mdSource && !meta?.comparing)
+  /** An image's own size in pixels, once shown. */
+  let px = $state<{ w: number; h: number } | null>(null)
+  const imageFacts = $derived(preview && preview.kind !== 'text' ? [px && preview.kind === 'image' && px.w ? `${px.w} × ${px.h}` : '', size(preview.size)].filter(Boolean).join(' · ') : '')
+
+  /* ---------- On a phone ---------- */
+
+  const dropping = armer()
+  const actions = $derived(
+    [
+      preview?.kind === 'text' && isMd(path) && { icon: mdSource ? 'show' : 'code', label: mdSource ? t('Show it rendered') : t('Show the Markdown source'), run: () => setMdSource(!mdSource) },
+      onweb && WEB.test(path) && { icon: 'web', label: t('Open it in the Web tab'), run: () => onweb(path) },
+      status && { icon: 'diff', label: t('See it in the Diff tab'), run: ondiff },
+      { icon: 'download', label: t('Download it'), run: () => ondownload(path) },
+      { icon: 'copy', label: t('Copy its path'), run: () => void copy(path, t('{name} copied', { name: path })) },
+    ].filter((a) => !!a) as { icon: IconName; label: string; run: () => void }[],
+  )
+  const rendered = $derived(preview?.kind === 'text' && isMd(path) && !mdSource && !meta?.comparing && !meta?.editing)
 
   $effect(() => {
     void ensureLoaded(folder, path)
@@ -156,30 +179,52 @@
   const keep = (e: MouseEvent) => e.preventDefault()
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="pane" bind:this={paneEl} onfocusin={onfocus} onpointerdown={onfocus}>
-  <div class="ph">
-    <span class="file" title={path}><span class="nm">{path.slice(folderOf(path).length)}</span>{#if folderOf(path)}<span class="dir">{folderOf(path)}</span>{/if}</span>
-    {#if meta?.dirty}<span class="dot" title={t('Not saved')}></span>{/if}
-    {#if status}<span class="pill st {TONE[status] ?? ''}">{STATUS[status] ?? status}</span>{/if}
-    <span class="grow"></span>
+{#snippet saving()}
     {#if meta?.dirty && !meta.conflict}<button class="btn sm save" class:busy={meta.saving} onclick={() => void saveBuffer(key)} disabled={meta.saving} title={working ? t('The agent works: saved once its turn is over') : t('Save (⌘S)')}>{#if meta.saving}<span class="spinner"></span>{t('Saving…')}{:else}<Icon name="save" />{meta.pending ? t('Waits') : t('Save')}{/if}</button>{/if}
-    {#if phone && !place && preview?.kind === 'text' && !meta?.editing}<button class="btn sm ghost" onclick={() => setEditing(folder, path, true)} title={t('Edit it here')}><Icon name="edit" />{t('Edit')}</button>{/if}
-    {#if preview?.kind === 'text' && isMd(path)}<button class="btn sm ghost" class:on={mdSource} onclick={() => setMdSource(!mdSource)} title={t('Show the Markdown source')}>{t('Source')}</button>{/if}
-    {#if onweb && WEB.test(path)}<button class="btn sm ghost" onclick={() => onweb(path)} title={t('Open it in the Web tab')}><Icon name="web" />Web</button>{/if}
-    {#if status}<button class="btn sm ghost" onclick={ondiff} title={t('The Diff tab')}><Icon name="diff" />Diff</button>{/if}
-    {#if editor}<button class="btn sm icon ghost" onclick={() => void openAgentFile(folder, path).catch((e) => toastError(String(e)))} title={t('Open it in {editor}', { editor })}><Icon name="code" /></button>{/if}
-    <button class="btn sm icon ghost" onclick={() => ondownload(path)} title={t('Download it')}><Icon name="download" /></button>
-    <button class="btn sm icon ghost" onclick={() => copy(path, t('{name} copied', { name: path }))} title={t('Copy its path')}><Icon name="copy" /></button>
-  </div>
-  {#if est && !rendered}
+{/snippet}
+{#snippet saveOrEdit()}
+  {#if meta?.editing}
+    {#if meta.dirty}{@render saving()}{:else}<button class="btn sm save" onclick={() => setEditing(folder, path, false)}><Icon name="check" />{t('Done')}</button>{/if}
+  {:else if !place && est}<button class="btn sm" onclick={() => setEditing(folder, path, true)}><Icon name="edit" />{t('Edit')}</button>{/if}
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="pane" class:phone bind:this={paneEl} onfocusin={onfocus} onpointerdown={onfocus}>
+  {#if phone}
+    <PhoneFileBar {path} {onback} text={!!est && !rendered} {actions} main={saveOrEdit} />
     <div class="crumb">
-      {#if crumbs.length}<span class="sym" title={crumbs.join(' › ')}>{crumbs.join(' › ')}</span>{:else}<span class="muted">{tn(est.doc.lines, '{n} line', '{n} lines')}</span>{/if}
-      <span class="grow"></span>
-      {#if changes.count}<span class="chg" title={t('Against the last commit: click the marks in the gutter to see what changed')}>{tn(changes.count, '{n} change', '{n} changes')} {t('vs HEAD')}</span>{/if}
+      {#if status}<span class="pill {TONE[status] ?? ''}">{STATUS[status] ?? status}</span>{/if}
+      {#if preview?.kind === 'text' && est}
+        <span>{tn(est.doc.lines, '{n} line', '{n} lines')}</span>
+        {#if place}<span>· {t('Read-only')}</span>{/if}
+        <span class="grow"></span>
+        {#if meta?.dirty && !meta.conflict}<button class="link drop" onclick={() => dropping.confirm() && discard(key)}>{dropping.is() ? t('Tap again to confirm') : t('Discard your changes')}</button>
+        {:else if changes.count && !rendered}<button class="link chg" onclick={() => peekChange(folder, path)}>{tn(changes.count, '{n} change', '{n} changes')} {t('vs HEAD')}</button>{/if}
+      {:else if preview}<span>{imageFacts}</span>{/if}
     </div>
-  {:else if preview && preview.kind !== 'text'}
-    <div class="crumb"><span class="muted">{size(preview.size)}</span></div>
+  {:else}
+    <div class="ph">
+      <span class="file" title={path}><span class="nm">{path.slice(folderOf(path).length)}</span>{#if folderOf(path)}<span class="dir">{folderOf(path)}</span>{/if}</span>
+      {#if meta?.dirty}<span class="dot" title={t('Not saved')}></span>{/if}
+      {#if status}<span class="pill st {TONE[status] ?? ''}">{STATUS[status] ?? status}</span>{/if}
+      <span class="grow"></span>
+      {@render saving()}
+      {#if preview?.kind === 'text' && isMd(path)}<button class="btn sm ghost" class:on={mdSource} onclick={() => setMdSource(!mdSource)} title={t('Show the Markdown source')}>{t('Source')}</button>{/if}
+      {#if onweb && WEB.test(path)}<button class="btn sm ghost" onclick={() => onweb(path)} title={t('Open it in the Web tab')}><Icon name="web" />Web</button>{/if}
+      {#if status}<button class="btn sm ghost" onclick={ondiff} title={t('The Diff tab')}><Icon name="diff" />Diff</button>{/if}
+      {#if editor}<button class="btn sm icon ghost" onclick={() => void openAgentFile(folder, path).catch((e) => toastError(String(e)))} title={t('Open it in {editor}', { editor })}><Icon name="code" /></button>{/if}
+      <button class="btn sm icon ghost" onclick={() => ondownload(path)} title={t('Download it')}><Icon name="download" /></button>
+      <button class="btn sm icon ghost" onclick={() => copy(path, t('{name} copied', { name: path }))} title={t('Copy its path')}><Icon name="copy" /></button>
+    </div>
+    {#if est && !rendered}
+      <div class="crumb">
+        {#if crumbs.length}<span class="sym" title={crumbs.join(' › ')}>{crumbs.join(' › ')}</span>{:else}<span class="muted">{tn(est.doc.lines, '{n} line', '{n} lines')}</span>{/if}
+        <span class="grow"></span>
+        {#if changes.count}<span class="chg" title={t('Against the last commit: click the marks in the gutter to see what changed')}>{tn(changes.count, '{n} change', '{n} changes')} {t('vs HEAD')}</span>{/if}
+      </div>
+    {:else if preview && preview.kind !== 'text'}
+      <div class="crumb"><span class="muted">{imageFacts}</span></div>
+    {/if}
   {/if}
 
   {#if meta?.conflict != null}
@@ -204,7 +249,7 @@
   {#if meta?.loading}
     <State kind="loading" title={t('Reading…')} />
   {:else if preview?.kind === 'image'}
-    <div class="img"><img src={preview.url} alt={path} /></div>
+    <ImagePane url={preview.url} {path} onsize={(s) => (px = s)} />
   {:else if preview?.kind === 'binary'}
     <p class="empty">{t('A binary file ({size}): no preview.', { size: size(preview.size) })}</p>
   {:else if preview?.kind === 'too_large'}
@@ -217,7 +262,7 @@
   <div class="cm" bind:this={host} class:hidden={!est || rendered || meta?.loading}></div>
 
   {#if chipAt && passage}
-    <div class="chip" style:top="{chipAt.top}px" style:left="{chipAt.left}px">
+    <div class="chip" style:top={phone ? null : `${chipAt.top}px`} style:left={phone ? null : `${chipAt.left}px`}>
       {#if asking}
         <input bind:this={askField} bind:value={question} placeholder={t('Ask {name} about lines {lines}…', { name, lines: passage.to > passage.from ? `${passage.from}–${passage.to}` : `${passage.from}` })} onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter') void sendAsk(); else if (e.key === 'Escape') { asking = false; view?.focus() } }} />
         <button class="btn sm icon primary claude" onmousedown={keep} onclick={sendAsk} disabled={!question.trim()}><Icon name="send" /></button>
@@ -230,12 +275,12 @@
     </div>
   {/if}
 
-  {#if est && !rendered}
+  {#if est && !rendered && (!phone || meta?.editing)}
     <div class="status">
-      <span>{t('Ln {line}, Col {col}', { line: line?.number ?? 1, col: head - (line?.from ?? 0) + 1 })}{passage && passage.to > passage.from ? ` · ${tn(passage.to - passage.from + 1, '{n} line selected', '{n} lines selected')}` : ''}</span>
+      {#if !phone}<span>{t('Ln {line}, Col {col}', { line: line?.number ?? 1, col: head - (line?.from ?? 0) + 1 })}{passage && passage.to > passage.from ? ` · ${tn(passage.to - passage.from + 1, '{n} line selected', '{n} lines selected')}` : ''}</span>
       <span>{languageName(path)}</span>
-      <span class="grow"></span>
-      {#if place || (phone && !meta?.editing)}<span>{t('Read-only')}</span>{/if}
+      <span class="grow"></span>{/if}
+      {#if place}<span>{t('Read-only')}</span>{/if}
       {#if !place}<span class:busy={working}>{working ? t('Agent working — saves wait') : t('Agent idle — editable')}</span>{/if}
     </div>
   {/if}
@@ -262,14 +307,23 @@
   .cm { flex: 1; min-height: 0; overflow: hidden; }
   .cm.hidden { display: none; }
   .md { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 22px; }
-  .img { flex: 1; min-height: 0; display: grid; place-items: center; padding: 10px; overflow: auto; background: repeating-conic-gradient(var(--surface-muted) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px; }
-  .img img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .hint { margin: 0; padding: 5px 10px; font-size: var(--fs-meta); color: var(--text-muted); border-bottom: 1px solid var(--border); }
   .link { padding: 0; border: none; background: none; color: var(--info); font: inherit; cursor: pointer; }
   .status { display: flex; align-items: center; gap: 12px; padding: 2px 10px; border-top: 1px solid var(--border); background: var(--surface-muted); font-size: var(--fs-tag); color: var(--text-muted); white-space: nowrap; overflow: hidden; }
   .status .busy { color: var(--warn); font-weight: 600; }
   .chip { position: absolute; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r8); background: var(--surface); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); font-size: var(--fs-meta); }
   .chip input { width: 260px; padding: 3px 8px; border: 1px solid var(--src-claude); border-radius: var(--r6); background: var(--bg); color: var(--text); font: inherit; outline: none; }
-  :global(html.remote) .chip input { font-size: var(--fs-head); }
-  :global(html.remote) .chip .btn { min-height: 32px; }
+  /* On the phone: what is done with the lines selected docks at the bottom, clear of the system's own menu over them. */
+  .phone .chip { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); overflow-x: auto; scrollbar-width: none; }
+  .phone .chip input { flex: 1; width: auto; min-width: 0; font-size: var(--fs-head); }
+  .phone .chip .btn { flex: none; min-height: 38px; }
+  .phone .crumb { gap: 6px; padding: 0 12px 6px; }
+  .phone .crumb .link { padding: 4px 0 4px 12px; margin-block: -4px; color: var(--warn); }
+  .phone .crumb .drop { color: var(--ko); }
+  .phone .save { border-color: var(--src-claude); color: var(--src-claude); }
+  .phone :global(.bar .btn.sm) { height: 34px; }
+  /* Its last lines clear of the home bar. */
+  .phone .cm :global(.cm-content) { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .phone .md { padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .phone .status { padding-bottom: calc(2px + env(safe-area-inset-bottom)); }
 </style>

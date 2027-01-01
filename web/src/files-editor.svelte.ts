@@ -62,6 +62,8 @@ interface Buffer {
   disk: string
   stamp: string
   state: EditorState | null
+  /** Where it was scrolled to: found again when its editor shows once more. */
+  scroll?: StateEffect<unknown>
 }
 
 const KEY = 'agents.files.tabs'
@@ -87,9 +89,21 @@ export const bufferOf = (agent: string, path: string) => buffers.get(keyOf(agent
 export const filesSettings = () => live.snapshot?.files ?? { vim: false, wrap: false, font_size: 11.5, live_reload: true, search_max: 2000 }
 /** The editor's text size (`[files] font_size`): the Files tab's, and a custom block's script. */
 export const filesFontSize = () => filesSettings().font_size || 11.5
+/** On a phone, its own: long lines wrapped and the text's size are this screen's, not the computer's setting. */
+export const phoneText = $state({ wrap: pref<boolean>('agents.files.wrap', true), size: pref<number | null>('agents.files.size', null) })
+export const PHONE_SIZES: [number, number] = [9, 22]
+export const phoneSize = () => phoneText.size ?? Math.max(12, filesFontSize())
+export function setPhoneText(patch: { wrap?: boolean; size?: number }) {
+  if (patch.wrap !== undefined) setPref('agents.files.wrap', (phoneText.wrap = patch.wrap))
+  if (patch.size !== undefined) setPref('agents.files.size', (phoneText.size = Math.max(PHONE_SIZES[0], Math.min(PHONE_SIZES[1], patch.size))))
+  void applySettings()
+}
 function prefsFor(key: string): EditorPrefs {
   const s = filesSettings()
-  return { vim: s.vim, wrap: s.wrap, fontSize: filesFontSize(), readOnly: readOnlyAt(key.split('\u0000')[0]) || (!isDesktop() && !metas[key]?.editing) }
+  if (isDesktop()) return { vim: s.vim, wrap: s.wrap, fontSize: filesFontSize(), readOnly: readOnlyAt(key.split('\u0000')[0]) }
+  const editing = !!metas[key]?.editing
+  // Edited, 16px at least: under it, iOS zooms the page on the text.
+  return { vim: s.vim, wrap: phoneText.wrap, fontSize: editing ? Math.max(16, phoneSize()) : phoneSize(), readOnly: !editing, reading: !editing }
 }
 
 /** Every editor shown brought to the settings as they are now (a setting changed). */
@@ -134,12 +148,23 @@ export function openFile(agent: string, path: string, opts: { pin?: boolean; sid
     at.active = path
     if (at.split === path) at.split = null
   }
+  shown[agent] = true
   at.recent = [path, ...at.recent.filter((p) => p !== path)].slice(0, 30)
   saveTabs()
   void ensureLoaded(agent, path).then(() => {
     if (opts.line) goToLine(agent, path, opts.line, opts.search)
   })
 }
+
+/**
+ * On a phone, the list or a file, never both: the folders whose file shows. Not remembered: the
+ * page opens on the list.
+ */
+const shown = $state<Record<string, boolean>>({})
+export const fileShown = (agent: string) => !!shown[agent] && !!tabsOf(agent).active
+export const showList = (agent: string) => void (shown[agent] = false)
+/** The file on a phone's screen, for its Back: back to the list. Null: none shows. */
+export const phoneFile = $state<{ back: (() => void) | null }>({ back: null })
 
 export function pinTab(agent: string, path: string) {
   const tab = tabsAll[agent]?.tabs.find((x) => x.path === path)
@@ -239,6 +264,13 @@ function makeState(key: string, text: string, base: string | null): EditorState 
       gitGutter(renderPeek),
       flashes,
       keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (void saveBuffer(key), true) }]),
+      EditorView.domEventHandlers({
+        scroll(_, view) {
+          const b = buffers.get(key)
+          // Not the editor going away, without a height.
+          if (b && views.get(key) === view && view.scrollDOM.clientHeight) b.scroll = view.scrollSnapshot()
+        },
+      }),
       EditorView.updateListener.of((u) => {
         const b = buffers.get(key)
         if (!b) return
@@ -305,7 +337,10 @@ export function attachView(key: string, view: EditorView | null, previous: strin
   if (view.state !== b.state) view.setState(b.state)
   view.dispatch({ effects: prefsEffects(prefsFor(key)) })
   const line = jumps.get(key)
-  if (!line) return
+  if (!line) {
+    if (b.scroll) view.dispatch({ effects: b.scroll })
+    return
+  }
   jumps.delete(key)
   // Once it is laid out: it has no height yet.
   requestAnimationFrame(() => views.get(key) === view && goToLine(b.agent, b.path, line))
@@ -323,8 +358,11 @@ export function goToLine(agent: string, path: string, line: number, search?: Sea
   const l = b.state.doc.line(n)
   const view = views.get(key)
   if (!view) jumps.set(key, n)
-  apply(key, { selection: EditorSelection.cursor(l.from), effects: [EditorView.scrollIntoView(l.from, { y: 'center' }), ...(search ? [setSearchQuery.of(search)] : [])] })
-  if (view) {
+  // Read on a phone: no cursor to show the line, lit for a moment instead; no search field, which would bring the keyboard.
+  const reading = !isDesktop() && !metas[key]?.editing
+  apply(key, { selection: EditorSelection.cursor(l.from), effects: [EditorView.scrollIntoView(l.from, { y: 'center' }), ...(search && !reading ? [setSearchQuery.of(search)] : [])] })
+  if (view && reading) flash(key, [{ from: l.from, to: l.to }])
+  else if (view) {
     if (search) openSearchPanel(view)
     view.focus()
   }
@@ -334,7 +372,27 @@ export function goToLine(agent: string, path: string, line: number, search?: Sea
 export function setEditing(agent: string, path: string, on: boolean) {
   const key = keyOf(agent, path)
   touch(key, { editing: on })
+  // Done: the keyboard goes with the cursor.
+  if (!on) views.get(key)?.contentDOM.blur()
   apply(key, { effects: prefsEffects(prefsFor(key)) })
+}
+
+/** What was edited and not saved is dropped: its text as on the disk. */
+export function discard(key: string) {
+  const b = buffers.get(key)
+  if (!b?.state) return
+  // What differs only: where you are in it stays.
+  const changes = textDiff(b.state.doc.toString(), b.disk).map((c) => ({ from: c.fromA, to: c.toA, insert: b.disk.slice(c.fromB, c.toB) }))
+  apply(key, { changes })
+  touch(key, { dirty: false, pending: false })
+}
+
+/** Its change against the last commit at `i`, shown in the text as the gutter's mark does. */
+export function peekChange(agent: string, path: string, i = 0) {
+  const key = keyOf(agent, path)
+  const state = buffers.get(key)?.state
+  const c = state && hunks(state)[i]
+  if (c) apply(key, { effects: [peekAt.of(c.fromB), EditorView.scrollIntoView(Math.min(c.fromB, state.doc.length), { y: 'center' })] })
 }
 
 /* ---------- Saving ---------- */
@@ -388,7 +446,7 @@ export const hasPending = (agent: string) => [...buffers].some(([key, b]) => b.a
  * statuses may have changed too).
  */
 export async function checkStamps(agent: string): Promise<boolean> {
-  const loaded = [...buffers.values()].filter((b) => b.agent === agent && b.state)
+  const loaded = [...buffers.values()].filter((b) => b.agent === agent && (b.state || b.preview?.kind === 'image'))
   if (!loaded.length) return false
   const stamps = await invoke<(string | null)[]>('agent_files_stamps', { ...folderArgs(agent), paths: loaded.map((b) => b.path) }).catch(() => null)
   if (!stamps) return false
@@ -396,10 +454,29 @@ export async function checkStamps(agent: string): Promise<boolean> {
   for (const [i, b] of loaded.entries()) {
     const s = stamps[i]
     if (!s || s === b.stamp) continue
+    if (!b.state) {
+      // An image: read without its version, known from the first look on.
+      const first = !b.stamp
+      b.stamp = s
+      if (first) continue
+      changed = true
+      await reloadImage(keyOf(agent, b.path))
+      continue
+    }
     changed = true
     await reread(keyOf(agent, b.path), false)
   }
   return changed
+}
+
+/** An image the agent made again: shown as it is now. */
+async function reloadImage(key: string) {
+  const b = buffers.get(key)
+  if (!b) return
+  const p = await agentFilePreview(b.agent, b.path).catch(() => null)
+  if (p?.kind !== 'image') return
+  b.preview = p
+  touch(key)
 }
 
 /**
@@ -438,9 +515,14 @@ async function reread(key: string, asked: boolean) {
     for (let n = doc.lineAt(c.fromB).number; n <= doc.lineAt(Math.max(c.fromB, c.toB - 1)).number && out.length < 200; n++) out.push({ from: doc.line(n).from, to: doc.line(n).to })
     return out
   })
-  apply(key, { effects: flashEffect.of(lit) })
-  setTimeout(() => apply(key, { effects: flashEffect.of([]) }), 1700)
+  flash(key, lit)
   touch(key, { dirty: false, conflict: null })
+}
+
+/** These lines lit for a moment. */
+function flash(key: string, lines: { from: number; to: number }[]) {
+  apply(key, { effects: flashEffect.of(lines) })
+  setTimeout(() => apply(key, { effects: flashEffect.of([]) }), 1700)
 }
 
 /** A conflict: the editor takes the disk's version. */
