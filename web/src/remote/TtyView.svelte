@@ -32,7 +32,7 @@
   import AgentSide from '../components/AgentSide.svelte'
   import AgentChain from '../components/AgentChain.svelte'
   import { armer } from '../armed.svelte'
-  import { agentArtifacts, clearAgent, closeAgent, stopAgent, type AgentArtifact, type SideTab } from '../agents.svelte'
+  import { agentArtifacts, clearAgent, closeAgent, renameAgent, stopAgent, type AgentArtifact, type SideTab } from '../agents.svelte'
   import { unseen } from './web-seen.svelte'
   import { copy, toast, toastError } from '../toast.svelte'
   import Sheet from '../components/ui/Sheet.svelte'
@@ -356,6 +356,30 @@
    */
   const critical = $derived(socketState.hello?.classes.includes('critical') ?? false)
   let menu = $state(false)
+  /** Rename, in the ⋯ sheet: its name alone there, Save beside it (the keyboard would cover a button under it). */
+  let renaming = $state(false)
+  let newTitle = $state('')
+  async function rename() {
+    const next = newTitle.trim()
+    if (!next || busy) return
+    if (next === title) {
+      menu = false
+      return
+    }
+    busy = true
+    try {
+      await renameAgent(id, next)
+      menu = false
+    } catch (e) {
+      toastError(String(e))
+    } finally {
+      busy = false
+    }
+  }
+  const focusAll = (el: HTMLInputElement) => {
+    el.focus()
+    el.select()
+  }
   /** Its effort's levels, under its chip. */
   let effortOpen = $state(false)
   const armed = armer()
@@ -559,7 +583,7 @@
       {@const level = effortOf(quickAgent) ?? cliEffort(quickAgent)}
       <button class="effchip" class:on={effortOpen} onclick={() => { effortOpen = !effortOpen; menu = false }} aria-expanded={effortOpen} aria-label={t('Effort')}><small>{t('Effort')}</small>{level ?? t('Default')}<Icon name="down" size={10} /></button>
     {/if}
-    {#if !shell && quickAgent}<button class="btn ghost icon more" class:on={menu} onclick={() => { menu = !menu; effortOpen = false }} aria-expanded={menu} aria-label={t('Clear, stop or close the agent')}><Icon name="more" /></button>{/if}
+    {#if !shell && quickAgent}<button class="btn ghost icon more" class:on={menu} onclick={() => { menu = !menu; renaming = false; effortOpen = false }} aria-expanded={menu} aria-label={t('Rename, clear, stop or close the agent')}><Icon name="more" /></button>{/if}
   </header>
   {#if !shell && quickAgent}<AgentErrorBanner a={quickAgent} /><AgentWorktreeGone a={quickAgent} />{/if}
   {#if !shell && quickAgent && typing}<AgentLimitBanner a={quickAgent} />{/if}
@@ -576,10 +600,19 @@
       </div>
     </div>
   {/if}
-  <!-- Its ⋯: what ends or resets it, an action sheet from the bottom. -->
+  <!-- Its ⋯: its name, then what ends or resets it, an action sheet from the bottom. -->
   {#if menu && quickAgent}
-    <Sheet key="agent-actions" label={t('Clear, stop or close the agent')} onclose={() => (menu = false)} class="actions">
+    <Sheet key="agent-actions" label={t('Rename, clear, stop or close the agent')} onclose={() => (menu = false)} class="actions">
+      {#if renaming}
+      <form class="rename" onsubmit={(e) => { e.preventDefault(); void rename() }}>
+        <label for="agent-name">{t('Name')}<small>{t('In Prism only; its branch and folder keep theirs')}</small></label>
+        <div><input id="agent-name" bind:value={newTitle} use:focusAll spellcheck="false" autocomplete="off" enterkeyhint="done" /><button class="btn primary" disabled={busy || !newTitle.trim()}>{busy ? '…' : t('Save')}</button></div>
+      </form>
+      {:else}
       <p class="head">{title}</p>
+      <div class="group">
+        <button onclick={() => { newTitle = title; renaming = true }} disabled={busy || !acts}>{t('Rename')}<small>{acts ? t('In Prism only; its branch and folder keep theirs') : t('Actions from a phone are off (Settings › Remote › Exposure)')}</small></button>
+      </div>
       {#if !critical}<p class="off">{t('Stopping or closing an agent from a phone is off (Settings › Remote › Exposure: critical actions)')}</p>{/if}
       <div class="group">
         {#if clearable}
@@ -607,6 +640,7 @@
             <button onclick={() => { menu = false; openSwitch(quickAgent!, target) }} disabled={!typing || (!!found && !found.includes(p))}>{target.account ?? CLIS[p].cli}<small>{use !== null ? t('{pct} % of its plan used', { pct: Math.round(use) }) : p === quickAgent.provider ? t('its conversation goes too') : t('from a relay: what was done, where it is')}</small></button>
           {/each}
         </div>
+      {/if}
       {/if}
     </Sheet>
   {/if}
@@ -786,6 +820,13 @@
   .group button small { font-size: var(--fs-tag); color: var(--text-muted); }
   .group button.ko { color: var(--ko); }
   .group button.armed { background: var(--ko-bg); color: var(--ko); font-weight: 600; }
+  .rename { display: flex; flex-direction: column; gap: 8px; }
+  .rename label { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-head); font-weight: 600; }
+  .rename small { color: var(--text-muted); font-size: var(--fs-tag); font-weight: 400; }
+  .rename div { display: flex; gap: 8px; }
+  /* 16px at least: under it, iOS zooms the page on the field. */
+  .rename input { flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r8); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-big); }
+  .rename .btn { height: 44px; }
   /* The window's panels (Files, Diff, Activity, Launch), the full width. */
   .side { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--surface); color: var(--text); }
   .side :global(.side) { border-left: none; }
