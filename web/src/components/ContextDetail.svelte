@@ -4,6 +4,8 @@
   import { agentContextDetail, clearAgent, compactAgent, type AgentContextDetail } from '../agents.svelte'
   import { armer } from '../armed.svelte'
   import { cliOf } from '../agent-cli'
+  import { clock } from '../clock.svelte'
+  import { fullness, idleMinutes } from '../compaction'
   import { toastError } from '../toast.svelte'
   import ContextGauge from './ContextGauge.svelte'
   import ArmedLabel from './ArmedLabel.svelte'
@@ -59,6 +61,11 @@
   const tokens = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`)
   const total = $derived(detail?.size ?? detail?.used ?? 1)
   const pct = (n: number) => `${(n / total) * 100}%`
+  /** When Claude Code compacts it on its own, as its last hook worked it out. */
+  const compaction = $derived(agent.context?.compaction)
+  const full = $derived(detail && fullness({ used: detail.used, size: detail.size, compaction }))
+  const idle = $derived(open && compaction?.idle_at ? idleMinutes(agent, clock(20_000).now) : null)
+  const SET_BY = { auto: t('Claude Code’s own choice for this model'), settings: t('set in Claude Code’s settings'), env: t('set by {name}', { name: 'CLAUDE_CODE_AUTO_COMPACT_WINDOW' }) }
   const share = (n: number) => `${Math.round((n / Math.max(1, detail?.used ?? 1)) * 100)}%`
   let unfolded = $state(new Set<string>(['results']))
   const fold = (k: string) => {
@@ -85,7 +92,7 @@
   {#if detailed}
     <span class="wrap" bind:this={wrap}>
       <button class="gauge" class:on={open} onclick={() => (open = !open)} aria-expanded={open} title={t('What the context is made of')}>
-        <ContextGauge context={agent.context} />
+        <ContextGauge context={agent.context} {agent} />
       </button>
       {#if open}
         <div class="pop" role="dialog" aria-label={t('What the context is made of')} {@attach dismissable(() => (open = false), { trigger: () => wrap })}>
@@ -94,12 +101,27 @@
               <b>{detail.size ? `${Math.round((detail.used / detail.size) * 100)}%` : tokens(detail.used)}</b>
               <span>{detail.size ? t('{used} of {size} tokens', { used: tokens(detail.used), size: tokens(detail.size) }) : t('{n} tokens', { n: tokens(detail.used) })}</span>
               <span class="grow"></span>
-              <small>{t('at the last reply')}{#if detail.size}{` · ${t('{n} left', { n: tokens(Math.max(0, detail.size - detail.used)) })}`}{/if}</small>
+              <small>{t('at the last reply')}{#if full && detail.size}{` · ${full.at ? t('{n} before compaction', { n: tokens(full.left) }) : t('{n} left', { n: tokens(full.left) })}`}{/if}</small>
             </div>
             <div class="stack">
               {#if detail.base}<i class="k-base" style:width={pct(detail.base)}></i>{/if}
               {#each detail.parts as p (p.kind)}<i class="k-{p.kind}" style:width={pct(p.tokens)}></i>{/each}
+              {#if full?.mark}<em style:left="{full.mark * 100}%"></em>{/if}
             </div>
+            {#if compaction}
+              <p class="auto">
+                {#if compaction.at}
+                  <b>{t('Compacted on its own near {at}', { at: tokens(compaction.at) })}</b><span class="muted">{' · '}{t('{window} window, {by}', { window: tokens(compaction.window), by: SET_BY[compaction.by] })}</span>
+                {:else}
+                  <b>{t('Never compacted on its own')}</b><span class="muted">{' · '}{t('auto-compaction is off in Claude Code')}</span>
+                {/if}
+                {#if idle !== null}
+                  <br /><b class="soon">{t('Left idle, compacted in about {n} min', { n: idle })}</b>
+                {:else if compaction.idle_from}
+                  <br /><span class="muted">{t('Left idle for about an hour, compacted too from {n}', { n: tokens(compaction.idle_from) })}</span>
+                {/if}
+              </p>
+            {/if}
             <div class="rows">
               {#if detail.base}
                 <div class="row"><span class="sw k-base"></span><span>{t('Base')} <span class="pill ok meas" title={t('The first request’s tokens, less your first prompt: system prompt, tools, MCP, skills, {file}', { file: agent.provider === 'codex' ? 'AGENTS.md' : 'CLAUDE.md' })}>{t('measured')}</span></span><span class="n">{tokens(detail.base)}</span><span class="p">{share(detail.base)}</span></div>
@@ -147,7 +169,7 @@
       {/if}
     </span>
   {:else}
-    <ContextGauge context={agent.context} />
+    <ContextGauge context={agent.context} {agent} />
   {/if}
 {/if}
 
@@ -160,8 +182,11 @@
   .head b { font-size: var(--fs-head); }
   .head small, .muted { color: var(--text-muted); }
   .grow { flex: 1; }
-  .stack { display: flex; height: 10px; border-radius: var(--r3); overflow: hidden; background: var(--surface-muted); }
+  .stack { position: relative; display: flex; height: 10px; border-radius: var(--r3); overflow: hidden; background: var(--surface-muted); }
   .stack i { display: block; height: 100%; }
+  .stack em { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
+  .auto { margin: 6px 0 0; font-size: var(--fs-meta); line-height: 1.5; }
+  .soon { color: var(--warn); }
   .rows { margin-top: 8px; display: flex; flex-direction: column; }
   .row { display: grid; grid-template-columns: 12px 1fr auto 36px; gap: 8px; align-items: center; padding: 2px 4px; margin: 0 -4px; border: none; border-radius: var(--r4); background: none; color: var(--text); font: inherit; text-align: left; }
   .row.foldable { cursor: pointer; }

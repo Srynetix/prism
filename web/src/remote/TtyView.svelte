@@ -16,6 +16,7 @@
   import { remoteBase } from './phone-profiles.svelte'
   import AgentTools from './AgentTools.svelte'
   import ContextGauge from '../components/ContextGauge.svelte'
+  import { fullness } from '../compaction'
   import AgentUsageChip from '../components/AgentUsage.svelte'
   import type { Agent } from '../types'
   import QuickAnswers from '../components/QuickAnswers.svelte'
@@ -686,7 +687,7 @@
     {/if}
   </div>
   {#if !shell && (context || usage) && (!ctxLine || ctxOpen)}
-    <footer class="ctxbar">{#if context}<ContextGauge {context} fill />{:else}<span class="grow"></span>{/if}{#if usage}<AgentUsageChip {usage} provider={quickAgent?.provider} short />{/if}</footer>
+    <footer class="ctxbar">{#if context}<ContextGauge {context} agent={quickAgent} fill />{:else}<span class="grow"></span>{/if}{#if usage}<AgentUsageChip {usage} provider={quickAgent?.provider} short />{/if}</footer>
   {/if}
   {#if control}
     <div class="keys">
@@ -698,8 +699,9 @@
     <div class="answer" class:calm>
       {#if ctxLine && context}
         <!-- Its context, a line on the dock's edge: a tap, the detail. -->
-        {@const pct = context.size ? Math.min(100, (context.used / context.size) * 100) : 0}
-        <button class="ctxline" class:warn={pct >= 70} onclick={() => (ctxOpen = !ctxOpen)} aria-expanded={ctxOpen} aria-label={t('Context {pct}%: the detail', { pct: Math.round(pct) })}><i style:width="{pct}%"></i></button>
+        {@const full = fullness(context)}
+        {@const pct = full.share * 100}
+        <button class="ctxline" class:warn={full.level !== 'ok'} onclick={() => (ctxOpen = !ctxOpen)} aria-expanded={ctxOpen} aria-label={t('Context {pct}%: the detail', { pct: Math.round(pct) })}><i style:width="{pct}%"></i>{#if full.mark}<em style:left="{full.mark * 100}%"></em>{/if}</button>
       {/if}
       {#if quickAgent?.gate && !shell}
         <TrustCard agent={quickAgent} phone {critical} onterminal={() => (picked = 'terminal')} />
@@ -846,6 +848,7 @@
   .ctxline { position: absolute; left: 0; right: 0; top: 0; height: 8px; padding: 0; border: none; background: none; }
   .ctxline::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--surface-muted); }
   .ctxline i { position: absolute; left: 0; top: 0; height: 2px; background: var(--info); }
+  .ctxline em { position: absolute; top: 0; height: 2px; width: 2px; margin-left: -1px; background: var(--text); }
   .ctxline.warn i { background: var(--warn); }
   .perm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r14); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-meta); }
   .perm b { display: inline-flex; align-items: center; gap: 6px; }

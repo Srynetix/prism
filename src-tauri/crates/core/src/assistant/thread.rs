@@ -209,7 +209,7 @@ pub(crate) mod tests {
             gate: None,
             last_activity: None,
             moved_at: None,
-            context: Some(crate::agents::context::ContextUse { used, size }),
+            context: Some(crate::agents::context::ContextUse { used, size, compaction: None }),
             looping: None,
             failure: None,
             planned: false,

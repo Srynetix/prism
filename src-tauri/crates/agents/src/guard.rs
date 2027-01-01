@@ -488,14 +488,14 @@ mod tests {
         let (root, repo, wt) = tree();
         let at = |cmd: &str| folders(cmd, &wt);
         assert_eq!(at("ls | wc -l"), [wt.clone(), wt.clone()]);
-        assert_eq!(at("cd ../../repo && ls"), [repo.clone()]);
-        assert_eq!(at("cd ../../repo"), [repo.clone()], "nothing run there yet");
+        assert_eq!(at("cd ../../repo && ls"), std::slice::from_ref(&repo));
+        assert_eq!(at("cd ../../repo"), std::slice::from_ref(&repo), "nothing run there yet");
         assert_eq!(at(&format!("git -C {} log; (cd src; ls)", repo.display())), [repo.clone(), wt.join("src")]);
-        assert_eq!(at(&format!("R={}; cd $R && make", repo.display())), [repo.clone()], "a variable of its own");
+        assert_eq!(at(&format!("R={}; cd $R && make", repo.display())), std::slice::from_ref(&repo), "a variable of its own");
         assert!(at("R=/x; cd $REPO && make").is_empty(), "another variable");
         assert!(at("cd \"$ELSEWHERE\" && make && cd sub && make").is_empty(), "nobody knows where");
-        assert_eq!(at(&format!("cd $X; make; cd {}; make", repo.display())), [repo.clone()]);
-        assert_eq!(at("cat <<EOF\ncd /\nEOF"), [wt.clone()], "a heredoc's lines are text");
+        assert_eq!(at(&format!("cd $X; make; cd {}; make", repo.display())), std::slice::from_ref(&repo));
+        assert_eq!(at("cat <<EOF\ncd /\nEOF"), std::slice::from_ref(&wt), "a heredoc's lines are text");
         let _ = std::fs::remove_dir_all(root);
     }
 

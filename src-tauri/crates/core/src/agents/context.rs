@@ -19,8 +19,8 @@ use super::transcript::{ClaudeRecord, CodexLine};
 /// Size read at the end of the transcript to find the last reply.
 const TAIL_BYTES: u64 = 256 * 1024;
 /// Claude's context window, and the one of a model asked for with `[1m]` (`claude-opus-5-5[1m]`).
-const WINDOW: u64 = 200_000;
-const WINDOW_1M: u64 = 1_000_000;
+pub(super) const WINDOW: u64 = 200_000;
+pub(super) const WINDOW_1M: u64 = 1_000_000;
 
 /// The context of the last request: tokens sent (cached or not) out of the model's window,
 /// unknown for a Command Code model other than its default one.
@@ -30,11 +30,33 @@ pub struct ContextUse {
     pub used: u64,
     #[serde(default)]
     pub size: Option<u64>,
+    /// When its CLI compacts it on its own (Claude Code); absent: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<super::compaction::Compaction>,
+}
+
+/// The transcript's last reply: its context, and what says when it is compacted (Claude Code).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LastReply {
+    pub context: ContextUse,
+    /// The model asked for (`claude-opus-5-5[1m]`) and the one that answered.
+    pub requested: Option<String>,
+    pub model: Option<String>,
+    /// The version of Claude Code.
+    pub version: Option<String>,
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whether its cache is kept an hour; absent: it wrote none.
+    pub hour_cache: Option<bool>,
 }
 
 /// The context of the transcript's last reply of the main conversation (not a subagent's, nor
 /// an error Claude Code writes itself); absent when the end of the file has none.
 pub fn read(transcript: &Path) -> Option<ContextUse> {
+    last_reply(transcript).map(|l| l.context)
+}
+
+/// The same reply, with what the compaction is worked out from.
+pub fn last_reply(transcript: &Path) -> Option<LastReply> {
     let mut f = std::fs::File::open(transcript).ok()?;
     let len = f.metadata().ok()?.len();
     f.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES))).ok()?;
@@ -43,19 +65,21 @@ pub fn read(transcript: &Path) -> Option<ContextUse> {
     buf.split(|b| *b == b'\n').rev().find_map(of_line)
 }
 
-fn of_line(line: &[u8]) -> Option<ContextUse> {
+fn of_line(line: &[u8]) -> Option<LastReply> {
     if let Ok(c) = serde_json::from_slice::<CodexLine>(line) {
         let info = c.token_count()?;
         let used = info.last_token_usage.input_tokens;
-        return (used > 0).then_some(ContextUse { used, size: info.model_context_window });
+        let context = ContextUse { used, size: info.model_context_window, compaction: None };
+        return (used > 0).then_some(LastReply { context, requested: None, model: None, version: None, at: None, hour_cache: None });
     }
     let r: ClaudeRecord = serde_json::from_slice(line).ok()?;
     if r.is_sidechain {
         return None;
     }
-    let requested = r.requested_model.clone();
+    let (requested, version, at) = (r.requested_model.clone(), r.version.clone(), r.timestamp);
     let reply = r.reply()?;
-    let used = reply.usage?.context();
+    let usage = reply.usage?;
+    let used = usage.context();
     if used == 0 {
         return None;
     }
@@ -64,13 +88,15 @@ fn of_line(line: &[u8]) -> Option<ContextUse> {
     let long = used > WINDOW
         || requested.as_deref().is_some_and(|m| m.ends_with("[1m]"))
         || requested.as_deref().or(reply.model.as_deref()).is_some_and(native_1m);
-    Some(ContextUse { used, size: Some(if long { WINDOW_1M } else { WINDOW }) })
+    let context = ContextUse { used, size: Some(if long { WINDOW_1M } else { WINDOW }), compaction: None };
+    let hour_cache = (usage.cache_creation_input_tokens > 0 && usage.cache_creation.is_some()).then(|| usage.long_writes() > 0);
+    Some(LastReply { context, requested, model: reply.model, version, at, hour_cache })
 }
 
 /// Whether the model's own window is 1M: Opus and Sonnet from 4.6, Haiku from 5, Fable and
 /// Mythos. Older models (`claude-haiku-4-5`, `claude-opus-4-5-20251101`, `claude-3-…`) and
 /// unknown names keep 200k.
-fn native_1m(model: &str) -> bool {
+pub(super) fn native_1m(model: &str) -> bool {
     let model = model.strip_suffix("[1m]").unwrap_or(model);
     let mut parts = model.strip_prefix("claude-").unwrap_or(model).split('-');
     let family = parts.next().unwrap_or_default();
@@ -126,7 +152,8 @@ mod tests {
 
     #[test]
     fn reads_the_last_reply_of_the_conversation() {
-        assert_eq!(of_line(REPLY.as_bytes()), Some(ContextUse { used: 312_373, size: Some(1_000_000) }));
+        let of_line = |l: &[u8]| of_line(l).map(|r| r.context);
+        assert_eq!(of_line(REPLY.as_bytes()), Some(ContextUse { used: 312_373, size: Some(1_000_000), compaction: None }));
         let plain = REPLY.replace("[1m]", "");
         assert_eq!(of_line(plain.as_bytes()).and_then(|c| c.size), Some(1_000_000), "beyond 200k, a 1M window even unasked");
         let small = plain.replace("311479", "99000");
@@ -160,7 +187,7 @@ mod tests {
             r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#,
         ];
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
-        assert_eq!(read(&path), Some(ContextUse { used: 15594, size: Some(475_000) }));
+        assert_eq!(read(&path), Some(ContextUse { used: 15594, size: Some(475_000), compaction: None }));
         let _ = std::fs::remove_file(path);
     }
 

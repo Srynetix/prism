@@ -21,6 +21,8 @@ pub struct ClaudeRecord {
     pub requested_model: Option<String>,
     pub timestamp: Option<DateTime<Utc>>,
     pub cwd: Option<String>,
+    /// The version of Claude Code that wrote it.
+    pub version: Option<String>,
     pub message: Option<ClaudeMessage>,
 }
 

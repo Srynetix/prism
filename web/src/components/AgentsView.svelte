@@ -598,7 +598,7 @@
               <span class="br">{where(e)}</span>
               {#if e.kind === 'agent'}{@render worksIn(e.a)}{/if}
               {#if e.kind === 'agent'}{#each agentPorts(e.a.id) as { port, server } (port)}<span class="pill port" title={t('Listens on :{port} · {server} · open it from its header', { port, server: serverTitle(server) })}>:{port}</span>{/each}{/if}
-              {#if e.kind === 'agent' && (e.a.context || e.a.usage)}<span class="use">{#if e.a.context}<ContextGauge context={e.a.context} compact />{/if}{#if e.a.usage}<AgentUsageChip usage={e.a.usage} provider={e.a.provider} compact />{/if}</span>{/if}
+              {#if e.kind === 'agent' && (e.a.context || e.a.usage)}<span class="use">{#if e.a.context}<ContextGauge context={e.a.context} agent={e.a} compact />{/if}{#if e.a.usage}<AgentUsageChip usage={e.a.usage} provider={e.a.provider} compact />{/if}</span>{/if}
             </span>
           </button>
         {/each}

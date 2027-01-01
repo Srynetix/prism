@@ -51,7 +51,7 @@ mod workspace;
 pub mod web_import;
 pub use prism_collectors::notion;
 /// The core's side of the agents: their providers, their context and plan use.
-pub use prism_core::agents::{context, provider, usage};
+pub use prism_core::agents::{compaction, context, provider, usage};
 pub mod tmux;
 /// Prefix of the agents' tmux sessions.
 pub use tmux::PREFIX as SESSION_PREFIX;

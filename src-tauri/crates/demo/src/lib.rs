@@ -1089,7 +1089,17 @@ impl Demo {
             last_activity: Some(self.ago(minutes)),
             moved_at: None,
             // The longer it has worked, the fuller its window.
-            context: Some(crate::agents::context::ContextUse { used: 40_000 + 1_100 * (90 + minutes as u64).min(150), size: Some(200_000) }),
+            context: Some(crate::agents::context::ContextUse {
+                used: 120_000 + 1_300 * (90 + minutes as u64).min(150),
+                size: Some(1_000_000),
+                compaction: Some(crate::agents::compaction::Compaction {
+                    at: Some(367_000),
+                    window: 400_000,
+                    by: crate::agents::compaction::CompactionBy::Auto,
+                    idle_from: Some(200_000),
+                    idle_at: Some(self.ago(minutes) + chrono::Duration::minutes(54)),
+                }),
+            }),
             suggestion: None,
             suggestions: Vec::new(),
             gate: None,
@@ -1125,6 +1135,10 @@ impl Demo {
             u.cost = Some(0.6 * u.cost.unwrap_or_default());
         }
         list[1].provider = crate::agents::provider::Provider::Codex;
+        // Codex does not tell when it compacts.
+        if let Some(c) = list[1].context.as_mut() {
+            c.compaction = None;
+        }
         list[1].account = None;
         list[1].model = sol;
         // The refinement under the work account, its plan used up: Continue with… offers the other one.

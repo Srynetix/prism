@@ -505,14 +505,14 @@ mod tests {
     fn follows_the_context_window() {
         use crate::context::ContextUse;
         let mut f = Fold::default();
-        let full = ContextUse { used: 150_000, size: Some(200_000) };
+        let full = ContextUse { used: 150_000, size: Some(200_000), compaction: None };
         f.apply(&Line { context: Some(full), ..line("PostToolUse") });
         f.apply(&line("Notification"));
         assert_eq!(f.context, Some(full), "a line without a size keeps the last one");
         f.apply(&Line { reason: Some("compact".into()), ..line("SessionStart") });
         assert_eq!(f.context, None);
         // Command Code: its mod's figures, without the window, then its compaction.
-        f.apply(&Line { context: Some(ContextUse { used: 67_000, size: None }), model: Some("meta/muse".into()), ..line("Context") });
+        f.apply(&Line { context: Some(ContextUse { used: 67_000, size: None, compaction: None }), model: Some("meta/muse".into()), ..line("Context") });
         assert_eq!((f.context.map(|c| c.used), f.model.as_deref()), (Some(67_000), Some("meta/muse")));
         f.apply(&line("Compacted"));
         assert_eq!(f.context, None);

@@ -18,7 +18,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{context::ContextUse, worktree};
+use super::{
+    compaction::Compaction,
+    context::{ContextUse, LastReply},
+    worktree,
+};
 
 /// Events listened to; each one calls the same command.
 pub const EVENTS: [&str; 12] = [
@@ -201,7 +205,7 @@ pub fn main(work: &Path) -> ExitCode {
             let event = input.hook_event_name.clone();
             // A subagent's tool call: its context is not the agent's, the news waits for the agent's own.
             let sub = input.agent_id.is_some();
-            if let Some((session, mut line)) = parse(input, t) {
+            if let Some((session, mut line)) = line_of(input, t, crate::compaction::of_session) {
                 if line.event == "SessionStart" {
                     line.session = conversation;
                 }
@@ -382,7 +386,14 @@ fn valid_session(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
+/// A call's line, the compaction not worked out (the settings of the computer running the tests).
+#[cfg(test)]
 fn parse(input: Input, t: i64) -> Option<(String, Line)> {
+    line_of(input, t, |_, _| None)
+}
+
+/// `compaction`: when the CLI compacts the conversation of that last reply, in that folder.
+fn line_of(input: Input, t: i64, compaction: impl Fn(&LastReply, Option<&Path>) -> Option<Compaction>) -> Option<(String, Line)> {
     if !valid_session(&input.session_id) {
         return None;
     }
@@ -405,7 +416,7 @@ fn parse(input: Input, t: i64) -> Option<(String, Line)> {
         "SessionStart" => input.source.as_deref() == Some("resume"),
         _ => false,
     };
-    let context = input.transcript_path.as_deref().filter(|_| measured).and_then(super::context::read);
+    let context = input.transcript_path.as_deref().filter(|_| measured).and_then(super::context::last_reply).map(|l| ContextUse { compaction: compaction(&l, input.cwd.as_deref()), ..l.context });
     // An API error: its kind as the reason, its message (the CLI's own words about it) as what.
     let failed = input.hook_event_name == "StopFailure";
     let (what, reason) = if failed {
