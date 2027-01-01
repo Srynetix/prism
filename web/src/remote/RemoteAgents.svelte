@@ -8,7 +8,7 @@
   import { t, tn, tc } from '../i18n.svelte'
   import { allowAgent, interruptAgent, modelName, openAgents, openLauncher, resumeAgent, startPrepared } from '../agents.svelte'
   import { cliOf } from '../agent-cli'
-  import { isWorking, waitsForYou } from '../rules'
+  import { desktopShown, isWorking, sessionLabel, waitsForYou } from '../rules'
   import { isArchived, setArchived } from '../agent-archive.svelte'
   import { isFavorite, setFavorite } from '../agent-favorites.svelte'
   import { canMarkRead, markRead } from '../session-read'
@@ -21,11 +21,11 @@
   import State from '../components/ui/State.svelte'
   import { agentPorts } from '../agent-ports'
   import { openDevServer } from '../dev-preview.svelte'
-  import type { Agent, Snapshot } from '../types'
+  import type { Agent, ClaudeSession, Snapshot } from '../types'
   import { agentRepo } from '../repositories'
   import { agentEntry, type Group } from '../agents-list'
   import { projectsOf, type Project } from '../projects'
-  import { implement, newAgentIn, nextOf, reopenLeft } from '../project-actions'
+  import { implement, newAgentIn, nextOf, reopenLeft, takeDesktop } from '../project-actions'
   import { namedByQuickAction, quickActionsHere, runQuickAction } from '../quick-actions'
   import { pref, setPref } from '../layout.svelte'
   import { openQuickActionDraft } from '../quick-action-draft.svelte'
@@ -34,11 +34,12 @@
   import RemoteProjectPage from './RemoteProjectPage.svelte'
 
   /**
-   * Prism's agents on a phone (not Claude Desktop's sessions): what waits for you first — the
+   * Prism's agents on a phone: what waits for you first — the
    * question it asks, or the command it wants to run — with its quick answers, Allow and the keys
    * at hand; then those working, then the others; the stopped ones folded, Resume picking their
    * conversation up again. A tap opens its terminal; each of its open ports (found by the Dev servers block)
    * opens in the remote's preview.
+   * Claude Desktop's sessions, when shown (`show_desktop`), fold at the end: Resume in Prism takes one on.
    * At the top, the plan's usage (the status bar's on the computer: a tap shows its windows and resets,
    * a section per CLI when agents run on several), then a new agent: New opens the sheet (`PhoneLauncher`).
    * By project (a shared pref): a card per repository instead, its agents in it (those waiting for
@@ -61,6 +62,8 @@
   const agents = $derived(all.filter((a) => !isArchived(a) && !isFavorite(a)))
   const archived = $derived(all.filter(isArchived))
   let showArchived = $state(false)
+  const desktop = $derived(desktopShown(snap.agents_settings) ? (snap.sessions ?? []).filter((c) => c.origin === 'desktop' && !isArchived(c)) : [])
+  let showDesktop = $state(false)
   const live = $derived(agents.filter((a) => a.state === 'running'))
   /** Waiting for you: a question, a permission, a plan to approve. */
   const waiting = $derived(live.filter((a) => a.status === 'needs_you' || a.status === 'failed' || a.status === 'waiting_tool' || a.status === 'review_ready'))
@@ -170,6 +173,20 @@
   </div>
 {/snippet}
 
+{#snippet session(c: ClaudeSession)}
+  {@const turn = c.status === 'running' || c.status === 'waiting_tool'}
+  <div class="ag">
+    <div class="h"><span class="dot {STATE[c.status]?.[1] ?? ''}"></span><span class="st">{sessionLabel(c)}</span><span class="grow"></span><span>Claude Desktop · {ago(c.last_activity)}</span></div>
+    <p class="title">{c.title}</p>
+    {#if c.needs_action}<p class="q">{c.needs_action}</p>{/if}
+    <div class="meta"><span>{c.repo ?? c.folder}</span>{#if c.branch}<span class="br">{c.branch}</span>{/if}</div>
+    {#if acts}
+      <div class="chips"><button class="btn sm" disabled={turn || busy === c.id} onclick={() => act(c.id, () => takeDesktop(c.id))}>↻ {t('Resume in Prism')}</button></div>
+      {#if turn}<p class="why">{t('Its turn is not over: let Claude Desktop finish it, or stop it there first')}</p>{/if}
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet project(p: Project)}
   <section class="proj">
     <header><span class="dot {p.group ? (urgency(p.group) === 0 ? 'asks' : urgency(p.group) === 1 ? 'run' : '') : ''}"></span><button class="pname" onclick={() => openProjectPage(p.name)} aria-label={t('Open the project {repo}', { repo: p.name })}>{p.name}<Icon name="chevronRight" size="14px" /></button><span class="grow"></span>{#if acts}<button class="btn icon plus" onclick={() => newAgentIn(p.name)} aria-label={t('New agent in {repo}', { repo: p.name })}>+</button>{/if}</header>
@@ -248,6 +265,13 @@
     <button class="fold" onclick={() => (showStopped = !showStopped)} aria-expanded={showStopped}><span>{t('Stopped')} · {stopped.length}</span><span>{showStopped ? '▾' : '▸'}</span></button>
     {#if showStopped}{#each stopped as a (a.id)}{@render card(a)}{/each}{/if}
   {/if}
+  {/if}
+  {#if desktop.length}
+    <button class="fold" onclick={() => (showDesktop = !showDesktop)} aria-expanded={showDesktop}><span>Claude Desktop · {desktop.length}</span><span>{showDesktop ? '▾' : '▸'}</span></button>
+    {#if showDesktop}
+      {#if acts}<p class="why pad">{t('In the same folder, on a copy of its conversation: the session stays as it is in Desktop, and the two go on apart.')}</p>{/if}
+      {#each desktop as c (c.id)}{@render session(c)}{/each}
+    {/if}
   {/if}
   {#if archived.length}
     <button class="fold" onclick={() => (showArchived = !showArchived)} aria-expanded={showArchived}><span>{t('Archived')} · {archived.length}</span><span>{showArchived ? '▾' : '▸'}</span></button>
@@ -352,5 +376,7 @@
   .proj .next .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .proj .next .btn { color: var(--src-claude); }
   .muted { color: var(--text-muted); }
+  .why { margin: 6px 0 0; color: var(--text-muted); font-size: var(--fs-tag); }
+  .why.pad { margin: 0 14px 4px; }
   .fold { display: flex; justify-content: space-between; width: calc(100% - 28px); margin: 10px 14px; padding: 10px 12px; border: 0; border-radius: var(--r10); background: var(--surface); color: var(--text-muted); font: inherit; font-size: var(--fs-meta); }
 </style>

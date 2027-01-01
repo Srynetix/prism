@@ -368,8 +368,7 @@ commands! {
     agents::agent_resume_in_repo: Act [phone: state, id: String],
     agents::agent_recreate_worktree: Act [phone: state, id: String],
     agents::agent_reopen: Act [phone: state, repo: String],
-    // Desktop's sessions are not on the phone.
-    agents::agent_take_desktop: Never [demo: refused],
+    agents::agent_take_desktop: Act [phone: state, session: String],
     agents::agent_restart: Act [phone: state, id: String],
     agents::agent_interrupt: Act [phone: state, id: String],
     agents::agent_key: Act [phone: state, id: String, key: String],
